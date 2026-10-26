@@ -785,10 +785,33 @@ export default function ValidadesPanel({ user, empresa, hideSugerirMelhoria, the
 
       window.dispatchEvent(new CustomEvent('stock_age_monthly_updated', { detail: { updated: true } }));
 
-      // Check for immediate FEFO breaks on this product
+      // Helper para extrair data normalizada (YYYY-MM-DD) do registro de coleta
+      const getNormalizedColetaDate = (row: any): string => {
+        if (row.dataColeta) {
+          const dc = String(row.dataColeta).trim();
+          if (dc.includes('/')) {
+            const parts = dc.split('/');
+            if (parts.length === 3) {
+              const yr = parts[2].length === 2 ? `20${parts[2]}` : parts[2];
+              return `${yr}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`;
+            }
+          }
+          if (dc.includes('-')) return dc.split('T')[0];
+        }
+        if (row.cadastradoEm) return String(row.cadastradoEm).split('T')[0];
+        return '';
+      };
+
+      // Avalia quebras de FEFO APENAS entre os produtos cadastrados NO MESMO DIA DE RECOLHA
+      const currentColetaDate = getNormalizedColetaDate(dataObj) || new Date().toISOString().split('T')[0];
+      const sameDayValidades = updatedListAfterSave.filter(v => {
+        const vDate = getNormalizedColetaDate(v);
+        return (vDate && vDate === currentColetaDate) || v.dataColeta === dataObj.dataColeta;
+      });
+
       const targetCode = String(dataObj.codigo).trim();
-      const newPickingBreaks = calcularQuebrasFefoEstoqueXPicking(updatedListAfterSave);
-      const newEstoqueBreaks = calcularQuebrasFefoEstoqueXEstoque(updatedListAfterSave);
+      const newPickingBreaks = calcularQuebrasFefoEstoqueXPicking(sameDayValidades);
+      const newEstoqueBreaks = calcularQuebrasFefoEstoqueXEstoque(sameDayValidades);
 
       const relPicking = newPickingBreaks.filter(q => String(q.codigo).trim() === targetCode);
       const relEstoque = newEstoqueBreaks.filter(q => String(q.codigo).trim() === targetCode);
@@ -796,7 +819,7 @@ export default function ValidadesPanel({ user, empresa, hideSugerirMelhoria, the
       if (relPicking.length > 0 || relEstoque.length > 0) {
         setImportBreaksModalData({
           isOpen: true,
-          title: `⚠️ ATENÇÃO: Quebra de FEFO Identificada na Contagem!`,
+          title: `⚠️ ATENÇÃO: Quebra de FEFO Identificada na Contagem de Hoje (${dataColetaInput})!`,
           source: 'single',
           pickingBreaks: relPicking,
           estoqueBreaks: relEstoque,
@@ -906,8 +929,9 @@ export default function ValidadesPanel({ user, empresa, hideSugerirMelhoria, the
         setValidadesList(updated);
         localStorage.setItem(`validades_${empresaId}`, JSON.stringify(updated));
 
-        const impPickingBreaks = calcularQuebrasFefoEstoqueXPicking(updated);
-        const impEstoqueBreaks = calcularQuebrasFefoEstoqueXEstoque(updated);
+        // Avalia quebras de FEFO estritamente dentro do lote de recolha importado
+        const impPickingBreaks = calcularQuebrasFefoEstoqueXPicking(newImportedRows);
+        const impEstoqueBreaks = calcularQuebrasFefoEstoqueXEstoque(newImportedRows);
 
         if (impPickingBreaks.length > 0 || impEstoqueBreaks.length > 0) {
           setImportBreaksModalData({
