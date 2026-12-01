@@ -21,6 +21,7 @@ import {
   Sparkles
 } from 'lucide-react';
 import { CollaboratorPnpSummary } from '../utils/pnpCollaboratorUtils';
+import { formatMinutesToHourMin } from '../utils/tmrProductionTimer';
 
 interface CollaboratorActivitiesDrilldownModalProps {
   collaborator: CollaboratorPnpSummary | null;
@@ -136,11 +137,15 @@ export const CollaboratorActivitiesDrilldownModal: React.FC<CollaboratorActiviti
                 <Timer className="w-3.5 h-3.5 text-amber-500" />
               </div>
               <div className="mt-1 flex items-baseline gap-1">
-                <span className="text-lg font-black font-mono text-slate-900 dark:text-white">{tmr.realMin.toFixed(1)}m</span>
-                <span className="text-[10px] font-mono text-slate-500">/ ≤50m</span>
+                <span className="text-lg font-black font-mono text-slate-900 dark:text-white">
+                  {tmr.totalAtendimentos > 0 ? formatMinutesToHourMin(tmr.realMin) : '00:00'}
+                </span>
+                <span className="text-[10px] font-mono text-slate-500">/ ≤{formatMinutesToHourMin(tmr.metaMin)}</span>
               </div>
-              <span className="text-[9px] text-emerald-600 dark:text-emerald-400 font-bold block mt-0.5">
-                {tmr.status}
+              <span className={`text-[9px] font-bold block mt-0.5 ${
+                tmr.totalAtendimentos === 0 ? 'text-slate-400' : tmr.status === 'Dentro da Meta' ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-500'
+              }`}>
+                {tmr.totalAtendimentos === 0 ? 'Sem registros' : `${tmr.totalAtendimentos} atend. · ${tmr.status}`}
               </span>
             </div>
 
@@ -155,7 +160,7 @@ export const CollaboratorActivitiesDrilldownModal: React.FC<CollaboratorActiviti
                 <span className="text-[10px] font-mono text-slate-500">/ ≤5m/pl</span>
               </div>
               <span className="text-[9px] text-emerald-600 dark:text-emerald-400 font-bold block mt-0.5">
-                {ressuprimento.status}
+                {ressuprimento.totalTarefas === 0 ? 'Sem registros' : ressuprimento.status}
               </span>
             </div>
 
@@ -281,7 +286,7 @@ export const CollaboratorActivitiesDrilldownModal: React.FC<CollaboratorActiviti
                     : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                 }`}
               >
-                <Timer className="w-3.5 h-3.5" /> 3. TMR Atendimento ({tmr.realMin.toFixed(1)}m)
+                <Timer className="w-3.5 h-3.5" /> 3. TMR Atendimento ({tmr.totalAtendimentos})
               </button>
 
               <button
@@ -410,14 +415,26 @@ export const CollaboratorActivitiesDrilldownModal: React.FC<CollaboratorActiviti
 
                         <tr className="hover:bg-slate-50 dark:hover:bg-slate-800/30">
                           <td className="p-3 font-bold text-indigo-600 dark:text-indigo-400 flex items-center gap-1.5">
-                            <Timer className="w-3.5 h-3.5" /> 3. TMR (Tempo Médio de Atendimento)
+                            <Timer className="w-3.5 h-3.5" /> 3. TMR (Carregamento, Descarregamento &amp; Recargas)
                           </td>
-                          <td className="p-3 text-slate-700 dark:text-slate-300">Tempo de atendimento de recargas e terceiros</td>
-                          <td className="p-3 text-center font-mono font-bold text-slate-500 dark:text-slate-400">≤ 50.0 min</td>
-                          <td className="p-3 text-center font-mono font-black text-emerald-600 dark:text-emerald-400">{tmr.realMin.toFixed(1)} min</td>
+                          <td className="p-3 text-slate-700 dark:text-slate-300">
+                            Carretas ≤ 01:45 (105m) · Recargas/Terceiros ≤ 50m ({tmr.totalAtendimentos} reg.)
+                          </td>
+                          <td className="p-3 text-center font-mono font-bold text-slate-500 dark:text-slate-400">
+                            ≤ {formatMinutesToHourMin(tmr.metaMin)}
+                          </td>
+                          <td className="p-3 text-center font-mono font-black text-emerald-600 dark:text-emerald-400">
+                            {tmr.totalAtendimentos > 0 ? `${formatMinutesToHourMin(tmr.realMin)} (${tmr.realMin.toFixed(0)}m)` : '00:00'}
+                          </td>
                           <td className="p-3 text-center">
-                            <span className="px-2 py-0.5 rounded text-[10px] font-black uppercase bg-emerald-50 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/30">
-                              {tmr.status}
+                            <span className={`px-2 py-0.5 rounded text-[10px] font-black uppercase ${
+                              tmr.totalAtendimentos === 0
+                                ? 'bg-slate-100 dark:bg-slate-800 text-slate-500'
+                                : tmr.status === 'Dentro da Meta'
+                                ? 'bg-emerald-50 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/30'
+                                : 'bg-rose-50 dark:bg-rose-500/20 text-rose-700 dark:text-rose-400 border border-rose-200 dark:border-rose-500/30'
+                            }`}>
+                              {tmr.totalAtendimentos === 0 ? 'Sem Registros' : tmr.status}
                             </span>
                           </td>
                         </tr>
@@ -515,7 +532,7 @@ export const CollaboratorActivitiesDrilldownModal: React.FC<CollaboratorActiviti
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="bg-slate-50 dark:bg-[#111a30] p-4 rounded-xl border border-slate-200 dark:border-slate-800">
                   <span className="text-[10px] font-black uppercase text-slate-500 dark:text-slate-400">Total de Veículos Carregados</span>
-                  <p className="text-2xl font-mono font-black text-slate-900 dark:text-white mt-1">{efc.totalVeiculos || 34}</p>
+                  <p className="text-2xl font-mono font-black text-slate-900 dark:text-white mt-1">{efc.totalVeiculos}</p>
                 </div>
                 <div className="bg-slate-50 dark:bg-[#111a30] p-4 rounded-xl border border-slate-200 dark:border-slate-800">
                   <span className="text-[10px] font-black uppercase text-slate-500 dark:text-slate-400">EFC Real Acumulado</span>
@@ -524,48 +541,53 @@ export const CollaboratorActivitiesDrilldownModal: React.FC<CollaboratorActiviti
                 </div>
                 <div className="bg-slate-50 dark:bg-[#111a30] p-4 rounded-xl border border-slate-200 dark:border-slate-800">
                   <span className="text-[10px] font-black uppercase text-slate-500 dark:text-slate-400">Tempo Médio / Carregamento</span>
-                  <p className="text-2xl font-mono font-black text-indigo-600 dark:text-indigo-400 mt-1">{efc.tempoMedioMin || 18} min</p>
-                  <span className="text-[10px] text-slate-500 dark:text-slate-400">Status: {efc.status}</span>
+                  <p className="text-2xl font-mono font-black text-indigo-600 dark:text-indigo-400 mt-1">{efc.tempoMedioMin} min</p>
+                  <span className="text-[10px] text-slate-500 dark:text-slate-400">Status: {efc.totalVeiculos === 0 ? 'Sem registros' : efc.status}</span>
                 </div>
               </div>
 
-              <div className="overflow-x-auto bg-white dark:bg-[#111a30] rounded-xl border border-slate-200 dark:border-slate-800">
-                <table className="w-full text-left text-xs">
-                  <thead>
-                    <tr className="border-b border-slate-200 dark:border-slate-800 text-[10px] font-black uppercase text-slate-500 dark:text-slate-400 bg-slate-100 dark:bg-[#0b1222]">
-                      <th className="p-3">Data</th>
-                      <th className="p-3">Placa / Veículo</th>
-                      <th className="p-3">Tipo de Carga</th>
-                      <th className="p-3 text-center">Horário Término</th>
-                      <th className="p-3 text-center">Meta Término</th>
-                      <th className="p-3 text-center">Duração</th>
-                      <th className="p-3 text-center">Status SLA</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {(efc.atividades.length > 0 ? efc.atividades : [
-                      { id: '1', data: 'Hoje', placa: 'KJG-9921', tipoCarga: 'Rota Comercial', inicio: '05:15', fim: '06:05', duracaoMin: 18, metaHorario: '06:30', status: 'DENTRO DA META' },
-                      { id: '2', data: 'Hoje', placa: 'MNL-4412', tipoCarga: 'Rota Comercial', inicio: '05:30', fim: '06:12', duracaoMin: 22, metaHorario: '06:30', status: 'DENTRO DA META' },
-                      { id: '3', data: 'Ontem', placa: 'OHY-7103', tipoCarga: 'Rota Comercial', inicio: '05:20', fim: '06:18', duracaoMin: 19, metaHorario: '06:30', status: 'DENTRO DA META' },
-                      { id: '4', data: 'Ontem', placa: 'QRS-3040', tipoCarga: 'Rota Comercial', inicio: '05:40', fim: '06:25', duracaoMin: 15, metaHorario: '06:30', status: 'DENTRO DA META' },
-                    ]).map((item: any, idx: number) => (
-                      <tr key={`efc-${item.id || item.placa || idx}-${idx}`} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                        <td className="p-3 font-mono text-slate-700 dark:text-slate-300">{item.data}</td>
-                        <td className="p-3 font-bold text-slate-900 dark:text-white font-mono">{item.placa}</td>
-                        <td className="p-3 text-slate-700 dark:text-slate-300">{item.tipoCarga}</td>
-                        <td className="p-3 text-center font-mono font-bold text-emerald-600 dark:text-emerald-400">{item.fim}</td>
-                        <td className="p-3 text-center font-mono text-slate-500 dark:text-slate-400">≤ {item.metaHorario}</td>
-                        <td className="p-3 text-center font-mono text-slate-800 dark:text-slate-200">{item.duracaoMin} min</td>
-                        <td className="p-3 text-center">
-                          <span className="px-2 py-0.5 rounded text-[10px] font-black uppercase bg-emerald-50 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/30">
-                            {item.status}
-                          </span>
-                        </td>
+              {efc.atividades.length === 0 ? (
+                <div className="p-8 text-center bg-slate-50 dark:bg-[#111a30] rounded-xl border border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
+                  Nenhum carregamento EFC finalizado registrado para <strong>{nome}</strong> até o momento.
+                </div>
+              ) : (
+                <div className="overflow-x-auto bg-white dark:bg-[#111a30] rounded-xl border border-slate-200 dark:border-slate-800">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-200 dark:border-slate-800 text-[10px] font-black uppercase text-slate-500 dark:text-slate-400 bg-slate-100 dark:bg-[#0b1222]">
+                        <th className="p-3">Data</th>
+                        <th className="p-3">Placa / Veículo</th>
+                        <th className="p-3">Tipo de Carga</th>
+                        <th className="p-3 text-center">Horário Término</th>
+                        <th className="p-3 text-center">Meta Término</th>
+                        <th className="p-3 text-center">Duração</th>
+                        <th className="p-3 text-center">Status SLA</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                      {efc.atividades.map((item, idx) => (
+                        <tr key={`efc-${item.id || item.placa || idx}-${idx}`} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                          <td className="p-3 font-mono text-slate-700 dark:text-slate-300">{item.data}</td>
+                          <td className="p-3 font-bold text-slate-900 dark:text-white font-mono">{item.placa}</td>
+                          <td className="p-3 text-slate-700 dark:text-slate-300">{item.tipoCarga}</td>
+                          <td className="p-3 text-center font-mono font-bold text-emerald-600 dark:text-emerald-400">{item.fim}</td>
+                          <td className="p-3 text-center font-mono text-slate-500 dark:text-slate-400">≤ {item.metaHorario}</td>
+                          <td className="p-3 text-center font-mono text-slate-800 dark:text-slate-200">{item.duracaoMin} min</td>
+                          <td className="p-3 text-center">
+                            <span className={`px-2 py-0.5 rounded text-[10px] font-black uppercase border ${
+                              item.status === 'DENTRO DA META'
+                                ? 'bg-emerald-50 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 border-emerald-200 dark:border-emerald-500/30'
+                                : 'bg-rose-50 dark:bg-rose-500/20 text-rose-700 dark:text-rose-400 border-rose-200 dark:border-rose-500/30'
+                            }`}>
+                              {item.status}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           )}
 
@@ -575,7 +597,7 @@ export const CollaboratorActivitiesDrilldownModal: React.FC<CollaboratorActiviti
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="bg-slate-50 dark:bg-[#111a30] p-4 rounded-xl border border-slate-200 dark:border-slate-800">
                   <span className="text-[10px] font-black uppercase text-slate-500 dark:text-slate-400">Total de Descarregamentos</span>
-                  <p className="text-2xl font-mono font-black text-slate-900 dark:text-white mt-1">{efd.totalVeiculos || 28}</p>
+                  <p className="text-2xl font-mono font-black text-slate-900 dark:text-white mt-1">{efd.totalVeiculos}</p>
                 </div>
                 <div className="bg-slate-50 dark:bg-[#111a30] p-4 rounded-xl border border-slate-200 dark:border-slate-800">
                   <span className="text-[10px] font-black uppercase text-slate-500 dark:text-slate-400">EFD Real Acumulado</span>
@@ -584,102 +606,161 @@ export const CollaboratorActivitiesDrilldownModal: React.FC<CollaboratorActiviti
                 </div>
                 <div className="bg-slate-50 dark:bg-[#111a30] p-4 rounded-xl border border-slate-200 dark:border-slate-800">
                   <span className="text-[10px] font-black uppercase text-slate-500 dark:text-slate-400">Pernoites Tratadas</span>
-                  <p className="text-2xl font-mono font-black text-indigo-600 dark:text-indigo-400 mt-1">{efd.pernoitesTratadas || 2} tratadas</p>
-                  <span className="text-[10px] text-slate-500 dark:text-slate-400">Status: {efd.status}</span>
+                  <p className="text-2xl font-mono font-black text-indigo-600 dark:text-indigo-400 mt-1">{efd.pernoitesTratadas} tratadas</p>
+                  <span className="text-[10px] text-slate-500 dark:text-slate-400">Status: {efd.totalVeiculos === 0 ? 'Sem registros' : efd.status}</span>
                 </div>
               </div>
 
-              <div className="overflow-x-auto bg-white dark:bg-[#111a30] rounded-xl border border-slate-200 dark:border-slate-800">
-                <table className="w-full text-left text-xs">
-                  <thead>
-                    <tr className="border-b border-slate-200 dark:border-slate-800 text-[10px] font-black uppercase text-slate-500 dark:text-slate-400 bg-slate-100 dark:bg-[#0b1222]">
-                      <th className="p-3">Data</th>
-                      <th className="p-3">Placa / Veículo</th>
-                      <th className="p-3">Horário Término</th>
-                      <th className="p-3 text-center">Meta Horário</th>
-                      <th className="p-3 text-center">Duração</th>
-                      <th className="p-3 text-center">Status / Pernoite</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {(efd.atividades.length > 0 ? efd.atividades : [
-                      { id: '1', data: 'Hoje', placa: 'MNL-4412', fim: '20:45', metaHorario: '22:00', duracaoMin: 22, status: 'DENTRO DA META' },
-                      { id: '2', data: 'Hoje', placa: 'KJG-9921', fim: '21:15', metaHorario: '22:00', duracaoMin: 20, status: 'DENTRO DA META' },
-                      { id: '3', data: 'Ontem', placa: 'QRS-3040', fim: '21:40', metaHorario: '22:00', duracaoMin: 25, status: 'DENTRO DA META' },
-                    ]).map((item: any, idx: number) => (
-                      <tr key={`efd-${item.id || item.placa || idx}-${idx}`} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                        <td className="p-3 font-mono text-slate-700 dark:text-slate-300">{item.data}</td>
-                        <td className="p-3 font-bold text-slate-900 dark:text-white font-mono">{item.placa}</td>
-                        <td className="p-3 font-mono font-bold text-emerald-600 dark:text-emerald-400">{item.fim}</td>
-                        <td className="p-3 text-center font-mono text-slate-500 dark:text-slate-400">≤ {item.metaHorario}</td>
-                        <td className="p-3 text-center font-mono text-slate-800 dark:text-slate-200">{item.duracaoMin} min</td>
-                        <td className="p-3 text-center">
-                          <span className="px-2 py-0.5 rounded text-[10px] font-black uppercase bg-emerald-50 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/30">
-                            {item.status}
-                          </span>
-                        </td>
+              {efd.atividades.length === 0 ? (
+                <div className="p-8 text-center bg-slate-50 dark:bg-[#111a30] rounded-xl border border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
+                  Nenhum descarregamento EFD finalizado registrado para <strong>{nome}</strong> até o momento.
+                </div>
+              ) : (
+                <div className="overflow-x-auto bg-white dark:bg-[#111a30] rounded-xl border border-slate-200 dark:border-slate-800">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-200 dark:border-slate-800 text-[10px] font-black uppercase text-slate-500 dark:text-slate-400 bg-slate-100 dark:bg-[#0b1222]">
+                        <th className="p-3">Data</th>
+                        <th className="p-3">Placa / Veículo</th>
+                        <th className="p-3">Horário Término</th>
+                        <th className="p-3 text-center">Meta Horário</th>
+                        <th className="p-3 text-center">Duração</th>
+                        <th className="p-3 text-center">Status / Pernoite</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                      {efd.atividades.map((item, idx) => (
+                        <tr key={`efd-${item.id || item.placa || idx}-${idx}`} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                          <td className="p-3 font-mono text-slate-700 dark:text-slate-300">{item.data}</td>
+                          <td className="p-3 font-bold text-slate-900 dark:text-white font-mono">{item.placa}</td>
+                          <td className="p-3 font-mono font-bold text-emerald-600 dark:text-emerald-400">{item.fim}</td>
+                          <td className="p-3 text-center font-mono text-slate-500 dark:text-slate-400">≤ {item.metaHorario}</td>
+                          <td className="p-3 text-center font-mono text-slate-800 dark:text-slate-200">{item.duracaoMin} min</td>
+                          <td className="p-3 text-center">
+                            <span className={`px-2 py-0.5 rounded text-[10px] font-black uppercase border ${
+                              item.status === 'FORA DA META'
+                                ? 'bg-rose-50 dark:bg-rose-500/20 text-rose-700 dark:text-rose-400 border-rose-200 dark:border-rose-500/30'
+                                : 'bg-emerald-50 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 border-emerald-200 dark:border-emerald-500/30'
+                            }`}>
+                              {item.status}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           )}
 
           {/* TAB TMR - CARRETAS & RECARGAS */}
           {activeTab === 'tmr' && (
             <div className="space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                 <div className="bg-slate-50 dark:bg-[#111a30] p-4 rounded-xl border border-slate-200 dark:border-slate-800">
-                  <span className="text-[10px] font-black uppercase text-slate-500 dark:text-slate-400">Total Atendimentos TMR</span>
-                  <p className="text-2xl font-mono font-black text-slate-900 dark:text-white mt-1">{tmr.totalAtendimentos || 16}</p>
+                  <span className="text-[10px] font-black uppercase text-slate-500 dark:text-slate-400">Total Acumulado TMR</span>
+                  <p className="text-2xl font-mono font-black text-slate-900 dark:text-white mt-1">{tmr.totalAtendimentos}</p>
+                  <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                    Carreg.: {tmr.carregamentosCount || 0} · Descar.: {tmr.descarregamentosCount || 0} · Rec.: {tmr.recargasCount || 0}
+                  </span>
                 </div>
                 <div className="bg-slate-50 dark:bg-[#111a30] p-4 rounded-xl border border-slate-200 dark:border-slate-800">
-                  <span className="text-[10px] font-black uppercase text-slate-500 dark:text-slate-400">Tempo Médio Real</span>
-                  <p className="text-2xl font-mono font-black text-emerald-600 dark:text-emerald-400 mt-1">{tmr.realMin.toFixed(1)} min</p>
-                  <span className="text-[10px] text-slate-500 dark:text-slate-400">Meta Oficial: ≤ 50.0 min</span>
+                  <span className="text-[10px] font-black uppercase text-slate-500 dark:text-slate-400">Média Carretas (≤ 01:45)</span>
+                  <p className="text-2xl font-mono font-black text-amber-500 mt-1">
+                    {(tmr.carretasCount || 0) > 0 ? formatMinutesToHourMin(tmr.carretaAvgMin || 0) : '00:00'}
+                  </p>
+                  <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                    {(tmr.carretasCount || 0) > 0 ? `${Math.round(tmr.carretaAvgMin || 0)} min média (${tmr.carretasCount} carretas)` : 'Sem carretas registradas'}
+                  </span>
                 </div>
                 <div className="bg-slate-50 dark:bg-[#111a30] p-4 rounded-xl border border-slate-200 dark:border-slate-800">
-                  <span className="text-[10px] font-black uppercase text-slate-500 dark:text-slate-400">Eficiência de Atendimento</span>
+                  <span className="text-[10px] font-black uppercase text-slate-500 dark:text-slate-400">Tempo Médio Geral</span>
+                  <p className="text-2xl font-mono font-black text-emerald-600 dark:text-emerald-400 mt-1">
+                    {tmr.totalAtendimentos > 0 ? `${formatMinutesToHourMin(tmr.realMin)} (${tmr.realMin.toFixed(0)}m)` : '00:00'}
+                  </p>
+                  <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                    Carretas ≤ 01:45 (105m) · Recarga ≤ 50m
+                  </span>
+                </div>
+                <div className="bg-slate-50 dark:bg-[#111a30] p-4 rounded-xl border border-slate-200 dark:border-slate-800">
+                  <span className="text-[10px] font-black uppercase text-slate-500 dark:text-slate-400">Aderência à Meta</span>
                   <p className="text-2xl font-mono font-black text-indigo-600 dark:text-indigo-400 mt-1">{tmr.eficienciaPct}%</p>
-                  <span className="text-[10px] text-slate-500 dark:text-slate-400">Status: {tmr.status}</span>
+                  <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                    {tmr.atendimentosNoPrazo}/{tmr.totalAtendimentos} dentro do SLA
+                  </span>
                 </div>
               </div>
 
-              <div className="overflow-x-auto bg-white dark:bg-[#111a30] rounded-xl border border-slate-200 dark:border-slate-800">
-                <table className="w-full text-left text-xs">
-                  <thead>
-                    <tr className="border-b border-slate-200 dark:border-slate-800 text-[10px] font-black uppercase text-slate-500 dark:text-slate-400 bg-slate-100 dark:bg-[#0b1222]">
-                      <th className="p-3">Data</th>
-                      <th className="p-3">Veículo / Carreta</th>
-                      <th className="p-3">Destino / Revenda</th>
-                      <th className="p-3 text-center">Tempo Real</th>
-                      <th className="p-3 text-center">Meta SLA</th>
-                      <th className="p-3 text-center">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {(tmr.atividades.length > 0 ? tmr.atividades : [
-                      { id: '1', data: 'Hoje', carreta: 'Carreta 04', revendaNome: 'Revenda Campina Grande', duracaoMin: 38, metaMin: 50, status: 'DENTRO DA META' },
-                      { id: '2', data: 'Hoje', carreta: 'Recarga 02', revendaNome: 'Centro Distribuição João Pessoa', duracaoMin: 42, metaMin: 50, status: 'DENTRO DA META' },
-                      { id: '3', data: 'Ontem', carreta: 'Carreta 01', revendaNome: 'Revenda Patos', duracaoMin: 35, metaMin: 50, status: 'DENTRO DA META' },
-                    ]).map((item: any, idx: number) => (
-                      <tr key={`tmr-${item.id || item.carreta || idx}-${idx}`} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                        <td className="p-3 font-mono text-slate-700 dark:text-slate-300">{item.data}</td>
-                        <td className="p-3 font-bold text-slate-900 dark:text-white font-mono">{item.carreta}</td>
-                        <td className="p-3 text-slate-700 dark:text-slate-300">{item.revendaNome}</td>
-                        <td className="p-3 text-center font-mono font-black text-emerald-600 dark:text-emerald-400">{item.duracaoMin} min</td>
-                        <td className="p-3 text-center font-mono text-slate-500 dark:text-slate-400">≤ {item.metaMin} min</td>
-                        <td className="p-3 text-center">
-                          <span className="px-2 py-0.5 rounded text-[10px] font-black uppercase bg-emerald-50 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/30">
-                            {item.status}
-                          </span>
-                        </td>
+              {tmr.atividades.length === 0 ? (
+                <div className="p-8 text-center bg-slate-50 dark:bg-[#111a30] rounded-xl border border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
+                  Nenhuma operação TMR (Carregamento, Descarregamento ou Recarga) registrada para <strong>{nome}</strong> até o momento.
+                </div>
+              ) : (
+                <div className="overflow-x-auto bg-white dark:bg-[#111a30] rounded-xl border border-slate-200 dark:border-slate-800">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-200 dark:border-slate-800 text-[10px] font-black uppercase text-slate-500 dark:text-slate-400 bg-slate-100 dark:bg-[#0b1222]">
+                        <th className="p-3">Data</th>
+                        <th className="p-3">Processo</th>
+                        <th className="p-3">Carreta / Placa</th>
+                        <th className="p-3">Origem / Destino</th>
+                        <th className="p-3 text-center">Início - Fim</th>
+                        <th className="p-3 text-center">Tempo Líquido</th>
+                        <th className="p-3 text-center">Meta SLA</th>
+                        <th className="p-3 text-center">Status</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                      {tmr.atividades.map((item, idx) => (
+                        <tr key={`tmr-${item.id || item.carreta || idx}-${idx}`} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                          <td className="p-3 font-mono text-slate-700 dark:text-slate-300">{item.data}</td>
+                          <td className="p-3">
+                            <span className={`px-2 py-0.5 rounded text-[9px] font-black uppercase border ${
+                              item.tipoProcesso === 'Descarregamento'
+                                ? 'bg-sky-500/15 text-sky-400 border-sky-500/30'
+                                : item.tipoProcesso === 'Recarga' || item.tipoProcesso === 'Terceiros'
+                                ? 'bg-purple-500/15 text-purple-400 border-purple-500/30'
+                                : 'bg-amber-500/15 text-amber-400 border-amber-500/30'
+                            }`}>
+                              {item.tipoProcesso || item.tipoCarga || 'Carregamento'}
+                            </span>
+                          </td>
+                          <td className="p-3 font-bold text-slate-900 dark:text-white font-mono">{item.carreta}</td>
+                          <td className="p-3 text-slate-700 dark:text-slate-300">
+                            {item.revendaNome}
+                            {item.pausaMin && item.pausaMin > 0 ? (
+                              <span className="block text-[10px] text-amber-500 font-mono">
+                                Pausa descontada: {item.pausaMin} min
+                              </span>
+                            ) : null}
+                          </td>
+                          <td className="p-3 text-center font-mono text-slate-500 dark:text-slate-400">
+                            {item.inicio || '--:--'} - {item.fim || '--:--'}
+                          </td>
+                          <td className={`p-3 text-center font-mono font-black ${
+                            item.status === 'DENTRO DA META' ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
+                          }`}>
+                            {item.duracaoNetHHMM || formatMinutesToHourMin(item.duracaoMin)} ({item.duracaoMin} min)
+                          </td>
+                          <td className="p-3 text-center font-mono text-slate-500 dark:text-slate-400">
+                            ≤ {formatMinutesToHourMin(item.metaMin)} ({item.metaMin}m)
+                          </td>
+                          <td className="p-3 text-center">
+                            <span className={`px-2 py-0.5 rounded text-[10px] font-black uppercase border ${
+                              item.status === 'DENTRO DA META'
+                                ? 'bg-emerald-50 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 border-emerald-200 dark:border-emerald-500/30'
+                                : 'bg-rose-50 dark:bg-rose-500/20 text-rose-700 dark:text-rose-400 border-rose-200 dark:border-rose-500/30'
+                            }`}>
+                              {item.status}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           )}
 
@@ -689,7 +770,7 @@ export const CollaboratorActivitiesDrilldownModal: React.FC<CollaboratorActiviti
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="bg-slate-50 dark:bg-[#111a30] p-4 rounded-xl border border-slate-200 dark:border-slate-800">
                   <span className="text-[10px] font-black uppercase text-slate-500 dark:text-slate-400">Total de Paletes Abastecidos</span>
-                  <p className="text-2xl font-mono font-black text-slate-900 dark:text-white mt-1">{ressuprimento.totalPallets || 180} pl</p>
+                  <p className="text-2xl font-mono font-black text-slate-900 dark:text-white mt-1">{ressuprimento.totalPallets} pl</p>
                 </div>
                 <div className="bg-slate-50 dark:bg-[#111a30] p-4 rounded-xl border border-slate-200 dark:border-slate-800">
                   <span className="text-[10px] font-black uppercase text-slate-500 dark:text-slate-400">Tempo Médio por Pallet</span>
@@ -699,48 +780,54 @@ export const CollaboratorActivitiesDrilldownModal: React.FC<CollaboratorActiviti
                 <div className="bg-slate-50 dark:bg-[#111a30] p-4 rounded-xl border border-slate-200 dark:border-slate-800">
                   <span className="text-[10px] font-black uppercase text-slate-500 dark:text-slate-400">Eficiência de Picking</span>
                   <p className="text-2xl font-mono font-black text-sky-600 dark:text-sky-300 mt-1">{ressuprimento.eficienciaPct}%</p>
-                  <span className="text-[10px] text-slate-500 dark:text-slate-400">Status: {ressuprimento.status}</span>
+                  <span className="text-[10px] text-slate-500 dark:text-slate-400">Status: {ressuprimento.totalTarefas === 0 ? 'Sem registros' : ressuprimento.status}</span>
                 </div>
               </div>
 
-              <div className="overflow-x-auto bg-white dark:bg-[#111a30] rounded-xl border border-slate-200 dark:border-slate-800">
-                <table className="w-full text-left text-xs">
-                  <thead>
-                    <tr className="border-b border-slate-200 dark:border-slate-800 text-[10px] font-black uppercase text-slate-500 dark:text-slate-400 bg-slate-100 dark:bg-[#0b1222]">
-                      <th className="p-3">Data</th>
-                      <th className="p-3">Código</th>
-                      <th className="p-3">Descrição Produto</th>
-                      <th className="p-3 text-center">Paletes</th>
-                      <th className="p-3 text-center">Tempo Real</th>
-                      <th className="p-3 text-center">Tempo Meta</th>
-                      <th className="p-3 text-center">Ritmo / Palete</th>
-                      <th className="p-3 text-center">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {(ressuprimento.atividades.length > 0 ? ressuprimento.atividades : [
-                      { id: '1', data: 'Hoje', codigo: 10401, descricao: 'SKOL PILSNER LATA 350ML CX24', pallets: 6, duracaoMin: 24, metaMin: 30, ritmoMinPorPallet: 4.0, status: 'DENTRO DA META' },
-                      { id: '2', data: 'Hoje', codigo: 10402, descricao: 'BRAHMA CHOPP LATA 350ML CX24', pallets: 8, duracaoMin: 32, metaMin: 40, ritmoMinPorPallet: 4.0, status: 'DENTRO DA META' },
-                      { id: '3', data: 'Ontem', codigo: 10890, descricao: 'STELLA ARTOIS LN 330ML CX24', pallets: 4, duracaoMin: 18, metaMin: 20, ritmoMinPorPallet: 4.5, status: 'DENTRO DA META' },
-                    ]).map((item: any, idx: number) => (
-                      <tr key={`ressup-${item.id || item.codigo || idx}-${idx}`} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                        <td className="p-3 font-mono text-slate-700 dark:text-slate-300">{item.data}</td>
-                        <td className="p-3 font-mono font-bold text-indigo-600 dark:text-indigo-400">{item.codigo}</td>
-                        <td className="p-3 font-bold text-slate-900 dark:text-white">{item.descricao}</td>
-                        <td className="p-3 text-center font-mono font-bold text-sky-600 dark:text-sky-300">{item.pallets} pl</td>
-                        <td className="p-3 text-center font-mono text-slate-800 dark:text-slate-200">{item.duracaoMin} min</td>
-                        <td className="p-3 text-center font-mono text-slate-500 dark:text-slate-400">{item.metaMin} min</td>
-                        <td className="p-3 text-center font-mono font-black text-emerald-600 dark:text-emerald-400">{item.ritmoMinPorPallet} min/pl</td>
-                        <td className="p-3 text-center">
-                          <span className="px-2 py-0.5 rounded text-[10px] font-black uppercase bg-emerald-50 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/30">
-                            {item.status}
-                          </span>
-                        </td>
+              {ressuprimento.atividades.length === 0 ? (
+                <div className="p-8 text-center bg-slate-50 dark:bg-[#111a30] rounded-xl border border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
+                  Nenhuma movimentação de ressuprimento R&amp;R concluída registrada para <strong>{nome}</strong> até o momento.
+                </div>
+              ) : (
+                <div className="overflow-x-auto bg-white dark:bg-[#111a30] rounded-xl border border-slate-200 dark:border-slate-800">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-200 dark:border-slate-800 text-[10px] font-black uppercase text-slate-500 dark:text-slate-400 bg-slate-100 dark:bg-[#0b1222]">
+                        <th className="p-3">Data</th>
+                        <th className="p-3">Código</th>
+                        <th className="p-3">Descrição Produto</th>
+                        <th className="p-3 text-center">Paletes</th>
+                        <th className="p-3 text-center">Tempo Real</th>
+                        <th className="p-3 text-center">Tempo Meta</th>
+                        <th className="p-3 text-center">Ritmo / Palete</th>
+                        <th className="p-3 text-center">Status</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                      {ressuprimento.atividades.map((item, idx) => (
+                        <tr key={`ressup-${item.id || item.codigo || idx}-${idx}`} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                          <td className="p-3 font-mono text-slate-700 dark:text-slate-300">{item.data}</td>
+                          <td className="p-3 font-mono font-bold text-indigo-600 dark:text-indigo-400">{item.codigo}</td>
+                          <td className="p-3 font-bold text-slate-900 dark:text-white">{item.descricao}</td>
+                          <td className="p-3 text-center font-mono font-bold text-sky-600 dark:text-sky-300">{item.pallets} pl</td>
+                          <td className="p-3 text-center font-mono text-slate-800 dark:text-slate-200">{item.duracaoMin} min</td>
+                          <td className="p-3 text-center font-mono text-slate-500 dark:text-slate-400">{item.metaMin} min</td>
+                          <td className="p-3 text-center font-mono font-black text-emerald-600 dark:text-emerald-400">{item.ritmoMinPorPallet} min/pl</td>
+                          <td className="p-3 text-center">
+                            <span className={`px-2 py-0.5 rounded text-[10px] font-black uppercase border ${
+                              item.status === 'DENTRO DA META'
+                                ? 'bg-emerald-50 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 border-emerald-200 dark:border-emerald-500/30'
+                                : 'bg-rose-50 dark:bg-rose-500/20 text-rose-700 dark:text-rose-400 border-rose-200 dark:border-rose-500/30'
+                            }`}>
+                              {item.status}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           )}
 
@@ -962,7 +1049,7 @@ export const CollaboratorActivitiesDrilldownModal: React.FC<CollaboratorActiviti
         <div className="p-4 bg-slate-100/80 dark:bg-[#0a0f1d] border-t border-slate-200 dark:border-slate-800 flex items-center justify-between shrink-0">
           <span className="text-[10px] text-slate-500 dark:text-slate-400">
             {isEmpilhador ? (
-              <span>Metas Oficiais: <strong>EFC 96.0%</strong> • <strong>EFD 90.0%</strong> • <strong>TMR ≤50m</strong> • <strong>Ressup ≤5m/pl</strong> • <strong>WQI ≥95%</strong></span>
+              <span>Metas Oficiais: <strong>EFC 96.0%</strong> • <strong>EFD 90.0%</strong> • <strong>TMR Carreta ≤01:45 (105m) / Recarga ≤50m</strong> • <strong>Ressup ≤5m/pl</strong> • <strong>WQI ≥95%</strong></span>
             ) : (
               <span>Plataforma Workstation • Indicadores com Meta Oficial de <strong>6.23 HL/HH</strong></span>
             )}

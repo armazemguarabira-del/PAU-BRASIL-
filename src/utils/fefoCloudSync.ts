@@ -43,6 +43,7 @@ export async function saveSharedValidadesSelection(
   const keysArray = Array.from(keys);
   // 1. Salva localmente primeiro para resposta instantânea na UI
   saveSelectedValidadesKeys(keys, companyId);
+  window.dispatchEvent(new Event('fefo_selection_updated'));
 
   // 2. Persiste no Firestore para todos os colaboradores
   try {
@@ -107,6 +108,7 @@ export async function saveDefinitiveCloudValidade(
     localizacao?: string;
     bloco?: string;
     descricao?: string;
+    dataColeta?: string;
     originalQty?: number;
     userNome?: string;
     rawDoc?: any;
@@ -118,13 +120,25 @@ export async function saveDefinitiveCloudValidade(
   const finalQty = Number(adjustment.quantidade) >= 0 ? Number(adjustment.quantidade) : 0;
   const key = getAdjustmentKey(cod, valOrig);
 
+  const raw = adjustment.rawDoc || {};
+  const preservedDataColeta =
+    adjustment.dataColeta ||
+    raw.dataColeta ||
+    raw.dataRegistro ||
+    raw.dataContagem ||
+    raw.cadastradoEm ||
+    '';
+  const preservedDescricao = adjustment.descricao || raw.descricao || `Produto ${cod}`;
+
   const adjPayload: DashboardValidadeAdjustment = {
     codigo: cod,
     validadeOriginal: valOrig,
     novaValidade: finalVal,
     quantidade: finalQty,
-    localizacao: adjustment.localizacao || 'central',
-    bloco: adjustment.bloco || '',
+    localizacao: adjustment.localizacao || raw.localizacao || 'central',
+    bloco: adjustment.bloco !== undefined ? adjustment.bloco : (raw.bloco || ''),
+    descricao: preservedDescricao,
+    ...(preservedDataColeta ? { dataColeta: preservedDataColeta } : {}),
     isExcluded: false,
     ajustadoEm: new Date().toISOString(),
     ajustadoPor: adjustment.userNome || 'Colaborador',
@@ -149,28 +163,37 @@ export async function saveDefinitiveCloudValidade(
     console.warn('[saveDefinitiveCloudValidade] Erro ao salvar em FefoCloudAdjustmentsRepository:', err);
   }
 
-  // 3. Atualiza ou cria o documento no ValidadesRepository oficial
+  // 3. Atualiza ou cria o documento no ValidadesRepository oficial preservando metadados da coleta
   try {
-    const docId = adjustment.rawDoc?._docId || adjustment.rawDoc?.id || `val_${cod}_${finalVal.replace(/\//g, '')}`;
-    await ValidadesRepository.upsert(
-      String(docId),
-      {
-        id: String(docId),
-        codigo: cod,
-        descricao: adjustment.descricao || `Produto ${cod}`,
-        quantidade: finalQty,
-        caixa: finalQty,
-        totalUnities: finalQty,
-        totalUnitiesRaw: finalQty,
-        validade: finalVal,
-        localizacao: adjustment.localizacao || 'central',
-        bloco: adjustment.bloco || '',
-        empresaId: companyId,
-        atualizadoEm: new Date().toISOString(),
-        atualizadoPor: adjustment.userNome || 'Colaborador'
-      },
-      companyId
-    );
+    const docId = raw._docId || raw.id || `val_${cod}_${finalVal.replace(/\//g, '')}`;
+    const repoPayload: Record<string, any> = {
+      id: String(docId),
+      codigo: cod,
+      descricao: preservedDescricao,
+      quantidade: finalQty,
+      caixa: finalQty,
+      palhete: 0,
+      lastro: 0,
+      totalUnities: finalQty,
+      totalUnitiesRaw: finalQty,
+      validade: finalVal,
+      localizacao: adjustment.localizacao || raw.localizacao || 'central',
+      bloco: adjustment.bloco !== undefined ? adjustment.bloco : (raw.bloco || ''),
+      empresaId: companyId,
+      atualizadoEm: new Date().toISOString(),
+      atualizadoPor: adjustment.userNome || 'Colaborador'
+    };
+
+    if (preservedDataColeta) repoPayload.dataColeta = preservedDataColeta;
+    if (raw.dataRegistro) repoPayload.dataRegistro = raw.dataRegistro;
+    if (raw.dataContagem) repoPayload.dataContagem = raw.dataContagem;
+    if (raw.cadastradoEm) repoPayload.cadastradoEm = raw.cadastradoEm;
+    if (raw.semanaNumero !== undefined) repoPayload.semanaNumero = raw.semanaNumero;
+    if (raw.mesReferencia) repoPayload.mesReferencia = raw.mesReferencia;
+    if (raw.lote) repoPayload.lote = raw.lote;
+    if (raw.criadoEm) repoPayload.criadoEm = raw.criadoEm;
+
+    await ValidadesRepository.upsert(String(docId), repoPayload, companyId);
   } catch (err) {
     console.warn('[saveDefinitiveCloudValidade] Erro ao atualizar ValidadesRepository:', err);
   }
@@ -208,6 +231,8 @@ export function subscribeFefoCloudAdjustments(
               quantidade: Number(item.quantidade) >= 0 ? Number(item.quantidade) : 0,
               localizacao: item.localizacao || 'central',
               bloco: item.bloco || '',
+              ...(item.descricao ? { descricao: item.descricao } : {}),
+              ...(item.dataColeta ? { dataColeta: item.dataColeta } : {}),
               isExcluded: item.isExcluded === true,
               ajustadoEm: item.ajustadoEm || new Date().toISOString(),
               ajustadoPor: item.ajustadoPor || 'Colaborador',
@@ -217,10 +242,16 @@ export function subscribeFefoCloudAdjustments(
         });
       }
 
-      // Sincroniza com localStorage
+      // Sincroniza com localStorage mantendo sempre o registro com timestamp mais recente
       try {
         const local = getDashboardAdjustments(companyId);
-        const merged = { ...local, ...map };
+        const merged: Record<string, DashboardValidadeAdjustment> = { ...local };
+        Object.entries(map).forEach(([k, remoteAdj]) => {
+          const localAdj = merged[k];
+          if (!localAdj || !localAdj.ajustadoEm || (remoteAdj.ajustadoEm && remoteAdj.ajustadoEm >= localAdj.ajustadoEm)) {
+            merged[k] = remoteAdj;
+          }
+        });
         localStorage.setItem(`fefo_dashboard_adjustments_${companyId}`, JSON.stringify(merged));
       } catch (_) {}
 

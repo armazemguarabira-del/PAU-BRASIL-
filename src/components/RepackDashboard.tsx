@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { isCustomFirebaseConnected } from '../firebase';
 import { RepackRepository, getRepository } from '../db';
-import { RepackRow, Usuario, Empresa, RepackActionPlan, RepackA3Board } from '../types';
+import { RepackRow, Usuario, Empresa, RepackActionPlan, RepackA3Board, RepackProductionSession, ActiveRepackTimerState } from '../types';
 
 const repackActionPlansRepo = getRepository<RepackActionPlan>('repack_action_plans');
 const repackA3BoardsRepo = getRepository<RepackA3Board>('repack_a3_boards');
@@ -10,12 +10,20 @@ import { withTimestamps } from '../utils/firestoreUtils';
 import A3BoardComponent from './A3BoardComponent';
 import CalendarFilter from './CalendarFilter';
 import { SimuladorAgilidadeMeta } from './SimuladorAgilidadeMeta';
+import { RepackVisaoDiaria } from './RepackVisaoDiaria';
 import { PadraoOperacionalModal } from './PadraoOperacionalModal';
 import { RepackMetasParametrosCard } from './RepackMetasParametrosCard';
 import { IndicatorActionModal } from './IndicatorActionModal';
 import { QuadroAcoesDpo } from './QuadroAcoesDpo';
 import { useSystemTargets } from '../utils/useSystemTargets';
 import { buildOfficialRepackRows } from '../utils/repackDefaultData';
+import {
+  REPACK_PRODUCTION_UPDATED_EVENT,
+  consolidateProductionByDay,
+  fetchProductionSessionsSynced,
+  loadAllActiveTimersForCompany,
+  loadProductionSessionsLocal
+} from '../utils/repackProductionTimer';
 import { 
   Box, 
   Clock, 
@@ -240,7 +248,7 @@ const PIE_COLORS = [COLORS.azul, COLORS.verde, COLORS.amarelo, COLORS.roxo, COLO
 
 export default function RepackDashboard({ user, empresa, onBack, theme = 'light' }: RepackDashboardProps) {
   const { targets, updateTarget } = useSystemTargets(empresa?.id);
-  const metaProdutividadeCxH = targets['repack_produtividade'] || 10;
+  const metaProdutividadeCxH = targets['repack_produtividade'] || 20;
   const [isActionModalOpen, setIsActionModalOpen] = useState(false);
 
   const [embalagensConfig, setEmbalagensConfig] = useState<Record<string, { metaSec: number; label: string }>>(() => {
@@ -279,7 +287,7 @@ export default function RepackDashboard({ user, empresa, onBack, theme = 'light'
     } catch (e) {}
   };
 
-  const [activeSubTab, setActiveSubTab] = useState<'produtividade' | 'boarda3' | 'acoes'>('produtividade');
+  const [activeSubTab, setActiveSubTab] = useState<'produtividade' | 'visao_diaria' | 'simulador' | 'boarda3' | 'acoes'>('produtividade');
   const [isCompact, setIsCompact] = useState(false);
   const [biPage, setBiPage] = useState<'geral' | 'comparativos' | 'historico'>('geral');
   const [actualRepackRows, setActualRepackRows] = useState<RepackRow[]>([]);
@@ -289,6 +297,48 @@ export default function RepackDashboard({ user, empresa, onBack, theme = 'light'
   const [isRecalculatingGlobal, setIsRecalculatingGlobal] = useState(false);
   const [globalRecalcBanner, setGlobalRecalcBanner] = useState(false);
   const [recalcSummary, setRecalcSummary] = useState<{ total: number; dentro: number; fora: number; conformidadePct: number } | null>(null);
+
+  // Cronômetro consolidado de Produção Repack (sessões finalizadas + ativas)
+  const [productionSessions, setProductionSessions] = useState<RepackProductionSession[]>(() =>
+    loadProductionSessionsLocal(empresa?.id || 'demo')
+  );
+  const [activeTimers, setActiveTimers] = useState<ActiveRepackTimerState[]>(() =>
+    loadAllActiveTimersForCompany(empresa?.id || 'demo')
+  );
+  const [timerNowMs, setTimerNowMs] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    const companyId = empresa?.id || 'demo';
+    setProductionSessions(loadProductionSessionsLocal(companyId));
+    setActiveTimers(loadAllActiveTimersForCompany(companyId));
+    fetchProductionSessionsSynced(companyId)
+      .then(s => setProductionSessions(s))
+      .catch(() => {});
+
+    const handleProdSync = () => {
+      setProductionSessions(loadProductionSessionsLocal(companyId));
+      setActiveTimers(loadAllActiveTimersForCompany(companyId));
+      setTimerNowMs(Date.now());
+    };
+
+    window.addEventListener(REPACK_PRODUCTION_UPDATED_EVENT, handleProdSync);
+    window.addEventListener('storage', handleProdSync);
+    return () => {
+      window.removeEventListener(REPACK_PRODUCTION_UPDATED_EVENT, handleProdSync);
+      window.removeEventListener('storage', handleProdSync);
+    };
+  }, [empresa?.id]);
+
+  const hasRunningProductionTimer = useMemo(
+    () => activeTimers.some(t => t.status === 'running'),
+    [activeTimers]
+  );
+
+  useEffect(() => {
+    if (!hasRunningProductionTimer) return;
+    const interval = setInterval(() => setTimerNowMs(Date.now()), 1000);
+    return () => clearInterval(interval);
+  }, [hasRunningProductionTimer]);
 
   // Recalculate attainment across all rows based on current packaging targets
   const handleRecalcularAtingimento = () => {
@@ -785,14 +835,66 @@ export default function RepackDashboard({ user, empresa, onBack, theme = 'light'
     });
   }, [repackRows, activeColaborador, activeEmbalagem, activeStartDate, activeEndDate, activeMeta]);
 
+  const consolidatedByDay = useMemo(
+    () =>
+      consolidateProductionByDay(productionSessions, {
+        activeStates: activeTimers,
+        nowMs: timerNowMs,
+        filterOperador: activeColaborador
+      }),
+    [productionSessions, activeTimers, timerNowMs, activeColaborador]
+  );
+
+  const hasTimerOverrideInKpis = useMemo(() => {
+    if (activeEmbalagem !== 'todos' || activeMeta !== 'todos') return false;
+    return Object.entries(consolidatedByDay).some(([dISO, c]) => {
+      if (activeStartDate && dISO < activeStartDate) return false;
+      if (activeEndDate && dISO > activeEndDate) return false;
+      return c.totalNetSeconds > 0;
+    });
+  }, [consolidatedByDay, activeEmbalagem, activeMeta, activeStartDate, activeEndDate]);
+
   // Calculations for KPIs
   const totalSkus = useMemo(() => {
     return filteredRows.reduce((sum, r) => sum + (Number(r.quantidade) || 0), 0);
   }, [filteredRows]);
 
   const totalTempoGastoSec = useMemo(() => {
-    return filteredRows.reduce((sum, r) => sum + getRowDurationSec(r), 0);
-  }, [filteredRows]);
+    if (activeEmbalagem !== 'todos' || activeMeta !== 'todos') {
+      return filteredRows.reduce((sum, r) => sum + getRowDurationSec(r), 0);
+    }
+
+    const rowSecByDay: Record<string, number> = {};
+    filteredRows.forEach(r => {
+      const dISO =
+        r.dataISO ||
+        (r.data
+          ? r.data
+              .split('/')
+              .reverse()
+              .map(p => p.padStart(2, '0'))
+              .join('-')
+          : '');
+      const key = dISO || 'sem-data';
+      rowSecByDay[key] = (rowSecByDay[key] || 0) + getRowDurationSec(r);
+    });
+
+    const allDayKeys = new Set<string>(Object.keys(rowSecByDay));
+    Object.keys(consolidatedByDay).forEach(dISO => {
+      if (activeStartDate && dISO < activeStartDate) return;
+      if (activeEndDate && dISO > activeEndDate) return;
+      if ((consolidatedByDay[dISO]?.totalNetSeconds || 0) > 0) {
+        allDayKeys.add(dISO);
+      }
+    });
+
+    let total = 0;
+    allDayKeys.forEach(dISO => {
+      const timerSec = consolidatedByDay[dISO]?.totalNetSeconds || 0;
+      total += timerSec > 0 ? timerSec : rowSecByDay[dISO] || 0;
+    });
+    return total;
+  }, [filteredRows, consolidatedByDay, activeEmbalagem, activeMeta, activeStartDate, activeEndDate]);
 
   const tempoMedioPorSkuSec = useMemo(() => {
     if (totalSkus === 0) return 0;
@@ -1932,12 +2034,24 @@ export default function RepackDashboard({ user, empresa, onBack, theme = 'light'
             <span>Gerar Ações</span>
           </button>
 
-          <div className="flex items-center bg-gray-100 p-0.5 rounded-lg border border-gray-200/60">
+          <div className="flex flex-wrap items-center bg-gray-100 p-0.5 rounded-lg border border-gray-200/60">
             <button 
               onClick={() => setActiveSubTab('produtividade')}
               className={`px-3 py-1 rounded font-sans font-bold text-[9px] uppercase tracking-wider transition-all border-none cursor-pointer ${activeSubTab === 'produtividade' ? 'bg-[#032b5e] text-white shadow-xs' : 'text-gray-500 hover:text-[#032b5e] bg-transparent'}`}
             >
               Produtividade & BI
+            </button>
+            <button 
+              onClick={() => setActiveSubTab('visao_diaria')}
+              className={`px-3 py-1 rounded font-sans font-bold text-[9px] uppercase tracking-wider transition-all border-none cursor-pointer ${activeSubTab === 'visao_diaria' ? 'bg-[#032b5e] text-white shadow-xs' : 'text-gray-500 hover:text-[#032b5e] bg-transparent'}`}
+            >
+              🗓️ Visão Diária
+            </button>
+            <button 
+              onClick={() => setActiveSubTab('simulador')}
+              className={`px-3 py-1 rounded font-sans font-bold text-[9px] uppercase tracking-wider transition-all border-none cursor-pointer ${activeSubTab === 'simulador' ? 'bg-[#032b5e] text-white shadow-xs' : 'text-gray-500 hover:text-[#032b5e] bg-transparent'}`}
+            >
+              ⚡ Simulador de Meta
             </button>
             <button 
               onClick={() => setActiveSubTab('acoes')}
@@ -2131,7 +2245,7 @@ export default function RepackDashboard({ user, empresa, onBack, theme = 'light'
                         <span className="text-xs font-bold text-slate-400">CX/h</span>
                       </div>
                       <span className="text-[9px] text-slate-400 font-mono mt-1">
-                        {totalSkus} cx em {totalTempoTrabalhadoStr}
+                        {totalSkus} cx em {totalTempoTrabalhadoStr}{hasTimerOverrideInKpis ? ' • Cronômetro Real' : ''}
                       </span>
                     </div>
 
@@ -2948,7 +3062,45 @@ export default function RepackDashboard({ user, empresa, onBack, theme = 'light'
 
           </section>
 
+          {/* ── VISÃO ESPECIALIZADA POR DIA (DADOS DIÁRIOS E EFETIVOS) ── */}
+          <RepackVisaoDiaria
+            repackRows={filteredRows}
+            metaCxHora={metaProdutividadeCxH}
+            initialStartDate={activeStartDate}
+            initialEndDate={activeEndDate}
+            empresaId={empresa?.id || 'demo'}
+            productionSessions={productionSessions}
+            activeTimers={activeTimers}
+            filterColaborador={activeColaborador}
+            nowMs={timerNowMs}
+          />
         </div>
+        </div>
+      )}
+
+      {activeSubTab === 'visao_diaria' && (
+        <RepackVisaoDiaria
+          repackRows={filteredRows}
+          metaCxHora={metaProdutividadeCxH}
+          initialStartDate={activeStartDate}
+          initialEndDate={activeEndDate}
+          empresaId={empresa?.id || 'demo'}
+          productionSessions={productionSessions}
+          activeTimers={activeTimers}
+          filterColaborador={activeColaborador}
+          nowMs={timerNowMs}
+        />
+      )}
+
+      {activeSubTab === 'simulador' && (
+        <div className="bg-white border border-gray-200 rounded-2xl p-4 shadow-sm animate-fade-in">
+          <SimuladorAgilidadeMeta
+            tipo="repack"
+            totalHectolitros={totalHE}
+            totalCaixasUnidades={totalSkus}
+            tempoTotalMinutos={Math.round(totalTempoGastoSec / 60)}
+            metaCxHora={metaProdutividadeCxH}
+          />
         </div>
       )}
 

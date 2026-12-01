@@ -169,6 +169,103 @@ export const getGrupoName = (desc: string): string => {
   return 'Cervejas';
 };
 
+// Dicionário oficial de códigos de quebra x setor x motivo da avaria
+const QUEBRA_COD_INFO: Record<string, { setor: 'ARMAZEM' | 'ENTREGA' | 'MERCADO' | 'PUXADA'; motivo: string }> = {
+  // ARMAZÉM (520 - 541)
+  '520': { setor: 'ARMAZEM', motivo: 'INVERSÃO' },
+  '521': { setor: 'ARMAZEM', motivo: 'ACIDENTE DE TRABALHO' },
+  '522': { setor: 'ARMAZEM', motivo: 'ESTOURADA' },
+  '523': { setor: 'ARMAZEM', motivo: 'ESTUFADO' },
+  '524': { setor: 'ARMAZEM', motivo: 'FALTA NO PALETE' },
+  '525': { setor: 'ARMAZEM', motivo: 'QUEBRADA' },
+  '526': { setor: 'ARMAZEM', motivo: 'VAZAMENTO' },
+  '527': { setor: 'ARMAZEM', motivo: 'IMPUREZA' },
+  '528': { setor: 'ARMAZEM', motivo: 'FURTO' },
+  '529': { setor: 'ARMAZEM', motivo: 'TROCA - ARMAZÉM' },
+  '530': { setor: 'ARMAZEM', motivo: 'CLIENTE' },
+  '531': { setor: 'ARMAZEM', motivo: 'SEM GAS' },
+  '532': { setor: 'ARMAZEM', motivo: 'MAL CHEIO' },
+  '533': { setor: 'ARMAZEM', motivo: 'PRODUTO VENCIDO' },
+  '534': { setor: 'ARMAZEM', motivo: 'SEM TAMPA' },
+  '535': { setor: 'ARMAZEM', motivo: 'MAL CHAPEADA' },
+  '536': { setor: 'ARMAZEM', motivo: 'CONSUMO IMPROPRIO' },
+  '537': { setor: 'ARMAZEM', motivo: 'QUEBRA PICKING' },
+  '538': { setor: 'ARMAZEM', motivo: 'DIFERENÇA DE ESTOQUE' },
+  '539': { setor: 'ARMAZEM', motivo: 'QUEBRA COM MOVIMENTAÇÃO' },
+  '540': { setor: 'ARMAZEM', motivo: 'DIFERENÇA INVENTÁRIO' },
+  '541': { setor: 'ARMAZEM', motivo: 'EVENTOS' },
+  // ENTREGA (542 - 560)
+  '542': { setor: 'ENTREGA', motivo: 'CONSUMO IMPROPRIO' },
+  '543': { setor: 'ENTREGA', motivo: 'ACIDENTE DE TRABALHO' },
+  '544': { setor: 'ENTREGA', motivo: 'ESTOURADA' },
+  '545': { setor: 'ENTREGA', motivo: 'ESTUFADO' },
+  '546': { setor: 'ENTREGA', motivo: 'FALTA NO PALETE' },
+  '547': { setor: 'ENTREGA', motivo: 'QUEBRADA' },
+  '548': { setor: 'ENTREGA', motivo: 'VAZAMENTO' },
+  '549': { setor: 'ENTREGA', motivo: 'IMPUREZA' },
+  '550': { setor: 'ENTREGA', motivo: 'FURTO' },
+  '551': { setor: 'ENTREGA', motivo: 'CLIENTE' },
+  '552': { setor: 'ENTREGA', motivo: 'SEM GAS' },
+  '553': { setor: 'ENTREGA', motivo: 'MAL CHEIO' },
+  '554': { setor: 'ENTREGA', motivo: 'VENCIDO' },
+  '555': { setor: 'ENTREGA', motivo: 'SEM TAMPA' },
+  '556': { setor: 'ENTREGA', motivo: 'CARGA TOMBADA' },
+  '557': { setor: 'ENTREGA', motivo: 'QUEBRA COM MOVIMENTAÇÃO' },
+  '558': { setor: 'ENTREGA', motivo: 'EVENTOS' },
+  '559': { setor: 'ENTREGA', motivo: 'MAL CHAPEADA' },
+  '560': { setor: 'ENTREGA', motivo: 'INVERSÃO' },
+  // MERCADO (561 - 574)
+  '561': { setor: 'MERCADO', motivo: 'ACIDENTE DE TRABALHO' },
+  '562': { setor: 'MERCADO', motivo: 'ESTOURADA' },
+  '563': { setor: 'MERCADO', motivo: 'ESTUFADO' },
+  '564': { setor: 'MERCADO', motivo: 'FALTA NO PALETE' },
+  '565': { setor: 'MERCADO', motivo: 'QUEBRADA' },
+  '566': { setor: 'MERCADO', motivo: 'VAZAMENTO' },
+  '567': { setor: 'MERCADO', motivo: 'IMPUREZA' },
+  '568': { setor: 'MERCADO', motivo: 'FURTO' },
+  '569': { setor: 'MERCADO', motivo: 'TROCA' },
+  '570': { setor: 'MERCADO', motivo: 'CLIENTE' },
+  '571': { setor: 'MERCADO', motivo: 'SEM GAS' },
+  '572': { setor: 'MERCADO', motivo: 'MAL CHEIO' },
+  '573': { setor: 'MERCADO', motivo: 'VENCIDO' },
+  '574': { setor: 'MERCADO', motivo: 'SEM TAMPA' },
+  // PUXADA (575 - 589)
+  '575': { setor: 'PUXADA', motivo: 'ESTUFADO' },
+  '576': { setor: 'PUXADA', motivo: 'FALTA NO PALETE' },
+  '577': { setor: 'PUXADA', motivo: 'QUEBRADA' },
+  '578': { setor: 'PUXADA', motivo: 'VAZAMENTO' },
+  '579': { setor: 'PUXADA', motivo: 'IMPUREZA' },
+  '580': { setor: 'PUXADA', motivo: 'FURTO' },
+  '581': { setor: 'PUXADA', motivo: 'TROCA' },
+  '582': { setor: 'PUXADA', motivo: 'CLIENTE' },
+  '583': { setor: 'PUXADA', motivo: 'SEM GAS' },
+  '584': { setor: 'PUXADA', motivo: 'MAL CHEIO' },
+  '585': { setor: 'PUXADA', motivo: 'VENCIDO' },
+  '587': { setor: 'PUXADA', motivo: 'CARGA TOMBADA' },
+  '588': { setor: 'PUXADA', motivo: 'MAL CHAPEADA' },
+  '589': { setor: 'PUXADA', motivo: 'QUEBRA COM MOVIMENTAÇÃO' }
+};
+
+const SETOR_LABELS: Record<string, string> = {
+  'ARMAZEM': 'Armazém',
+  'ENTREGA': 'Entrega',
+  'MERCADO': 'Mercado',
+  'PUXADA': 'Puxada'
+};
+
+const resolveQuebraInfo = (q: QuebraRow) => {
+  const cod = String(q.codQuebra || '').trim();
+  const codeMeta = cod ? QUEBRA_COD_INFO[cod] : undefined;
+  const rawArea = String(q.area || '').trim().toUpperCase();
+  const setor = rawArea && ['ARMAZEM', 'ENTREGA', 'MERCADO', 'PUXADA'].includes(rawArea)
+    ? rawArea
+    : (codeMeta?.setor || rawArea || 'ARMAZEM');
+  const rawMotivo = String(q.motivo || '').trim().toUpperCase();
+  const motivo = codeMeta?.motivo || rawMotivo || 'QUEBRA OPERACIONAL';
+  const motivoLabel = cod ? `[${cod}] ${motivo}` : motivo;
+  return { cod, setor, motivo, motivoLabel };
+};
+
 function QuebrasDashboardInner({ user, empresa, onBack, initialSubTab }: QuebrasDashboardProps) {
   const { filters, toggleFilter, isFiltered, filterData, clearAllFilters } = useCrossFilter();
 
@@ -771,28 +868,71 @@ function QuebrasDashboardInner({ user, empresa, onBack, initialSubTab }: Quebras
 
   // SKU Pareto computation
   const sortedSkus = useMemo(() => {
-    const skuMap: Record<string, { desc: string; quantCx: number; quantHE: number; valorTotal: number }> = {};
+    const skuMap: Record<string, {
+      desc: string;
+      quantCx: number;
+      quantHE: number;
+      valorTotal: number;
+      setores: Record<string, number>;
+      motivos: Record<string, { cod: string; motivo: string; label: string; qty: number }>;
+    }> = {};
+
     skuFilteredData.forEach(q => {
       const cod = q.codProduto || 'S/C';
       if (!skuMap[cod]) {
-        skuMap[cod] = { desc: q.descricao, quantCx: 0, quantHE: 0, valorTotal: 0 };
+        skuMap[cod] = {
+          desc: q.descricao,
+          quantCx: 0,
+          quantHE: 0,
+          valorTotal: 0,
+          setores: {},
+          motivos: {}
+        };
       }
-      skuMap[cod].quantCx += q.quantidade;
-      const he = convertCxToHE(q.quantidade, q.descricao, q.codProduto);
+      const qty = Number(q.quantidade) || 0;
+      skuMap[cod].quantCx += qty;
+      const he = convertCxToHE(qty, q.descricao, q.codProduto);
       skuMap[cod].quantHE += he;
       const valor = getItemValorReal(q);
       skuMap[cod].valorTotal += valor;
+
+      const info = resolveQuebraInfo(q);
+      skuMap[cod].setores[info.setor] = (skuMap[cod].setores[info.setor] || 0) + qty;
+
+      const mKey = info.motivoLabel;
+      if (!skuMap[cod].motivos[mKey]) {
+        skuMap[cod].motivos[mKey] = {
+          cod: info.cod,
+          motivo: info.motivo,
+          label: info.motivoLabel,
+          qty: 0
+        };
+      }
+      skuMap[cod].motivos[mKey].qty += qty;
     });
 
     return Object.entries(skuMap)
-      .map(([cod, item]) => ({
-        cod,
-        desc: item.desc,
-        quantCx: item.quantCx,
-        quantHE: Math.round(item.quantHE * 100) / 100,
-        valorTotal: Math.round(item.valorTotal * 100) / 100,
-        quant: viewUnit === 'sku' ? item.quantCx : viewUnit === 'hl' ? Math.round(item.quantHE * 100) / 100 : Math.round(item.valorTotal * 100) / 100,
-      }))
+      .map(([cod, item]) => {
+        const setoresList = Object.entries(item.setores)
+          .map(([setor, qty]) => ({ setor, label: SETOR_LABELS[setor] || setor, qty }))
+          .sort((a, b) => b.qty - a.qty);
+        const motivosList = Object.values(item.motivos)
+          .sort((a, b) => b.qty - a.qty);
+
+        return {
+          cod,
+          desc: item.desc,
+          quantCx: item.quantCx,
+          quantHE: Math.round(item.quantHE * 100) / 100,
+          valorTotal: Math.round(item.valorTotal * 100) / 100,
+          quant: viewUnit === 'sku' ? item.quantCx : viewUnit === 'hl' ? Math.round(item.quantHE * 100) / 100 : Math.round(item.valorTotal * 100) / 100,
+          topSetor: setoresList[0]?.setor || 'ARMAZEM',
+          topSetorLabel: setoresList[0]?.label || 'Armazém',
+          setoresList,
+          topMotivo: motivosList[0] || { cod: '', motivo: 'QUEBRA OPERACIONAL', label: 'QUEBRA OPERACIONAL', qty: item.quantCx },
+          motivosList
+        };
+      })
       .sort((a, b) => {
         if (viewUnit === 'rs') return b.valorTotal - a.valorTotal;
         if (viewUnit === 'hl') return b.quantHE - a.quantHE;
@@ -800,7 +940,19 @@ function QuebrasDashboardInner({ user, empresa, onBack, initialSubTab }: Quebras
       });
   }, [skuFilteredData, viewUnit]);
 
-  const topSku = sortedSkus[0] || { cod: '-', desc: 'Nenhum', quant: 0, quantCx: 0, quantHE: 0, valorTotal: 0 };
+  const topSku = sortedSkus[0] || {
+    cod: '-',
+    desc: 'Nenhum',
+    quant: 0,
+    quantCx: 0,
+    quantHE: 0,
+    valorTotal: 0,
+    topSetor: 'ARMAZEM',
+    topSetorLabel: 'Armazém',
+    setoresList: [],
+    topMotivo: { cod: '', motivo: '-', label: '-', qty: 0 },
+    motivosList: []
+  };
   const topSkuPct = totalQuant > 0 ? ((topSku.quant / totalQuant) * 100).toFixed(1) : '0';
 
   // Critical Area computation
@@ -965,7 +1117,12 @@ function QuebrasDashboardInner({ user, empresa, onBack, initialSubTab }: Quebras
       emb: getEmbalagemName(s.desc),
       volumeHl: s.quantHE,
       quantidade: s.quantCx,
-      valor: s.valorTotal
+      valor: s.valorTotal,
+      topSetor: s.topSetor,
+      topSetorLabel: s.topSetorLabel,
+      setoresList: s.setoresList,
+      topMotivo: s.topMotivo,
+      motivosList: s.motivosList
     }));
   }, [sortedSkus]);
 
@@ -1040,7 +1197,7 @@ function QuebrasDashboardInner({ user, empresa, onBack, initialSubTab }: Quebras
         } else {
           val = getItemValorReal(r);
         }
-        const valorFmt = `R$ ${Number(val).toFixed(2)}`;
+        const valorFmt = `R$ ${Number(val || 0).toFixed(2).replace('.', ',')}`;
 
         // 7. Área
         const area = r.area || '-';
@@ -1138,7 +1295,7 @@ function QuebrasDashboardInner({ user, empresa, onBack, initialSubTab }: Quebras
       } else {
         hl = convertCxToHE(qtd, r.descricao || '', codSku);
       }
-      const hlFmt = hl.toFixed(2);
+      const hlFmt = Number(hl || 0).toFixed(2).replace('.', ',');
 
       let val = 0;
       if (r.valorTotal !== undefined && r.valorTotal !== null && Number(r.valorTotal) > 0) {
@@ -1148,7 +1305,7 @@ function QuebrasDashboardInner({ user, empresa, onBack, initialSubTab }: Quebras
       } else {
         val = getItemValorReal(r);
       }
-      const valorFmt = `R$ ${val.toFixed(2)}`;
+      const valorFmt = `R$ ${Number(val || 0).toFixed(2).replace('.', ',')}`;
 
       const area = (r.area || '-').replace(/"/g, '""');
       const turno = (r.turno || '-').replace(/"/g, '""');
@@ -2633,12 +2790,14 @@ function QuebrasDashboardInner({ user, empresa, onBack, initialSubTab }: Quebras
                 </div>
               </div>
               <div className="overflow-x-auto max-h-[400px] overflow-y-auto">
-                <table className="w-full border-collapse font-sans text-xs min-w-[700px]">
+                <table className="w-full border-collapse font-sans text-xs min-w-[960px]">
                   <thead>
                     <tr className={`border-b sticky top-0 z-10 ${theme === 'dark' ? 'bg-slate-800 border-slate-700 text-slate-300' : 'bg-slate-100 border-gray-200 text-gray-500'}`}>
                       <th className="p-2.5 text-left uppercase tracking-wider text-[9px]">Posição</th>
                       <th className="p-2.5 text-left uppercase tracking-wider text-[9px]">Código</th>
                       <th className="p-2.5 text-left uppercase tracking-wider text-[9px]">Descrição</th>
+                      <th className="p-2.5 text-left uppercase tracking-wider text-[9px]">Setor</th>
+                      <th className="p-2.5 text-left uppercase tracking-wider text-[9px]">Motivo da Avaria (Cód.)</th>
                       <th className="p-2.5 text-right uppercase tracking-wider text-[9px]">Unidades Avariadas</th>
                       <th className="p-2.5 text-right uppercase tracking-wider text-[9px]">Impacto Financeiro</th>
                       <th className="p-2.5 text-right uppercase tracking-wider text-[9px]">Impacto em Hectolitro (HE)</th>
@@ -2647,7 +2806,7 @@ function QuebrasDashboardInner({ user, empresa, onBack, initialSubTab }: Quebras
                   <tbody className={`divide-y ${theme === 'dark' ? 'divide-slate-800' : 'divide-gray-100'}`}>
                     {sortedSkus.length === 0 ? (
                       <tr>
-                        <td colSpan={6} className="p-6 text-center text-gray-400 font-bold uppercase text-[10px]">
+                        <td colSpan={8} className="p-6 text-center text-gray-400 font-bold uppercase text-[10px]">
                           Sem produtos no ranking para os filtros selecionados
                         </td>
                       </tr>
@@ -2657,6 +2816,17 @@ function QuebrasDashboardInner({ user, empresa, onBack, initialSubTab }: Quebras
                         const isSelected = isFiltered('produto', item.desc) || isFiltered('produto', item.cod) || isFiltered('codProduto', item.cod);
                         const filterVal = (item.cod && item.cod !== 'S/C') ? item.cod : item.desc;
                         const filterLabel = (item.cod && item.cod !== 'S/C') ? `SKU ${item.cod} - ${item.desc}` : item.desc;
+                        const setorBadgeClass =
+                          item.topSetor === 'ARMAZEM'
+                            ? (theme === 'dark' ? 'bg-blue-500/15 text-blue-300 border-blue-500/30' : 'bg-blue-50 text-blue-700 border-blue-200')
+                            : item.topSetor === 'ENTREGA'
+                            ? (theme === 'dark' ? 'bg-amber-500/15 text-amber-300 border-amber-500/30' : 'bg-amber-50 text-amber-700 border-amber-200')
+                            : item.topSetor === 'MERCADO'
+                            ? (theme === 'dark' ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' : 'bg-emerald-50 text-emerald-700 border-emerald-200')
+                            : (theme === 'dark' ? 'bg-purple-500/15 text-purple-300 border-purple-500/30' : 'bg-purple-50 text-purple-700 border-purple-200');
+                        const setoresTitle = item.setoresList.map(s => `${s.label}: ${s.qty.toLocaleString('pt-BR')} un`).join(' | ');
+                        const motivosTitle = item.motivosList.map(m => `${m.label}: ${m.qty.toLocaleString('pt-BR')} un`).join(' | ');
+
                         return (
                           <tr 
                             key={`sku-row-${item.cod}-${item.desc}-${index}`} 
@@ -2671,6 +2841,37 @@ function QuebrasDashboardInner({ user, empresa, onBack, initialSubTab }: Quebras
                             <td className={`p-2.5 font-bold ${theme === 'dark' ? 'text-slate-200' : 'text-slate-800'}`}>#{index + 1}</td>
                             <td className={`p-2.5 font-mono font-bold ${theme === 'dark' ? 'text-blue-300' : 'text-slate-700'}`}>{item.cod}</td>
                             <td className={`p-2.5 font-semibold uppercase ${theme === 'dark' ? 'text-slate-200' : 'text-slate-800'}`}>{item.desc}</td>
+                            <td className="p-2.5" title={setoresTitle}>
+                              <div className="flex items-center gap-1 flex-wrap">
+                                <span className={`inline-flex items-center px-2 py-0.5 rounded-md border text-[10px] font-bold uppercase tracking-wide ${setorBadgeClass}`}>
+                                  {item.topSetorLabel}
+                                </span>
+                                {item.setoresList.length > 1 && (
+                                  <span className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded ${theme === 'dark' ? 'bg-slate-800 text-slate-400' : 'bg-slate-100 text-slate-500'}`}>
+                                    +{item.setoresList.length - 1}
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+                            <td className="p-2.5 max-w-[260px]" title={motivosTitle}>
+                              <div className="flex items-center gap-1.5">
+                                {item.topMotivo.cod && (
+                                  <span className={`font-mono text-[10px] font-black px-1.5 py-0.5 rounded border shrink-0 ${
+                                    theme === 'dark' ? 'bg-rose-500/15 text-rose-300 border-rose-500/30' : 'bg-rose-50 text-rose-700 border-rose-200'
+                                  }`}>
+                                    {item.topMotivo.cod}
+                                  </span>
+                                )}
+                                <span className={`text-[11px] font-semibold uppercase truncate ${theme === 'dark' ? 'text-slate-200' : 'text-slate-700'}`}>
+                                  {item.topMotivo.motivo}
+                                </span>
+                                {item.motivosList.length > 1 && (
+                                  <span className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded shrink-0 ${theme === 'dark' ? 'bg-slate-800 text-amber-300' : 'bg-amber-50 text-amber-700'}`}>
+                                    +{item.motivosList.length - 1}
+                                  </span>
+                                )}
+                              </div>
+                            </td>
                             <td className="p-2.5 text-right text-[#ef4444] font-black">{item.quantCx.toLocaleString('pt-BR')} un</td>
                             <td className={`p-2.5 text-right font-bold font-mono ${theme === 'dark' ? 'text-emerald-400' : 'text-emerald-700'}`}>
                               {item.valorTotal.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}
@@ -3027,6 +3228,8 @@ function QuebrasDashboardInner({ user, empresa, onBack, initialSubTab }: Quebras
                     }`}>
                       <th className="py-2.5 px-3">Cód</th>
                       <th className="py-2.5 px-3">Descrição do SKU</th>
+                      <th className="py-2.5 px-3">Setor</th>
+                      <th className="py-2.5 px-3">Motivo da Avaria (Cód.)</th>
                       <th className="py-2.5 px-3">Embalagem</th>
                       <th className="py-2.5 px-3 text-right">Volume (HL)</th>
                       <th className="py-2.5 px-3 text-right">Quantidade</th>
@@ -3036,18 +3239,43 @@ function QuebrasDashboardInner({ user, empresa, onBack, initialSubTab }: Quebras
                   <tbody className="divide-y divide-gray-100 dark:divide-slate-800 text-xs">
                     {skuRanking.length === 0 ? (
                       <tr>
-                        <td colSpan={6} className="py-6 text-center text-gray-400 text-xs">
+                        <td colSpan={8} className="py-6 text-center text-gray-400 text-xs">
                           Nenhum registro encontrado para os filtros selecionados.
                         </td>
                       </tr>
                     ) : (
                       skuRanking.slice(0, 15).map((item, idx) => {
+                        const setoresTitle = item.setoresList.map(s => `${s.label}: ${s.qty.toLocaleString('pt-BR')} un`).join(' | ');
+                        const motivosTitle = item.motivosList.map(m => `${m.label}: ${m.qty.toLocaleString('pt-BR')} un`).join(' | ');
                         return (
                           <tr key={idx} className={`transition-colors ${
                             theme === 'dark' ? 'hover:bg-slate-800/40' : 'hover:bg-gray-50'
                           }`}>
                             <td className="py-2.5 px-3 font-mono font-bold text-gray-400 text-[11px]">{item.cod}</td>
                             <td className="py-2.5 px-3 font-bold">{item.desc}</td>
+                            <td className="py-2.5 px-3" title={setoresTitle}>
+                              <span className="inline-flex items-center px-2 py-0.5 rounded bg-blue-500/10 text-blue-600 dark:text-blue-300 text-[10px] font-bold uppercase">
+                                {item.topSetorLabel}
+                                {item.setoresList.length > 1 ? ` (+${item.setoresList.length - 1})` : ''}
+                              </span>
+                            </td>
+                            <td className="py-2.5 px-3 max-w-[240px]" title={motivosTitle}>
+                              <div className="flex items-center gap-1.5">
+                                {item.topMotivo.cod && (
+                                  <span className="font-mono text-[10px] font-black px-1.5 py-0.5 rounded bg-rose-500/10 text-rose-600 dark:text-rose-300 shrink-0">
+                                    {item.topMotivo.cod}
+                                  </span>
+                                )}
+                                <span className="truncate font-semibold text-[11px] uppercase">
+                                  {item.topMotivo.motivo}
+                                </span>
+                                {item.motivosList.length > 1 && (
+                                  <span className="text-[9px] font-mono font-bold text-amber-600 dark:text-amber-300 shrink-0">
+                                    +{item.motivosList.length - 1}
+                                  </span>
+                                )}
+                              </div>
+                            </td>
                             <td className="py-2.5 px-3 font-medium text-gray-500">{item.emb}</td>
                             <td className="py-2.5 px-3 text-right font-bold text-blue-600 dark:text-blue-400">
                               {item.volumeHl.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} HL

@@ -47,6 +47,7 @@ export function ImportTmrJsonModal({
   const [copiedSample, setCopiedSample] = useState<boolean>(false);
   const [importMode, setImportMode] = useState<'merge' | 'replace'>('merge');
   const [successToast, setSuccessToast] = useState<string | null>(null);
+  const [errorToast, setErrorToast] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -117,6 +118,7 @@ export function ImportTmrJsonModal({
   const handleConfirmImport = () => {
     if (!parsedResult || !parsedResult.valid || parsedResult.items.length === 0) return;
 
+    setErrorToast(null);
     const res = importCompletedTmrJsonBatch(empresaId, parsedResult.items, importMode);
     if (res.success) {
       setSuccessToast(`✅ Sucesso! ${res.count} demandas TMR concluídas importadas.`);
@@ -126,7 +128,7 @@ export function ImportTmrJsonModal({
         onClose();
       }, 1200);
     } else {
-      alert('Erro ao salvar os dados importados. Tente novamente.');
+      setErrorToast('Erro ao salvar os dados importados. Tente novamente.');
     }
   };
 
@@ -144,7 +146,7 @@ export function ImportTmrJsonModal({
               <h3 className="text-lg font-black text-white flex items-center gap-2">
                 Importar Histórico TMR Concluído (JSON)
                 <span className="text-[10px] font-mono px-2 py-0.5 bg-purple-500/20 text-purple-300 border border-purple-500/40 rounded-full font-bold">
-                  SLA ≤ 150m
+                  SLA ≤ 01:45 (105m)
                 </span>
               </h3>
               <p className="text-xs text-slate-400">
@@ -160,10 +162,15 @@ export function ImportTmrJsonModal({
           </button>
         </div>
 
-        {/* TOAST SUCCESS NOTIFICATION */}
+        {/* TOAST SUCCESS / ERROR NOTIFICATION */}
         {successToast && (
           <div className="bg-emerald-600 text-white font-bold p-3 text-center text-sm shadow-md animate-pulse">
             {successToast}
+          </div>
+        )}
+        {errorToast && (
+          <div className="bg-rose-600 text-white font-bold p-3 text-center text-sm shadow-md">
+            {errorToast}
           </div>
         )}
 
@@ -304,12 +311,12 @@ export function ImportTmrJsonModal({
                     </div>
 
                     <div className="bg-[#111827] p-3 rounded-xl border border-emerald-900/50 flex flex-col">
-                      <span className="text-[10px] uppercase font-bold text-emerald-400">Dentro da Meta (≤150m)</span>
+                      <span className="text-[10px] uppercase font-bold text-emerald-400">Dentro da Meta (≤01:45)</span>
                       <span className="text-2xl font-black text-emerald-400">{parsedResult.dentroSlaCount}</span>
                     </div>
 
                     <div className="bg-[#111827] p-3 rounded-xl border border-rose-900/50 flex flex-col">
-                      <span className="text-[10px] uppercase font-bold text-rose-400">Fora da Meta (&gt;150m)</span>
+                      <span className="text-[10px] uppercase font-bold text-rose-400">Fora da Meta (&gt;01:45)</span>
                       <span className="text-2xl font-black text-rose-400">{parsedResult.foraSlaCount}</span>
                     </div>
                   </div>
@@ -335,7 +342,9 @@ export function ImportTmrJsonModal({
                         </thead>
                         <tbody className="divide-y divide-slate-800/60 font-mono text-[11px]">
                           {parsedResult.items.map((item, idx) => {
-                            const isWithin = (item.duracaoMin || 0) <= 150;
+                            const isRecarga = item.tipoCarga === 'Recarga' || item.tipoCarga === 'Terceiros';
+                            const slaMin = isRecarga ? 50 : 105;
+                            const isWithin = (item.duracaoMin || 0) <= slaMin;
                             return (
                               <tr key={`prev_${idx}`} className="hover:bg-slate-900/50 transition-colors">
                                 <td className="p-2.5 font-bold text-amber-300">{item.carreta}</td>
@@ -355,7 +364,7 @@ export function ImportTmrJsonModal({
                                       ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30' 
                                       : 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
                                   }`}>
-                                    {isWithin ? '✓ Dentro (≤150m)' : '⚠ Fora (>150m)'}
+                                    {isWithin ? `✓ Dentro (≤${isRecarga ? '50m' : '01:45'})` : `⚠ Fora (>${isRecarga ? '50m' : '01:45'})`}
                                   </span>
                                 </td>
                               </tr>

@@ -10,7 +10,7 @@ interface RetornoDeRotaDashboardProps {
   theme?: 'light' | 'dark';
 }
 
-const EXTERNAL_URL = 'https://armazemguarabira-del.github.io/RETORNO-DE-ROTA-PRINCIPAL-/';
+const EXTERNAL_URL = 'https://armazemguarabira-del.github.io/RETORNO-DE-ROTA/';
 
 export default function RetornoDeRotaDashboard({
   onBack,

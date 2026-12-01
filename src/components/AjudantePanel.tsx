@@ -4,6 +4,14 @@ import { useEmpresaData } from '../context/EmpresaDataContext';
 import { saveJornadaRecord, JornadaRecord } from '../utils/jornadaUtils';
 import { OperationalCollaboratorPnpBanner } from './OperationalCollaboratorPnpBanner';
 import { getTaskRealDurationMinutes, parseDurationToMinutes } from '../utils/pnpCollaboratorUtils';
+import {
+  REPACK_DEFAULT_META_SKU_HORA,
+  REPACK_PRODUCTION_UPDATED_EVENT,
+  consolidateProductionByDay,
+  getLocalDateISO,
+  loadActiveTimerState,
+  loadProductionSessionsLocal
+} from '../utils/repackProductionTimer';
 
 // Lazy load sub-panels to make the page significantly lighter and faster to load
 const RepackPanel = lazy(() => import('./RepackPanel'));
@@ -282,6 +290,7 @@ export default function AjudantePanel({ user, empresa, theme = 'dark' }: Ajudant
     window.addEventListener('despejo-db-updated', handleSync);
     window.addEventListener('repack-updated', handleSync);
     window.addEventListener('repack-db-updated', handleSync);
+    window.addEventListener(REPACK_PRODUCTION_UPDATED_EVENT, handleSync);
     window.addEventListener('empresa-data-reload', handleSync);
     window.addEventListener('storage', handleSync);
 
@@ -291,13 +300,14 @@ export default function AjudantePanel({ user, empresa, theme = 'dark' }: Ajudant
       window.removeEventListener('despejo-db-updated', handleSync);
       window.removeEventListener('repack-updated', handleSync);
       window.removeEventListener('repack-db-updated', handleSync);
+      window.removeEventListener(REPACK_PRODUCTION_UPDATED_EVENT, handleSync);
       window.removeEventListener('empresa-data-reload', handleSync);
       window.removeEventListener('storage', handleSync);
     };
   }, []);
 
   // Non-blocking data loading for today's productivity meta compliance (Repack & Despejo)
-  const todayISO = React.useMemo(() => new Date().toISOString().split('T')[0], []);
+  const todayISO = React.useMemo(() => getLocalDateISO(), []);
   const todayStr = React.useMemo(() => new Date().toLocaleDateString('pt-BR'), []);
 
   const [todayRepackEntries, setTodayRepackEntries] = useState<any[]>([]);
@@ -441,16 +451,27 @@ export default function AjudantePanel({ user, empresa, theme = 'dark' }: Ajudant
         return sum + (metaUnit * qty);
       }, 0);
 
-      // Soma estritamente apenas os períodos em que o operador esteve em atividade de Repack (início e término de cada lote)
-      const rRealMins = userRepackFiltered.reduce((sum, r) => {
+      // Soma estritamente apenas os períodos em que o operador esteve em atividade de Repack
+      const rowRepackRealMins = userRepackFiltered.reduce((sum, r) => {
         return sum + getTaskRealDurationMinutes(r);
       }, 0);
 
-      const rMissed = userRepackFiltered.length > 0 && rRealMins > rMetaMins;
+      // Se existir cronômetro de produção Repack registrado hoje para o operador, prioriza tempo consolidado real
+      const activeTimer = loadActiveTimerState(companyId, user.nome || 'Operador');
+      const prodSessions = loadProductionSessionsLocal(companyId);
+      const consolidatedMap = consolidateProductionByDay(prodSessions, {
+        activeStates: [activeTimer],
+        nowMs: Date.now(),
+        filterOperador: user.nome
+      });
+      const timerTodaySec = consolidatedMap[todayISO]?.totalNetSeconds || 0;
+      const rRealMins = timerTodaySec > 0 ? timerTodaySec / 60 : rowRepackRealMins;
+
       const rQty = userRepackFiltered.reduce((sum, r) => sum + (Number(r.quantidade) || 0), 0);
       const rHours = rRealMins / 60;
-      const rCxHora = rHours > 0 ? (rQty / rHours) : 0;
-      const rGatilho = userRepackFiltered.length > 0 && rCxHora < 10.0;
+      const rCxHora = rHours > 0 ? Math.round((rQty / rHours) * 10) / 10 : 0;
+      const rMissed = (userRepackFiltered.length > 0 || timerTodaySec > 0) && rCxHora < REPACK_DEFAULT_META_SKU_HORA;
+      const rGatilho = rMissed;
 
       // Despejo: Soma de tempo padrão (50 seg/un) vs Tempo real efetivo
       const dMetaMins = userDespejoFiltered.reduce((sum, d) => {
@@ -701,7 +722,7 @@ export default function AjudantePanel({ user, empresa, theme = 'dark' }: Ajudant
       {/* BANNER OFICIAL DE DESEMPENHO PNP DO COLABORADOR */}
       <OperationalCollaboratorPnpBanner user={user} theme={theme} />
 
-      {/* HEADER BAR & SHIFT CONTROL */}
+      {/* HEADER BAR */}
       <div className="bg-white dark:bg-[#11151c] border border-slate-200 dark:border-[#222d3a] text-slate-900 dark:text-slate-100 p-4 sm:p-5 rounded-2xl flex flex-col md:flex-row items-start md:items-center justify-between gap-4 shadow-sm">
         <div className="flex items-center gap-3.5">
           <div className="p-3 bg-blue-50 dark:bg-blue-500/10 border border-blue-100 dark:border-blue-500/30 rounded-2xl text-blue-600 dark:text-blue-400 shrink-0">
@@ -719,55 +740,11 @@ export default function AjudantePanel({ user, empresa, theme = 'dark' }: Ajudant
           </div>
         </div>
 
-        {/* CONTROLES DA JORNADA & INTERVALO */}
-        <div className="flex flex-wrap items-center gap-3 w-full md:w-auto justify-end">
-          {!shiftStarted ? (
-            <button
-              onClick={handleStartShift}
-              className="px-6 py-2.5 rounded-xl bg-[#00a86b] hover:bg-[#00925d] text-white font-black text-xs uppercase tracking-wider flex items-center gap-2 cursor-pointer shadow-sm transition-all"
-            >
-              <Play className="w-4 h-4 fill-white" />
-              <span>INICIAR JORNADA</span>
-            </button>
-          ) : (
-            <div className="flex flex-wrap items-center gap-2 bg-slate-50 dark:bg-[#151b23] p-1.5 rounded-xl border border-slate-200 dark:border-[#222d3a]">
-              <div className="px-3 py-1 flex items-center gap-2 text-xs font-mono font-bold text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-500/10 rounded-lg border border-emerald-200 dark:border-emerald-500/30">
-                <span className="relative flex h-2 w-2">
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                  <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
-                </span>
-                <span>JORNADA ATIVA ({shiftStartTime})</span>
-              </div>
-
-              {!inInterval ? (
-                <button
-                  onClick={handleStartInterval}
-                  className="px-3 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 dark:bg-amber-500/20 dark:hover:bg-amber-500/30 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-500/40 text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 cursor-pointer"
-                  title="Marcar início do intervalo de almoço/descanso"
-                >
-                  <Utensils className="w-3.5 h-3.5" />
-                  <span>Sair P/ Intervalo</span>
-                </button>
-              ) : (
-                <button
-                  onClick={handleEndInterval}
-                  className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer shadow-sm animate-pulse"
-                  title="Marcar retorno do intervalo"
-                >
-                  <Clock className="w-3.5 h-3.5" />
-                  <span>Retornar ({intervalStartTime})</span>
-                </button>
-              )}
-
-              <button
-                onClick={handleFinishShiftClick}
-                className="px-4 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-black text-xs uppercase tracking-wider flex items-center gap-1.5 cursor-pointer shadow-sm"
-              >
-                <CheckCircle2 className="w-4 h-4" />
-                <span>FINALIZAR</span>
-              </button>
-            </div>
-          )}
+        <div className="flex items-center gap-2 bg-slate-50 dark:bg-[#151b23] px-3.5 py-2 rounded-xl border border-slate-200 dark:border-[#222d3a]">
+          <Clock className="w-4 h-4 text-blue-600 dark:text-amber-400 shrink-0" />
+          <span className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+            Controle via <strong className="text-blue-600 dark:text-amber-400">Repack Timer</strong> · Meta {REPACK_DEFAULT_META_SKU_HORA} SKU/h
+          </span>
         </div>
       </div>
 
@@ -796,12 +773,12 @@ export default function AjudantePanel({ user, empresa, theme = 'dark' }: Ajudant
                   <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 animate-ping"></span>
                   PROCESSANDO...
                 </span>
-              ) : todayRepackEntries.length === 0 ? (
+              ) : (todayRepackEntries.length === 0 && totalRepackRealMins === 0) ? (
                 <span className="border border-slate-300 dark:border-slate-700 text-slate-500 dark:text-slate-400 font-bold text-[10px] uppercase px-2.5 py-1 rounded-full inline-flex items-center gap-1.5">
                   <span className="w-1.5 h-1.5 rounded-full bg-slate-400"></span>
                   SEM REGISTROS
                 </span>
-              ) : (hasMissedRepackMeta && isGatilhoRepack10CxAtivo) ? (
+              ) : (hasMissedRepackMeta || isGatilhoRepack10CxAtivo) ? (
                 <span className="bg-rose-50 dark:bg-rose-500/10 text-rose-700 dark:text-rose-400 border border-rose-300 dark:border-rose-500/30 font-bold text-[10px] uppercase px-2.5 py-1 rounded-full inline-flex items-center gap-1.5">
                   <span className="w-1.5 h-1.5 rounded-full bg-rose-500"></span>
                   FORA DA META
@@ -819,7 +796,7 @@ export default function AjudantePanel({ user, empresa, theme = 'dark' }: Ajudant
             <div className="flex items-baseline justify-between text-xs">
               <span className="text-slate-500 dark:text-slate-400 font-medium">Ritmo Real:</span>
               <span className="font-mono font-black text-sm text-indigo-600 dark:text-indigo-400">
-                {repackRitmoCxHora.toFixed(1)} cx/h <span className="text-[10px] font-normal text-slate-400">/ Meta: 10 cx/h</span>
+                {repackRitmoCxHora.toFixed(1)} sku/h <span className="text-[10px] font-normal text-slate-400">/ Meta: {REPACK_DEFAULT_META_SKU_HORA} sku/h</span>
               </span>
             </div>
             <div className="flex items-baseline justify-between text-xs">
@@ -829,7 +806,7 @@ export default function AjudantePanel({ user, empresa, theme = 'dark' }: Ajudant
               </span>
             </div>
             <div className="text-[9px] text-slate-400 dark:text-slate-500 pt-1 border-t border-slate-100 dark:border-slate-800">
-              * Considera apenas os períodos de início e término em que o colaborador realizou repack.
+              * Considera o cronômetro consolidado de produção de Repack (com pausas descontadas) ou os períodos de início/fim registrados.
             </div>
           </div>
         </div>
@@ -916,25 +893,7 @@ export default function AjudantePanel({ user, empresa, theme = 'dark' }: Ajudant
         </div>
       </div>
 
-      {/* WARNING IF SHIFT NOT STARTED */}
-      {!shiftStarted && (
-        <div className="bg-sky-50/70 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800/60 text-sky-950 dark:text-sky-200 px-4 py-3 rounded-2xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-sm">
-          <div className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300">
-            <Clock className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
-            <span>
-              <strong>Atenção:</strong> Você ainda não iniciou a jornada de hoje. Clique em <strong>INICIAR JORNADA</strong> no topo para habilitar os lançamentos.
-            </span>
-          </div>
-          <button
-            onClick={handleStartShift}
-            className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-black uppercase tracking-wider rounded-xl transition-all shadow-sm shrink-0 cursor-pointer"
-          >
-            INICIAR AGORA
-          </button>
-        </div>
-      )}
-
-      {/* MAIN TABS NAV - SYMMETRICAL 7 TABS */}
+      {/* MAIN TABS NAV - SYMMETRICAL TABS */}
       <div className="bg-white dark:bg-[#11151c] border border-slate-200 dark:border-[#222d3a] p-1.5 rounded-2xl flex items-center gap-1.5 shadow-sm overflow-x-auto w-full">
         <button
           onClick={() => setActiveTab('repack')}
@@ -1046,8 +1005,7 @@ export default function AjudantePanel({ user, empresa, theme = 'dark' }: Ajudant
               user={user} 
               empresa={empresa} 
               theme={theme} 
-              shiftStarted={shiftStarted} 
-              onRequireShiftStart={handleStartShift} 
+              shiftStarted={true}
             />
           </Suspense>
         </div>
@@ -1061,8 +1019,7 @@ export default function AjudantePanel({ user, empresa, theme = 'dark' }: Ajudant
               user={user} 
               empresa={empresa} 
               theme={theme} 
-              shiftStarted={shiftStarted} 
-              onRequireShiftStart={handleStartShift} 
+              shiftStarted={true}
             />
           </Suspense>
         </div>
@@ -1076,8 +1033,7 @@ export default function AjudantePanel({ user, empresa, theme = 'dark' }: Ajudant
               user={user} 
               empresa={empresa} 
               theme={theme} 
-              shiftStarted={shiftStarted} 
-              onRequireShiftStart={handleStartShift} 
+              shiftStarted={true}
             />
           </Suspense>
         </div>
@@ -1098,18 +1054,8 @@ export default function AjudantePanel({ user, empresa, theme = 'dark' }: Ajudant
                 </span>
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                O Ajudante inicia a jornada, clica no link e é redirecionado diretamente para a plataforma de Retorno de Rota.
+                Clique no link abaixo para acessar diretamente a plataforma oficial de Retorno de Rota.
               </p>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <span className={`text-xs font-mono font-bold px-3 py-1.5 rounded-lg border ${
-                shiftStarted 
-                  ? 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-200 dark:border-emerald-500/30' 
-                  : 'bg-amber-50 dark:bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-200 dark:border-amber-500/30'
-              }`}>
-                {shiftStarted ? `✓ Jornada Iniciada às ${shiftStartTime}` : '⚠️ Jornada Não Iniciada'}
-              </span>
             </div>
           </div>
 
@@ -1135,13 +1081,13 @@ export default function AjudantePanel({ user, empresa, theme = 'dark' }: Ajudant
                 </p>
                 <div className="mt-3 inline-flex items-center gap-2 text-[11px] font-mono text-slate-700 dark:text-slate-300 bg-white dark:bg-[#0d1117] px-3.5 py-2 rounded-xl border border-slate-200 dark:border-[#222d3a] w-fit shadow-xs">
                   <span className="text-emerald-600 dark:text-emerald-400 font-bold">URL:</span>
-                  <span className="text-emerald-700 dark:text-emerald-300 underline font-medium">https://armazemguarabira-del.github.io/RETORNO-DE-ROTA-PRINCIPAL-/</span>
+                  <span className="text-emerald-700 dark:text-emerald-300 underline font-medium">https://armazemguarabira-del.github.io/RETORNO-DE-ROTA/</span>
                 </div>
               </div>
             </div>
 
             <a
-              href="https://armazemguarabira-del.github.io/RETORNO-DE-ROTA-PRINCIPAL-/"
+              href="https://armazemguarabira-del.github.io/RETORNO-DE-ROTA/"
               target="_blank"
               rel="noopener noreferrer"
               className="z-10 py-4 px-6 bg-emerald-600 hover:bg-emerald-500 text-white font-black text-sm uppercase tracking-wider rounded-xl cursor-pointer transition-all shadow-md flex items-center gap-3 shrink-0 hover:scale-105"
@@ -1150,20 +1096,6 @@ export default function AjudantePanel({ user, empresa, theme = 'dark' }: Ajudant
               <ExternalLink className="w-5 h-5" />
             </a>
           </div>
-
-          {!shiftStarted && (
-            <div className="p-4 bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 rounded-xl flex items-center justify-between text-xs text-amber-800 dark:text-amber-300">
-              <span>
-                💡 <strong>Dica Operacional:</strong> Lembre-se de clicar em <strong>INICIAR JORNADA</strong> no topo da página ao começar seu turno para sincronizar seus apontamentos.
-              </span>
-              <button
-                onClick={handleStartShift}
-                className="px-3 py-1.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs uppercase tracking-wider rounded-lg cursor-pointer shrink-0 ml-2 shadow-xs"
-              >
-                Iniciar Jornada
-              </button>
-            </div>
-          )}
         </div>
       )}
 

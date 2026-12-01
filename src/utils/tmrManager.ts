@@ -1,23 +1,178 @@
 import { TmrDemand } from '../types';
 
 const TMR_STORAGE_PREFIX = 'tmr_demands_';
+const TMR_BACKUP_PREFIX = 'tmr_demands_backup_';
+const TMR_PENDING_SYNC_KEY = 'tmr_demands_pending_sync';
+
+function readDemandArraySafe(key: string): TmrDemand[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const saved = localStorage.getItem(key);
+    if (!saved) return [];
+    const parsed = JSON.parse(saved);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+function getDemandDedupeKey(item: TmrDemand): string {
+  if (item.id) return String(item.id);
+  if (item._docId) return String(item._docId);
+  return `${(item.carreta || '').toUpperCase().trim()}_${item.iniciadoEm || item.criadoEm || ''}`;
+}
+
+export function mergeTmrDemandsDedup(
+  primary: TmrDemand[],
+  secondary: TmrDemand[]
+): TmrDemand[] {
+  const map = new Map<string, TmrDemand>();
+
+  const statusRank = (s?: string) => (s === 'done' ? 3 : s === 'in_progress' ? 2 : 1);
+
+  const upsert = (item: TmrDemand) => {
+    if (!item) return;
+    const key = getDemandDedupeKey(item);
+    const existing = map.get(key);
+    if (!existing) {
+      map.set(key, item);
+      return;
+    }
+    // Never revert a completed ('done') demand back to 'in_progress' or 'pending'
+    const existingRank = statusRank(existing.status);
+    const incomingRank = statusRank(item.status);
+    if (incomingRank > existingRank) {
+      map.set(key, { ...existing, ...item });
+    } else if (existingRank > incomingRank) {
+      map.set(key, { ...item, ...existing, status: existing.status });
+    } else {
+      map.set(key, { ...existing, ...item });
+    }
+  };
+
+  (secondary || []).forEach(upsert);
+  (primary || []).forEach(upsert);
+
+  const list = Array.from(map.values());
+  list.sort((a, b) => {
+    const tA = new Date(a.finalizadoEm || a.iniciadoEm || a.criadoEm || 0).getTime() || 0;
+    const tB = new Date(b.finalizadoEm || b.iniciadoEm || b.criadoEm || 0).getTime() || 0;
+    return tB - tA;
+  });
+  return list;
+}
 
 export function getStoredTmrDemands(companyId: string = 'demo'): TmrDemand[] {
+  const cid = companyId || 'demo';
+  if (typeof window === 'undefined') return [];
   try {
-    const saved = localStorage.getItem(`${TMR_STORAGE_PREFIX}${companyId}`);
-    if (saved) {
-      return JSON.parse(saved);
+    const primary = readDemandArraySafe(`${TMR_STORAGE_PREFIX}${cid}`);
+    const backup = readDemandArraySafe(`${TMR_BACKUP_PREFIX}${cid}`);
+    const aliasId = cid === 'demo' ? 'emp_dono' : (cid === 'emp_dono' ? 'demo' : null);
+    const aliasPrimary = aliasId ? readDemandArraySafe(`${TMR_STORAGE_PREFIX}${aliasId}`) : [];
+    const pending = readDemandArraySafe(TMR_PENDING_SYNC_KEY).filter(
+      d => !d.empresaId || d.empresaId === cid || (aliasId && d.empresaId === aliasId)
+    );
+
+    const merged = mergeTmrDemandsDedup(
+      mergeTmrDemandsDedup(primary, pending),
+      mergeTmrDemandsDedup(backup, aliasPrimary)
+    );
+
+    if (merged.length > primary.length) {
+      try {
+        localStorage.setItem(`${TMR_STORAGE_PREFIX}${cid}`, JSON.stringify(merged));
+      } catch (e) {}
     }
+    return merged;
   } catch (e) {
     console.error('Error loading TMR demands:', e);
   }
   return [];
 }
 
-export function saveTmrDemands(companyId: string = 'demo', demands: TmrDemand[]) {
+function enqueuePendingDemandsSync(items: TmrDemand[]): void {
+  if (typeof window === 'undefined' || items.length === 0) return;
   try {
-    localStorage.setItem(`${TMR_STORAGE_PREFIX}${companyId}`, JSON.stringify(demands));
-    window.dispatchEvent(new Event('tmr_demands_updated'));
+    const pending = readDemandArraySafe(TMR_PENDING_SYNC_KEY);
+    const merged = mergeTmrDemandsDedup(items, pending);
+    localStorage.setItem(TMR_PENDING_SYNC_KEY, JSON.stringify(merged));
+  } catch (e) {}
+}
+
+function removePendingDemandsSync(ids: string[]): void {
+  if (typeof window === 'undefined' || ids.length === 0) return;
+  try {
+    const idSet = new Set(ids);
+    const pending = readDemandArraySafe(TMR_PENDING_SYNC_KEY);
+    const filtered = pending.filter(d => !idSet.has(String(d.id || d._docId || '')));
+    localStorage.setItem(TMR_PENDING_SYNC_KEY, JSON.stringify(filtered));
+  } catch (e) {}
+}
+
+async function syncDemandsToRemote(companyId: string, items: TmrDemand[]): Promise<void> {
+  if (items.length === 0) return;
+  try {
+    const { TmrDemandsRepository } = await import('../db');
+    if (items.length === 1) {
+      const item = items[0];
+      await TmrDemandsRepository.create(item, companyId, item.id);
+    } else if (typeof (TmrDemandsRepository as any).batchUpsert === 'function') {
+      await (TmrDemandsRepository as any).batchUpsert(items, companyId);
+    } else {
+      for (const item of items) {
+        await TmrDemandsRepository.create(item, companyId, item.id);
+      }
+    }
+    removePendingDemandsSync(items.map(i => String(i.id || i._docId || '')));
+  } catch (e) {
+    console.warn('[TmrManager] Falha ao sincronizar TMR com Firestore (mantido em fila local):', e);
+  }
+}
+
+export async function fetchTmrDemandsSynced(companyId: string = 'demo'): Promise<TmrDemand[]> {
+  const cid = companyId || 'demo';
+  const local = getStoredTmrDemands(cid);
+
+  try {
+    const { TmrDemandsRepository } = await import('../db');
+    const pending = readDemandArraySafe(TMR_PENDING_SYNC_KEY).filter(
+      d => !d.empresaId || d.empresaId === cid
+    );
+    if (pending.length > 0) {
+      await syncDemandsToRemote(cid, pending);
+    }
+
+    const remote = await TmrDemandsRepository.getAll(cid);
+    const merged = mergeTmrDemandsDedup(remote || [], local);
+    if (typeof window !== 'undefined' && merged.length > 0) {
+      const changed = merged.length !== local.length;
+      try {
+        localStorage.setItem(`${TMR_STORAGE_PREFIX}${cid}`, JSON.stringify(merged));
+        localStorage.setItem(`${TMR_BACKUP_PREFIX}${cid}`, JSON.stringify(merged));
+      } catch (e) {}
+      if (changed) {
+        window.dispatchEvent(new Event('tmr_demands_updated'));
+      }
+    }
+    return merged;
+  } catch (e) {
+    return local;
+  }
+}
+
+export function saveTmrDemands(companyId: string = 'demo', demands: TmrDemand[], changedItems?: TmrDemand[]) {
+  const cid = companyId || 'demo';
+  try {
+    if (typeof window !== 'undefined') {
+      localStorage.setItem(`${TMR_STORAGE_PREFIX}${cid}`, JSON.stringify(demands));
+      localStorage.setItem(`${TMR_BACKUP_PREFIX}${cid}`, JSON.stringify(demands));
+      window.dispatchEvent(new Event('tmr_demands_updated'));
+    }
+    if (changedItems && changedItems.length > 0) {
+      enqueuePendingDemandsSync(changedItems);
+      void syncDemandsToRemote(cid, changedItems);
+    }
   } catch (e) {
     console.error('Error saving TMR demands:', e);
   }
@@ -46,7 +201,7 @@ export function addTmrDemand(
   };
 
   const updated = [newDemand, ...current];
-  saveTmrDemands(companyId, updated);
+  saveTmrDemands(companyId, updated, [newDemand]);
   return newDemand;
 }
 
@@ -58,38 +213,46 @@ export function updateTmrDemandStatus(
 ) {
   const current = getStoredTmrDemands(companyId);
   const nowISO = new Date().toISOString();
+  let changedItem: TmrDemand | null = null;
 
   const updated = current.map(item => {
     if (item.id === id) {
       if (status === 'in_progress') {
-        return {
+        changedItem = {
           ...item,
           status: 'in_progress' as const,
           iniciadoEm: item.iniciadoEm || nowISO,
           operadorExecutor: userExecutor
         };
+        return changedItem;
       } else if (status === 'done') {
         const startTs = item.iniciadoEm ? new Date(item.iniciadoEm).getTime() : new Date().getTime();
         const durationMin = Math.max(1, Math.round((new Date(nowISO).getTime() - startTs) / 60000));
-        return {
+        changedItem = {
           ...item,
           status: 'done' as const,
           finalizadoEm: nowISO,
           duracaoMin: durationMin,
           operadorExecutor: userExecutor
         };
+        return changedItem;
       }
     }
     return item;
   });
 
-  saveTmrDemands(companyId, updated);
+  saveTmrDemands(companyId, updated, changedItem ? [changedItem] : undefined);
 }
 
 export function deleteTmrDemand(companyId: string = 'demo', id: string) {
   const current = getStoredTmrDemands(companyId);
   const updated = current.filter(t => t.id !== id);
   saveTmrDemands(companyId, updated);
+  if (typeof window !== 'undefined') {
+    import('../db').then(({ TmrDemandsRepository }) => {
+      TmrDemandsRepository.delete(id, companyId).catch(() => {});
+    }).catch(() => {});
+  }
 }
 
 export function updateTmrDemandOperators(
@@ -99,17 +262,19 @@ export function updateTmrDemandOperators(
   opArray?: string[]
 ) {
   const current = getStoredTmrDemands(companyId);
+  let changedItem: TmrDemand | null = null;
   const updated = current.map(item => {
     if (item.id === id) {
-      return {
+      changedItem = {
         ...item,
         operadorDesignado: opName || 'TODOS',
         operadoresAtribuidos: opArray && opArray.length > 0 ? opArray : undefined
       };
+      return changedItem;
     }
     return item;
   });
-  saveTmrDemands(companyId, updated);
+  saveTmrDemands(companyId, updated, changedItem ? [changedItem] : undefined);
 }
 
 export function updateTmrDemand(
@@ -118,6 +283,7 @@ export function updateTmrDemand(
   updates: Partial<TmrDemand>
 ) {
   const current = getStoredTmrDemands(companyId);
+  let changedItem: TmrDemand | null = null;
   const updated = current.map(item => {
     if (item.id === id) {
       const merged = { ...item, ...updates };
@@ -128,11 +294,12 @@ export function updateTmrDemand(
                            (merged.palletsPbr1 || 0) + 
                            (merged.palletsPbr2 || 0) + 
                            (merged.palletsPbr || 0);
-      return { ...merged, totalPallets };
+      changedItem = { ...merged, totalPallets };
+      return changedItem;
     }
     return item;
   });
-  saveTmrDemands(companyId, updated);
+  saveTmrDemands(companyId, updated, changedItem ? [changedItem] : undefined);
 }
 
 // -------------------------------------------------------------
@@ -377,9 +544,9 @@ export function parseTmrJson(jsonContent: string | any, companyId: string = 'dem
 
       totalDuration += durationMin;
 
-      // SLA check: 150 min for Carreta, 50 min for Recarga/Terceiros
+      // SLA check: 105 min (01:45) for Carreta, 50 min for Recarga/Terceiros
       const isRecarga = tipoCarga.toLowerCase().includes('recarga') || tipoCarga.toLowerCase().includes('terceir');
-      const slaTarget = isRecarga ? 50 : 150;
+      const slaTarget = isRecarga ? 50 : 105;
       if (durationMin <= slaTarget) {
         dentroSla++;
       } else {
@@ -389,12 +556,25 @@ export function parseTmrJson(jsonContent: string | any, companyId: string = 'dem
       // Generate deterministic ID or timestamp ID
       const safeId = `tmr_json_${carreta.replace(/[^A-Z0-9]/gi, '')}_${inicioStr.replace(/[^0-9]/g, '')}_${index}`;
 
+      const rawProc = (
+        row.TIPO_PROCESSO ||
+        row.tipoProcesso ||
+        row.PROCESSO ||
+        row.processo ||
+        ''
+      ).toString().trim();
+
       const demand: TmrDemand = {
         id: safeId,
         empresaId: companyId,
         carreta,
         revendaNome,
         tipoCarga: tipoCarga as any,
+        ...(rawProc.toLowerCase().includes('descar')
+          ? { tipoProcesso: 'Descarregamento' as const }
+          : rawProc.toLowerCase().includes('carreg')
+          ? { tipoProcesso: 'Carregamento' as const }
+          : {}),
         tipoPlaca: carreta.includes('TERC') ? 'terceiros' : 'casa',
         isTerceiros: carreta.includes('TERC'),
         instrucoes: `Turno: ${turno} · Importado via JSON`,
@@ -462,29 +642,17 @@ export function importCompletedTmrJsonBatch(
       finalDemands = [...importedItems, ...pendingAndActive];
     } else {
       // Merge with deduplication (by carreta + iniciadoEm or id)
-      const existingMap = new Map<string, TmrDemand>();
-      
-      // Load current ones
-      existing.forEach(item => {
-        const key = `${item.carreta}_${item.iniciadoEm || item.criadoEm || item.id}`;
-        existingMap.set(key, item);
-      });
-
-      // Overlay new imported ones
-      importedItems.forEach(item => {
-        const key = `${item.carreta}_${item.iniciadoEm || item.criadoEm || item.id}`;
-        existingMap.set(key, item);
-      });
-
-      finalDemands = Array.from(existingMap.values());
+      finalDemands = mergeTmrDemandsDedup(importedItems, existing);
     }
 
-    saveTmrDemands(companyId, finalDemands);
+    saveTmrDemands(companyId, finalDemands, importedItems);
 
     // Also trigger custom event for reactive dashboard update
-    window.dispatchEvent(new CustomEvent('tmr_history_imported', { 
-      detail: { count: importedItems.length, total: finalDemands.length } 
-    }));
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('tmr_history_imported', { 
+        detail: { count: importedItems.length, total: finalDemands.length } 
+      }));
+    }
 
     return {
       success: true,

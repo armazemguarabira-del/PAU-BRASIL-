@@ -1,22 +1,26 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Usuario } from '../types';
 import { useEmpresaData } from '../context/EmpresaDataContext';
-import { getCollaboratorPnpSummary, CollaboratorPnpSummary } from '../utils/pnpCollaboratorUtils';
+import {
+  getCollaboratorPnpSummary,
+  CollaboratorPnpSummary,
+  invalidatePnpSummaryCache
+} from '../utils/pnpCollaboratorUtils';
+import {
+  TMR_PRODUCTION_UPDATED_EVENT,
+  fetchTmrProductionSessionsSynced,
+  formatMinutesToHourMin
+} from '../utils/tmrProductionTimer';
+import { fetchTmrDemandsSynced } from '../utils/tmrManager';
 import { CollaboratorActivitiesDrilldownModal } from './CollaboratorActivitiesDrilldownModal';
 import { 
   Award, 
-  Zap, 
   Clock, 
-  Box, 
   ChevronRight, 
-  Sparkles, 
-  TrendingUp, 
   Truck, 
   Layers3, 
   Timer, 
-  ShieldCheck, 
-  CheckCircle2, 
-  AlertTriangle 
+  ShieldCheck
 } from 'lucide-react';
 
 interface OperationalCollaboratorPnpBannerProps {
@@ -31,9 +35,37 @@ export const OperationalCollaboratorPnpBanner = React.memo<OperationalCollaborat
   const empresaData = useEmpresaData(['repack', 'despejo', 'quebras']);
   const [showModal, setShowModal] = useState(false);
   const [colabSummary, setColabSummary] = useState<CollaboratorPnpSummary | null>(null);
+  const [refreshTick, setRefreshTick] = useState(0);
 
   const userIdent = user?.nome || user?.email || user?.uid || '';
   const empresaId = user?.empresaId || 'demo';
+
+  useEffect(() => {
+    const handleRefresh = () => {
+      invalidatePnpSummaryCache();
+      setRefreshTick(t => t + 1);
+    };
+
+    fetchTmrProductionSessionsSynced(empresaId).then(handleRefresh);
+    fetchTmrDemandsSynced(empresaId).then(handleRefresh);
+
+    const events = [
+      TMR_PRODUCTION_UPDATED_EVENT,
+      'tmr_demands_updated',
+      'tmr_history_imported',
+      'efc_vehicles_updated',
+      'tasks_updated',
+      'tarefas_updated',
+      'repack-production-updated',
+      'repack_rows_updated',
+      'storage'
+    ];
+    events.forEach(evt => window.addEventListener(evt, handleRefresh));
+
+    return () => {
+      events.forEach(evt => window.removeEventListener(evt, handleRefresh));
+    };
+  }, [empresaId]);
 
   useEffect(() => {
     let cancel = false;
@@ -60,7 +92,7 @@ export const OperationalCollaboratorPnpBanner = React.memo<OperationalCollaborat
     return () => {
       cancel = true;
     };
-  }, [userIdent, empresaId, empresaData.repack, empresaData.despejo, empresaData.quebras]);
+  }, [userIdent, empresaId, empresaData.repack, empresaData.despejo, empresaData.quebras, refreshTick]);
 
   if (!colabSummary) {
     return null;
@@ -77,11 +109,7 @@ export const OperationalCollaboratorPnpBanner = React.memo<OperationalCollaborat
     matricula,
     metaPnp,
     realPnp,
-    totalHoras,
-    diasTrabalhados,
     percentualMeta,
-    statusMeta,
-    repack,
     efc,
     efd,
     tmr,
@@ -131,13 +159,15 @@ export const OperationalCollaboratorPnpBanner = React.memo<OperationalCollaborat
                   <Truck className="w-3 h-3 text-indigo-400 shrink-0" />
                 </div>
                 <div className="flex items-baseline gap-1 mt-0.5 flex-wrap">
-                  <strong className="text-base font-black font-mono text-emerald-400">{efc.realPct.toFixed(1)}%</strong>
+                  <strong className="text-base font-black font-mono text-emerald-400">
+                    {efc.totalVeiculos > 0 ? `${efc.realPct.toFixed(1)}%` : '0.0%'}
+                  </strong>
                   <span className="text-[10px] font-mono text-slate-400">/ Meta: 96.0%</span>
                 </div>
                 <span className={`text-[9px] font-black uppercase block mt-0.5 truncate ${
-                  efc.realPct >= efc.metaPct ? 'text-emerald-400' : 'text-rose-400'
+                  efc.totalVeiculos === 0 ? 'text-slate-400' : efc.realPct >= efc.metaPct ? 'text-emerald-400' : 'text-rose-400'
                 }`}>
-                  {efc.realPct >= efc.metaPct ? '✓ Meta Atingida' : '⚠ Abaixo da Meta'}
+                  {efc.totalVeiculos === 0 ? 'Sem registros' : efc.realPct >= efc.metaPct ? `✓ ${efc.totalVeiculos} reg. · Meta` : `⚠ ${efc.totalVeiculos} reg.`}
                 </span>
               </div>
 
@@ -148,13 +178,15 @@ export const OperationalCollaboratorPnpBanner = React.memo<OperationalCollaborat
                   <Clock className="w-3 h-3 text-indigo-400 shrink-0" />
                 </div>
                 <div className="flex items-baseline gap-1 mt-0.5 flex-wrap">
-                  <strong className="text-base font-black font-mono text-emerald-400">{efd.realPct.toFixed(1)}%</strong>
+                  <strong className="text-base font-black font-mono text-emerald-400">
+                    {efd.totalVeiculos > 0 ? `${efd.realPct.toFixed(1)}%` : '0.0%'}
+                  </strong>
                   <span className="text-[10px] font-mono text-slate-400">/ Meta: 90.0%</span>
                 </div>
                 <span className={`text-[9px] font-black uppercase block mt-0.5 truncate ${
-                  efd.realPct >= efd.metaPct ? 'text-emerald-400' : 'text-rose-400'
+                  efd.totalVeiculos === 0 ? 'text-slate-400' : efd.realPct >= efd.metaPct ? 'text-emerald-400' : 'text-rose-400'
                 }`}>
-                  {efd.realPct >= efd.metaPct ? '✓ Meta Atingida' : '⚠ Abaixo da Meta'}
+                  {efd.totalVeiculos === 0 ? 'Sem registros' : efd.realPct >= efd.metaPct ? `✓ ${efd.totalVeiculos} reg. · Meta` : `⚠ ${efd.totalVeiculos} reg.`}
                 </span>
               </div>
 
@@ -165,13 +197,23 @@ export const OperationalCollaboratorPnpBanner = React.memo<OperationalCollaborat
                   <Timer className="w-3 h-3 text-amber-400 shrink-0" />
                 </div>
                 <div className="flex items-baseline gap-1 mt-0.5 flex-wrap">
-                  <strong className="text-base font-black font-mono text-indigo-300">{tmr.realMin.toFixed(1)}m</strong>
-                  <span className="text-[10px] font-mono text-slate-400">/ Meta: ≤50m</span>
+                  <strong className="text-base font-black font-mono text-indigo-300">
+                    {tmr.totalAtendimentos > 0 ? formatMinutesToHourMin(tmr.realMin) : '00:00'}
+                  </strong>
+                  <span className="text-[10px] font-mono text-slate-400">
+                    / ≤{formatMinutesToHourMin(tmr.metaMin)}
+                  </span>
                 </div>
                 <span className={`text-[9px] font-black uppercase block mt-0.5 truncate ${
-                  tmr.realMin <= tmr.metaMin ? 'text-emerald-400' : 'text-rose-400'
+                  tmr.totalAtendimentos === 0
+                    ? 'text-slate-400'
+                    : tmr.status === 'Dentro da Meta'
+                    ? 'text-emerald-400'
+                    : 'text-rose-400'
                 }`}>
-                  {tmr.realMin <= tmr.metaMin ? '✓ No Prazo' : '⚠ Acima do Tempo'}
+                  {tmr.totalAtendimentos === 0
+                    ? 'Sem registros'
+                    : `${tmr.totalAtendimentos} reg. · ${tmr.status === 'Dentro da Meta' ? '✓ Na Meta' : '⚠ Acima SLA'}`}
                 </span>
               </div>
 
@@ -186,9 +228,17 @@ export const OperationalCollaboratorPnpBanner = React.memo<OperationalCollaborat
                   <span className="text-[10px] font-mono text-slate-400">/ Meta: ≤5m/pl</span>
                 </div>
                 <span className={`text-[9px] font-black uppercase block mt-0.5 truncate ${
-                  ressuprimento.realMinPorPallet <= ressuprimento.metaMinPorPallet ? 'text-emerald-400' : 'text-rose-400'
+                  ressuprimento.totalTarefas === 0
+                    ? 'text-slate-400'
+                    : ressuprimento.realMinPorPallet <= ressuprimento.metaMinPorPallet
+                    ? 'text-emerald-400'
+                    : 'text-rose-400'
                 }`}>
-                  {ressuprimento.realMinPorPallet <= ressuprimento.metaMinPorPallet ? '✓ Dentro do SLA' : '⚠ Acima de 5m/pl'}
+                  {ressuprimento.totalTarefas === 0
+                    ? 'Sem registros'
+                    : ressuprimento.realMinPorPallet <= ressuprimento.metaMinPorPallet
+                    ? `✓ ${ressuprimento.totalPallets} pl · SLA`
+                    : `⚠ Acima de 5m/pl`}
                 </span>
               </div>
 

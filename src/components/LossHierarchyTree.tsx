@@ -277,24 +277,40 @@ function getPackagingType(row: QuebraRow): { name: string; badge: string; glowCl
   return { name: 'Embalagem Geral', badge: 'bg-slate-100 text-slate-900 border-slate-300 font-black', glowClass: 'border-slate-500 bg-white/95 ring-2 ring-slate-400/50 shadow-md' };
 }
 
-// Formats Month into "Janeiro/2026"
+// Formats Month into "Janeiro/2026" robustly
 function formatMonthKey(row: QuebraRow): { key: string; label: string; mesNome: string; ano: string } {
   let mes = '01';
   let ano = '2026';
 
-  if (row.mes && row.mes.includes('/')) {
-    const parts = row.mes.split('/');
+  const mesStr = (row.mes || '').trim().toUpperCase();
+  if (mesStr.includes('/')) {
+    const parts = mesStr.split('/');
     mes = parts[0].padStart(2, '0');
     ano = parts[1] || '2026';
-  } else if (row.dataISO && row.dataISO.includes('-')) {
+    if (ano.length === 2) ano = '20' + ano;
+  } else if (mesStr.includes('JANEIRO') || mesStr === 'JAN') { mes = '01'; }
+  else if (mesStr.includes('FEVEREIRO') || mesStr === 'FEV') { mes = '02'; }
+  else if (mesStr.includes('MARÇO') || mesStr.includes('MARCO') || mesStr === 'MAR') { mes = '03'; }
+  else if (mesStr.includes('ABRIL') || mesStr === 'ABR') { mes = '04'; }
+  else if (mesStr.includes('MAIO') || mesStr === 'MAI') { mes = '05'; }
+  else if (mesStr.includes('JUNHO') || mesStr === 'JUN') { mes = '06'; }
+  else if (mesStr.includes('JULHO') || mesStr === 'JUL') { mes = '07'; }
+  else if (mesStr.includes('AGOSTO') || mesStr === 'AGO') { mes = '08'; }
+  else if (mesStr.includes('SETEMBRO') || mesStr === 'SET') { mes = '09'; }
+  else if (mesStr.includes('OUTUBRO') || mesStr === 'OUT') { mes = '10'; }
+  else if (mesStr.includes('NOVEMBRO') || mesStr === 'NOV') { mes = '11'; }
+  else if (mesStr.includes('DEZEMBRO') || mesStr === 'DEZ') { mes = '12'; }
+  else if (row.dataISO && row.dataISO.includes('-')) {
     const parts = row.dataISO.split('-');
     ano = parts[0];
     mes = parts[1];
   } else if (row.data && row.data.includes('/')) {
     const parts = row.data.split('/');
-    mes = parts[1].padStart(2, '0');
-    ano = parts[2] || '2026';
-    if (ano.length === 2) ano = '20' + ano;
+    if (parts.length === 3) {
+      mes = parts[1].padStart(2, '0');
+      ano = parts[2];
+      if (ano.length === 2) ano = '20' + ano;
+    }
   }
 
   const mesesNomes = [

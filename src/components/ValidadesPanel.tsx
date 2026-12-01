@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import * as XLSX from 'xlsx';
-import { ChevronDown, ChevronUp, Trash2 } from 'lucide-react';
+import { ChevronDown, ChevronUp, Trash2, CheckCircle2 } from 'lucide-react';
 import { isCustomFirebaseConnected } from '../firebase';
 import { ValidadesRepository } from '../db';
 import { Usuario, Empresa, ValidadeRow } from '../types';
@@ -28,7 +28,8 @@ import StockAgeIndexTab from './StockAgeIndexTab';
 import FuturoShelfTab from './FuturoShelfTab';
 import GestaoEscoamentoTab from './GestaoEscoamentoTab';
 import { WorkstationCriticosRecolhimento } from './WorkstationCriticosRecolhimento';
-import { getInitialDefaultValidades, removeLegacySeedValidades, formatDateToBR } from '../utils/fefoDefaultData';
+import { getInitialDefaultValidades, removeLegacySeedValidades, formatDateToBR, markValidadeAsDeleted, matchValidade } from '../utils/fefoDefaultData';
+import { saveDashboardAdjustment } from '../utils/fefoDashboardAdjustments';
 import { encaminharItemParaPnc } from '../utils/gestaoPncManager';
 import Import030519Modal from './Import030519Modal';
 import { syncEntityToPublic } from '../services/bancoDadosSyncClient';
@@ -361,6 +362,8 @@ export default function ValidadesPanel({ user, empresa, hideSugerirMelhoria, the
     );
   };
   const [editingRow, setEditingRow] = useState<ValidadeRow | null>(null);
+  const [darBaixaModal, setDarBaixaModal] = useState<ValidadeRow | null>(null);
+  const [darBaixaMotivo, setDarBaixaMotivo] = useState<string>('');
   const [registering, setRegistering] = useState(false);
   const [expandedDates, setExpandedDates] = useState<Record<string, boolean>>({});
   const [draftRestored, setDraftRestored] = useState<boolean>(() => {
@@ -685,16 +688,37 @@ export default function ValidadesPanel({ user, empresa, hideSugerirMelhoria, the
       let updatedListAfterSave = [...validadesList];
 
       if (editingRow) {
-        // Edit Row Action update - resposta instantânea
+        // Edit Row Action update - resposta instantânea e persistência de recontagem
         const idToUpdate = editingRow._docId || (editingRow as any).id;
-        updatedListAfterSave = validadesList.map(item => item.id === editingRow.id ? { ...item, ...dataObj } : item);
+        const updatedRowObj = {
+          ...editingRow,
+          ...dataObj,
+          recontado: true,
+          recontadoEm: new Date().toISOString(),
+          _hasDashboardAdjustment: true
+        };
+        updatedListAfterSave = validadesList.map(item => (item.id === editingRow.id || (item._docId && item._docId === editingRow._docId)) ? updatedRowObj : item);
         setValidadesList(updatedListAfterSave);
         localStorage.setItem(`validades_${empresaId}`, JSON.stringify(updatedListAfterSave));
+        localStorage.setItem(`armazem_validades_${empresaId}`, JSON.stringify(updatedListAfterSave));
         syncValidadesListToMonthlyColetas(updatedListAfterSave, empresaId);
-        toast(`Produto atualizado com sucesso! (${semanaColetaInfo.label || `Semana ${semanaNumCalculada}`})`);
+        toast(`Produto recontado e atualizado com sucesso! (${semanaColetaInfo.label || `Semana ${semanaNumCalculada}`})`);
+
+        // Grava no ajuste definitivo do dashboard para nunca reverter
+        saveDashboardAdjustment(empresaId, {
+          codigo: String(dataObj.codigo),
+          validadeOriginal: formatDateToBR(editingRow.validade),
+          novaValidade: formatDateToBR(dataObj.validade),
+          quantidade: dataObj.quantidade || (dataObj as any).caixa || 0,
+          localizacao: dataObj.localizacao,
+          bloco: dataObj.bloco,
+          ajustadoEm: new Date().toISOString(),
+          ajustadoPor: user?.nome || 'Conferente',
+          originalQty: editingRow.quantidade || (editingRow as any).caixa || 0
+        });
 
         if (idToUpdate) {
-          ValidadesRepository.update(String(idToUpdate), dataObj, empresaId).catch(err => {
+          ValidadesRepository.update(String(idToUpdate), updatedRowObj as any, empresaId).catch(err => {
             console.warn('[ValidadesRepository.update] background sync:', err);
           });
         }
@@ -975,6 +999,78 @@ export default function ValidadesPanel({ user, empresa, hideSugerirMelhoria, the
       setDataColetaInput(getTodayDDMMYYYY());
     }
     setActiveTab('form');
+  };
+
+  const handleConfirmarBaixa = async (destino: 'VENDA' | 'PNC' | 'DESCARTE') => {
+    if (!darBaixaModal) return;
+    const r = darBaixaModal;
+    setDarBaixaModal(null);
+
+    const targetCod = String(r.codigo).trim();
+    const targetVal = String(r.validade).trim();
+    const qtdCx = r.quantidade || r.caixa || (r as any).totalUnities || 1;
+
+    // 1. Se PNC, encaminha para a Guia Oficial de PNC
+    if (destino === 'PNC') {
+      try {
+        encaminharItemParaPnc({
+          codigo: targetCod,
+          descricao: r.descricao,
+          validade: targetVal,
+          quantidade: qtdCx,
+          qtde_bloq_cx: qtdCx,
+          motivo: darBaixaMotivo || 'Encaminhado da Guia de Validades (PNC)',
+          responsavel: user?.nome || 'Conferente FEFO',
+          localizacaoAnterior: r.localizacao === 'picking' ? 'Picking' : `Armazém Central (${r.bloco || 'Geral'})`,
+          empresaId
+        }, empresaId);
+        window.dispatchEvent(new CustomEvent('pnc-records-updated'));
+        window.dispatchEvent(new Event('pnc_updated'));
+      } catch (err) {
+        console.warn('Erro ao encaminhar para PNC:', err);
+      }
+    }
+
+    // 2. Remove da lista de validades em memória e persiste
+    const remaining = validadesList.filter(item => item.id !== r.id && item._docId !== r._docId && !matchValidade(item, { codigo: targetCod, validade: targetVal }));
+    setValidadesList(remaining);
+    localStorage.setItem(`validades_${empresaId}`, JSON.stringify(remaining));
+    localStorage.setItem(`armazem_validades_${empresaId}`, JSON.stringify(remaining));
+    syncValidadesListToMonthlyColetas(remaining, empresaId);
+
+    // 3. Marca em tombstone permanente para não reaparecer
+    markValidadeAsDeleted({
+      codigo: targetCod,
+      validade: targetVal,
+      id: (r as any).id,
+      _docId: r._docId,
+      lote: (r as any).lote
+    }, empresaId);
+
+    // 4. Deleta no Firestore
+    const idToDel = r._docId || (r as any).id;
+    if (idToDel) {
+      ValidadesRepository.delete(String(idToDel), empresaId).catch(console.error);
+    }
+
+    // 5. Sincroniza exclusão via API
+    fetch('/api/validades', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ validades: remaining, empresaId })
+    }).catch(err => console.warn('[Validades API Delete Sync]', err));
+
+    window.dispatchEvent(new Event('local_data_changed'));
+    window.dispatchEvent(new Event('validades_updated'));
+    window.dispatchEvent(new Event('storage'));
+
+    if (destino === 'VENDA') {
+      toast(`✅ Item "${r.descricao}" baixado com sucesso por VENDA (retirado do estoque)!`);
+    } else if (destino === 'PNC') {
+      toast(`🚨 Item "${r.descricao}" encaminhado para a Guia de PNC com sucesso!`);
+    } else {
+      toast(`🗑️ Item "${r.descricao}" excluído com sucesso do estoque!`);
+    }
   };
 
   const handleDelete = (r: ValidadeRow) => {
@@ -2193,22 +2289,27 @@ export default function ValidadesPanel({ user, empresa, hideSugerirMelhoria, the
                               </div>
                               
                               <div className="flex gap-2 self-end sm:self-auto items-center flex-wrap">
+                                {((r as any).recontado || (r as any)._hasDashboardAdjustment) && (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-wider bg-blue-900/60 text-blue-300 border border-blue-500/40">
+                                    <CheckCircle2 className="w-3 h-3 text-blue-400" />
+                                    <span>RECONTADO</span>
+                                  </span>
+                                )}
                                 <button 
-                                  id={`btn-validades-pnc-${r.id}`}
-                                  onClick={() => handleSendRowToPnc(r)}
-                                  title="Encaminhar este item imediatamente para a Guia de PNC para tratativa"
-                                  className="py-1.5 px-3 border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/25 text-amber-300 text-xs font-semibold rounded-lg cursor-pointer transition-colors flex items-center gap-1.5"
+                                  onClick={() => setDarBaixaModal(r)}
+                                  title="Dar baixa no item (Venda, PNC ou Descarte)"
+                                  className="py-1.5 px-3 border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/25 text-emerald-300 text-xs font-semibold rounded-lg cursor-pointer transition-colors flex items-center gap-1.5"
                                 >
-                                  <span>🚨</span> PNC
+                                  <span>📦</span> Dar Baixa
                                 </button>
                                 <button 
                                   onClick={() => handleEditInit(r)}
                                   className="py-1.5 px-3 border border-[#222d3a] hover:border-[#6a7d92] bg-[#151b23] text-xs font-semibold text-snow rounded-lg cursor-pointer transition-colors"
                                 >
-                                  🔄 Realizar Recontagem
+                                  🔄 Recontar
                                 </button>
                                 <button 
-                                  onClick={() => handleDelete(r)}
+                                  onClick={() => setDarBaixaModal(r)}
                                   className="py-1.5 px-3 border border-red/20 bg-red/10 hover:bg-red/20 text-[#fca5a5] text-xs font-semibold rounded-lg cursor-pointer transition-colors"
                                 >
                                   🗑 Excluir
@@ -3363,6 +3464,104 @@ export default function ValidadesPanel({ user, empresa, hideSugerirMelhoria, the
                 className="py-2.5 px-5 bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-gray-700 dark:hover:bg-gray-600 dark:text-white font-bold text-xs uppercase rounded-xl transition-colors cursor-pointer"
               >
                 Fechar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: DAR BAIXA / EXCLUSÃO E DIRECIONAMENTO (VENDA / PNC / DESCARTE) */}
+      {darBaixaModal && (
+        <div className="fixed inset-0 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4 z-50 animate-fade-in font-sans">
+          <div className="bg-[#151b23] rounded-3xl max-w-md w-full border border-[#222d3a] shadow-2xl p-6 flex flex-col gap-4 text-snow">
+            <div className="flex items-center justify-between border-b border-[#222d3a] pb-3">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-2xl bg-amber-500/20 text-amber-400 flex items-center justify-center text-xl font-black shrink-0">
+                  📦
+                </div>
+                <div>
+                  <h3 className="font-extrabold text-base text-white">Dar Baixa no Item</h3>
+                  <p className="text-xs text-slate-400">Selecione o destino para dar baixa no lote:</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDarBaixaModal(null)}
+                className="w-8 h-8 rounded-full bg-[#222d3a] text-slate-400 hover:text-white flex items-center justify-center font-bold text-sm cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="bg-[#0b0f14] border border-[#222d3a] rounded-2xl p-3.5 flex flex-col gap-1.5 text-xs">
+              <div className="flex justify-between items-start gap-2">
+                <span className="text-slate-400">Produto:</span>
+                <span className="font-bold text-white text-right">[{darBaixaModal.codigo}] {darBaixaModal.descricao}</span>
+              </div>
+              <div className="flex justify-between items-center">
+                <span className="text-slate-400">Validade:</span>
+                <span className="font-bold text-rose-400 font-mono">{formatDateToBR(darBaixaModal.validade)}</span>
+              </div>
+              <div className="flex justify-between items-center">
+                <span className="text-slate-400">Quantidade:</span>
+                <span className="font-bold text-emerald-400 font-mono">{darBaixaModal.quantidade || darBaixaModal.caixa} cx</span>
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-2.5">
+              <button
+                type="button"
+                onClick={() => handleConfirmarBaixa('VENDA')}
+                className="p-3.5 rounded-2xl border border-emerald-500/40 bg-emerald-950/40 hover:bg-emerald-900/50 text-left transition-all cursor-pointer flex items-center justify-between gap-3 group"
+              >
+                <div className="flex items-center gap-3">
+                  <span className="text-2xl group-hover:scale-110 transition-transform">💰</span>
+                  <div>
+                    <div className="font-black text-emerald-300 text-sm">DAR BAIXA POR VENDA</div>
+                    <p className="text-[11px] text-emerald-400/80 leading-tight">Remove do estoque de validades (não vai para lugar algum).</p>
+                  </div>
+                </div>
+                <span className="text-emerald-400 font-bold text-lg">➔</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleConfirmarBaixa('PNC')}
+                className="p-3.5 rounded-2xl border border-amber-500/40 bg-amber-950/40 hover:bg-amber-900/50 text-left transition-all cursor-pointer flex items-center justify-between gap-3 group"
+              >
+                <div className="flex items-center gap-3">
+                  <span className="text-2xl group-hover:scale-110 transition-transform">🚨</span>
+                  <div>
+                    <div className="font-black text-amber-300 text-sm">ENCAMINHAR PARA GUIA DE PNC</div>
+                    <p className="text-[11px] text-amber-400/80 leading-tight">Remove das validades e insere na Guia de PNC para tratativa.</p>
+                  </div>
+                </div>
+                <span className="text-amber-400 font-bold text-lg">➔</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleConfirmarBaixa('DESCARTE')}
+                className="p-3 rounded-2xl border border-slate-700 bg-slate-800/40 hover:bg-slate-800 text-left transition-all cursor-pointer flex items-center justify-between gap-3"
+              >
+                <div className="flex items-center gap-3">
+                  <span className="text-xl">🗑️</span>
+                  <div>
+                    <div className="font-bold text-slate-300 text-xs">Exclusão Geral / Descarte</div>
+                    <p className="text-[10px] text-slate-400 leading-tight">Apenas retira o registro do estoque de validades.</p>
+                  </div>
+                </div>
+                <span className="text-slate-400 font-bold text-sm">➔</span>
+              </button>
+            </div>
+
+            <div className="flex justify-end pt-2 border-t border-[#222d3a]">
+              <button
+                type="button"
+                onClick={() => setDarBaixaModal(null)}
+                className="px-4 py-2 bg-[#222d3a] hover:bg-[#2d3a4b] text-slate-300 rounded-xl font-bold text-xs uppercase cursor-pointer"
+              >
+                Cancelar
               </button>
             </div>
           </div>

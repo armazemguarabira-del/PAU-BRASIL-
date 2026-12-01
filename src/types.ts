@@ -460,5 +460,86 @@ export interface ArmazemTemperaturaLog {
   cargoUsuario?: string;
 }
 
+export type RepackTimerStatus = 'idle' | 'running' | 'paused';
 
+export interface RepackPauseInterval {
+  startMs: number;
+  startTimeStr: string;
+  endMs?: number;
+  endTimeStr?: string;
+}
 
+export interface RepackProductionSession {
+  id: string;
+  _docId?: string;
+  empresaId: string;
+  operador: string;
+  dataISO: string;
+  dataBR: string;
+  startMs: number;
+  startTimeStr: string;
+  endMs: number;
+  endTimeStr: string;
+  pausedTotalMs: number;
+  netSeconds: number;
+  pauses: RepackPauseInterval[];
+  status: 'finalizada';
+  criadoEm: string;
+}
+
+export interface ActiveRepackTimerState {
+  empresaId: string;
+  operador: string;
+  dataISO: string;
+  status: RepackTimerStatus;
+  sessionStartMs: number | null;
+  sessionStartTimeStr: string;
+  accumulatedPausedMs: number;
+  pauseStartMs: number | null;
+  pauseStartTimeStr: string;
+  pauses: RepackPauseInterval[];
+}
+
+export type TmrProcessType = 'Carregamento' | 'Descarregamento';
+
+export type TmrTimerStatus = RepackTimerStatus;
+
+export type TmrPauseInterval = RepackPauseInterval;
+
+export interface TmrProductionSession {
+  id: string;
+  _docId?: string;
+  empresaId: string;
+  operador: string;
+  tipoProcesso: TmrProcessType;
+  carreta: string;
+  demandId?: string;
+  dataISO: string;
+  dataBR: string;
+  startMs: number;
+  startTimeStr: string;
+  endMs: number;
+  endTimeStr: string;
+  pausedTotalMs: number;
+  netSeconds: number;
+  duracaoMin: number;
+  pauses: TmrPauseInterval[];
+  status: 'finalizada';
+  criadoEm: string;
+}
+
+export interface ActiveTmrTimerState {
+  empresaId: string;
+  operador: string;
+  dataISO: string;
+  tipoProcesso: TmrProcessType;
+  carreta: string;
+  demandId?: string;
+  status: TmrTimerStatus;
+  sessionStartMs: number | null;
+  sessionStartTimeStr: string;
+  accumulatedPausedMs: number;
+  pauseStartMs: number | null;
+  pauseStartTimeStr: string;
+  pauses: TmrPauseInterval[];
+}

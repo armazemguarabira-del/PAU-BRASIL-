@@ -42,6 +42,8 @@ const RetornoDeRotaDashboard = lazy(() => import('./components/RetornoDeRotaDash
 const BlitzDePuxadaDashboard = lazy(() => import('./components/BlitzDePuxadaDashboard'));
 const GestaoPuxadasNriDashboard = lazy(() => import('./components/GestaoPuxadasNriDashboard'));
 const GestaoConciliacaoGradeDashboard = lazy(() => import('./components/GestaoConciliacaoGradeDashboard'));
+const ConciliacaoEstoqueDashboard = lazy(() => import('./components/ConciliacaoEstoqueDashboard'));
+const LancamentosEstoqueDashboard = lazy(() => import('./components/LancamentosEstoqueDashboard'));
 const LossHierarchyTree = lazy(() => import('./components/LossHierarchyTree'));
 const CadastrosPanel = lazy(() => import('./components/CadastrosPanel'));
 const QualidadePanel = lazy(() => import('./components/QualidadePanel'));
@@ -928,6 +930,12 @@ export default function App() {
       case 'gestao-conciliacao-grade':
       case 'conciliacao-grade':
         return <GestaoConciliacaoGradeDashboard user={user} empresa={empresa} theme={theme} onBack={handleGoBack} />;
+      case 'conciliacao-estoque':
+      case 'conciliacao-de-estoque':
+        return <ConciliacaoEstoqueDashboard user={user} empresa={empresa} theme={theme} onBack={handleGoBack} />;
+      case 'lancamentos-estoque':
+      case 'lancamento-de-estoque':
+        return <LancamentosEstoqueDashboard user={user} empresa={empresa} theme={theme} onBack={handleGoBack} />;
       case 'agenda-executiva':
         return (
           <DashboardOverview 
@@ -1340,6 +1348,22 @@ export default function App() {
           title: 'Pacote Prejuízo',
           subtitle: 'Dedução de perdas do Faturamento (R$ 77,3M) e Volume (110k HL) com apuração do custo e receita líquida do hectolitro para a revenda.',
           color: 'from-rose-500/10 to-transparent'
+        };
+      case 'conciliacao-estoque':
+      case 'conciliacao-de-estoque':
+        return {
+          breadcrumbs: ['Dashboard', 'CONCILIAÇÃO DE ESTOQUE'],
+          title: 'CONCILIAÇÃO DE ESTOQUE',
+          subtitle: 'Portal oficial de Conciliação de Estoque — Armazém Guarabira.',
+          color: 'from-emerald-500/10 to-transparent'
+        };
+      case 'lancamentos-estoque':
+      case 'lancamento-de-estoque':
+        return {
+          breadcrumbs: ['Dashboard', 'Lançamentos de estoque'],
+          title: 'Lançamentos de estoque',
+          subtitle: 'Portal oficial de Lançamentos de estoque — Armazém Guarabira.',
+          color: 'from-sky-500/10 to-transparent'
         };
       case 'plataformas-externas':
         return {

@@ -96,10 +96,23 @@ export function formatDateToBR(dateStr: string | undefined | null): string {
   return s;
 }
 
-export function matchValidade(item: any, target: { codigo?: string; validade?: string; id?: string; _docId?: string }): boolean {
+export function matchValidade(item: any, target: { codigo?: string | number; validade?: string; id?: string | number; _docId?: string; lote?: string }): boolean {
   if (!item || !target) return false;
   if (target._docId && item._docId && String(target._docId) === String(item._docId)) return true;
-  if (target.id && item.id && String(target.id) === String(item.id)) return true;
+  if (target.id !== undefined && target.id !== null && item.id !== undefined && item.id !== null && String(target.id) === String(item.id)) return true;
+
+  const targetCod = target.codigo ? String(target.codigo).replace(/^0+/, '').trim() : '';
+  const itemCod = item.codigo ? String(item.codigo).replace(/^0+/, '').trim() : '';
+  if (targetCod && itemCod && targetCod === itemCod) {
+    const targetVal = target.validade ? formatDateToBR(target.validade) : '';
+    const itemVal = item.validade ? formatDateToBR(item.validade) : '';
+    if (!targetVal || !itemVal || targetVal === itemVal) {
+      if (target.lote && item.lote && String(target.lote).trim() !== String(item.lote).trim()) {
+        return false;
+      }
+      return true;
+    }
+  }
   return false;
 }
 
@@ -116,7 +129,7 @@ export function isValidadeDeleted(item: any, companyId: string = 'demo'): boolea
 }
 
 export function markValidadeAsDeleted(
-  target: { codigo?: string; validade?: string; id?: string; _docId?: string; lote?: string },
+  target: { codigo?: string | number; validade?: string; id?: string | number; _docId?: string; lote?: string },
   companyId: string = 'demo'
 ) {
   try {
@@ -287,6 +300,8 @@ export function saveUpdatedValidadeDefinitive(
     localizacao?: string;
     bloco?: string;
     descricao?: string;
+    dataColeta?: string;
+    rawDoc?: any;
   }
 ): void {
   try {
@@ -295,7 +310,7 @@ export function saveUpdatedValidadeDefinitive(
     const finalVal = updatedItem.novaValidade ? formatDateToBR(updatedItem.novaValidade) : valOrig;
     const finalQty = Number(updatedItem.quantidade) >= 0 ? Number(updatedItem.quantidade) : 0;
 
-    // Remove de deleted se por acaso estava na lista de excluídos
+    // Remove de deleted se por acaso estava na lista de excluídos (tanto validade original quanto nova)
     const deletedKey = `fefo_deleted_validades_${companyId}`;
     const globalDelKey = 'fefo_deleted_validades_global';
     [deletedKey, globalDelKey].forEach(k => {
@@ -304,23 +319,36 @@ export function saveUpdatedValidadeDefinitive(
         if (stored) {
           const list = JSON.parse(stored);
           if (Array.isArray(list)) {
-            const filtered = list.filter(item => !matchValidade(item, { codigo: cod, validade: valOrig }));
+            const filtered = list.filter(
+              item =>
+                !matchValidade(item, { codigo: cod, validade: valOrig }) &&
+                !matchValidade(item, { codigo: cod, validade: finalVal })
+            );
             localStorage.setItem(k, JSON.stringify(filtered));
           }
         }
       } catch (_) {}
     });
 
-    const targetKeys = [
+    const targetKeysSet = new Set<string>([
       `validades_${companyId}`,
       `armazem_validades_${companyId}`,
       `validades_demo`,
       `armazem_validades_demo`
-    ];
+    ]);
+
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const lk = localStorage.key(i);
+        if (lk && (lk.startsWith('validades_') || lk.startsWith('armazem_validades_'))) {
+          targetKeysSet.add(lk);
+        }
+      }
+    } catch (_) {}
 
     let foundAndUpdated = false;
 
-    targetKeys.forEach(k => {
+    targetKeysSet.forEach(k => {
       try {
         const raw = localStorage.getItem(k);
         if (raw) {
@@ -328,18 +356,30 @@ export function saveUpdatedValidadeDefinitive(
           if (Array.isArray(parsed) && parsed.length > 0) {
             let modified = false;
             const updatedList = parsed.map(item => {
-              if (matchValidade(item, { codigo: cod, validade: valOrig })) {
+              if (
+                matchValidade(item, {
+                  codigo: cod,
+                  validade: valOrig,
+                  id: updatedItem.rawDoc?.id,
+                  _docId: updatedItem.rawDoc?._docId
+                }) ||
+                matchValidade(item, { codigo: cod, validade: finalVal })
+              ) {
                 modified = true;
                 foundAndUpdated = true;
                 return {
                   ...item,
                   quantidade: finalQty,
                   caixa: finalQty,
+                  palhete: 0,
+                  lastro: 0,
                   totalUnities: finalQty,
                   totalUnitiesRaw: finalQty,
                   validade: finalVal,
+                  descricao: item.descricao || updatedItem.descricao || `Produto ${cod}`,
                   localizacao: updatedItem.localizacao || item.localizacao || 'central',
-                  bloco: updatedItem.bloco || item.bloco || '',
+                  bloco: updatedItem.bloco !== undefined ? updatedItem.bloco : (item.bloco || ''),
+                  ...(updatedItem.dataColeta && !item.dataColeta ? { dataColeta: updatedItem.dataColeta } : {}),
                   atualizadoDefinitivoEm: new Date().toISOString()
                 };
               }
@@ -353,7 +393,7 @@ export function saveUpdatedValidadeDefinitive(
       } catch (_) {}
     });
 
-    // Se o item não existia no localStorage (apenas no seed original de 314 itens), adiciona-o ao localStorage de validades
+    // Se o item não existia no localStorage, adiciona-o preservando todos os metadados da coleta original
     if (!foundAndUpdated) {
       const storageKey = `validades_${companyId}`;
       let currentRows: ValidadeRow[] = [];
@@ -365,22 +405,32 @@ export function saveUpdatedValidadeDefinitive(
         currentRows = [];
       }
 
-      // Procura no seed padrão
       const allSeeds = [...DEFAULT_OFFICIAL_VALIDADES_WEEK4, ...DEFAULT_OFFICIAL_VALIDADES_WEEK3];
       const seedItem = allSeeds.find(item => matchValidade(item, { codigo: cod, validade: valOrig }));
+      const baseMeta = updatedItem.rawDoc || seedItem || {};
+      const preservedColeta =
+        updatedItem.dataColeta ||
+        baseMeta.dataColeta ||
+        baseMeta.dataRegistro ||
+        baseMeta.dataContagem ||
+        baseMeta.cadastradoEm ||
+        '';
 
       const newRow: any = {
-        ...(seedItem || {}),
-        id: seedItem?.id || `val_def_${cod}_${Date.now()}`,
+        ...baseMeta,
+        id: baseMeta.id || baseMeta._docId || `val_def_${cod}_${Date.now()}`,
         codigo: cod,
-        descricao: updatedItem.descricao || seedItem?.descricao || `Produto ${cod}`,
+        descricao: updatedItem.descricao || baseMeta.descricao || `Produto ${cod}`,
         quantidade: finalQty,
         caixa: finalQty,
+        palhete: 0,
+        lastro: 0,
         totalUnities: finalQty,
         totalUnitiesRaw: finalQty,
         validade: finalVal,
-        localizacao: updatedItem.localizacao || seedItem?.localizacao || 'central',
-        bloco: updatedItem.bloco || seedItem?.bloco || '',
+        localizacao: updatedItem.localizacao || baseMeta.localizacao || 'central',
+        bloco: updatedItem.bloco !== undefined ? updatedItem.bloco : (baseMeta.bloco || ''),
+        ...(preservedColeta ? { dataColeta: preservedColeta } : {}),
         empresaId: companyId,
         atualizadoDefinitivoEm: new Date().toISOString()
       };

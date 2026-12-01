@@ -3681,13 +3681,13 @@ export default function ConferentePanel({ user, empresa, initialTab, theme = 'da
                 </p>
                 <div className="mt-3 inline-flex items-center gap-2 text-[11px] font-mono text-slate-300 bg-[#0d1117] px-3.5 py-2 rounded-xl border border-[#222d3a] w-fit">
                   <span className="text-emerald-400 font-bold">URL:</span>
-                  <span className="text-emerald-300 underline">https://armazemguarabira-del.github.io/RETORNO-DE-ROTA-PRINCIPAL-/</span>
+                  <span className="text-emerald-300 underline">https://armazemguarabira-del.github.io/RETORNO-DE-ROTA/</span>
                 </div>
               </div>
             </div>
 
             <a
-              href="https://armazemguarabira-del.github.io/RETORNO-DE-ROTA-PRINCIPAL-/"
+              href="https://armazemguarabira-del.github.io/RETORNO-DE-ROTA/"
               target="_blank"
               rel="noopener noreferrer"
               className="z-10 py-4 px-6 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-sm uppercase tracking-wider rounded-xl cursor-pointer transition-all shadow-xl shadow-emerald-950/50 flex items-center gap-3 shrink-0 border border-emerald-300 hover:scale-105"

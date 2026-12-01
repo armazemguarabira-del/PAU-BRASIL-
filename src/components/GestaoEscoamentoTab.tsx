@@ -224,13 +224,11 @@ export default function GestaoEscoamentoTab({ validadesList, user, empresa, onRe
   }, [sourceAllValidades, companyId, selectedValidadesKeys]);
 
   const handleToggleValidadeKey = (key: string) => {
-    setSelectedValidadesKeys(prev => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      saveSelectedValidadesKeys(next, companyId);
-      return next;
-    });
+    const next = new Set(selectedValidadesKeys);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    setSelectedValidadesKeys(next);
+    saveSelectedValidadesKeys(next, companyId);
   };
 
   const handleSelectAllValidades = () => {
@@ -249,36 +247,32 @@ export default function GestaoEscoamentoTab({ validadesList, user, empresa, onRe
   };
 
   const handleSelectDateValidades = (dateKey: string, select: boolean) => {
-    setSelectedValidadesKeys(prev => {
-      const next = new Set(prev);
-      sourceAllValidades.forEach((item, idx) => {
-        const { isoDate } = getValidadeDateInfo(item);
-        if (isoDate === dateKey) {
-          const k = getValidadeUniqueId(item, idx);
-          if (select) next.add(k);
-          else next.delete(k);
-        }
-      });
-      saveSelectedValidadesKeys(next, companyId);
-      return next;
+    const next = new Set(selectedValidadesKeys);
+    sourceAllValidades.forEach((item, idx) => {
+      const { isoDate } = getValidadeDateInfo(item);
+      if (isoDate === dateKey) {
+        const k = getValidadeUniqueId(item, idx);
+        if (select) next.add(k);
+        else next.delete(k);
+      }
     });
+    setSelectedValidadesKeys(next);
+    saveSelectedValidadesKeys(next, companyId);
   };
 
   const handleSelectMultipleDates = (dateKeys: string[], select: boolean) => {
     const datesSet = new Set(dateKeys);
-    setSelectedValidadesKeys(prev => {
-      const next = new Set(prev);
-      sourceAllValidades.forEach((item, idx) => {
-        const { isoDate } = getValidadeDateInfo(item);
-        if (datesSet.has(isoDate)) {
-          const k = getValidadeUniqueId(item, idx);
-          if (select) next.add(k);
-          else next.delete(k);
-        }
-      });
-      saveSelectedValidadesKeys(next, companyId);
-      return next;
+    const next = new Set(selectedValidadesKeys);
+    sourceAllValidades.forEach((item, idx) => {
+      const { isoDate } = getValidadeDateInfo(item);
+      if (datesSet.has(isoDate)) {
+        const k = getValidadeUniqueId(item, idx);
+        if (select) next.add(k);
+        else next.delete(k);
+      }
     });
+    setSelectedValidadesKeys(next);
+    saveSelectedValidadesKeys(next, companyId);
   };
 
   const handleSelectLatestValidadesOnly = () => {
@@ -379,7 +373,12 @@ export default function GestaoEscoamentoTab({ validadesList, user, empresa, onRe
 
       if (map.has(key)) {
         const existing = map.get(key)!;
-        existing.qtdInicial += qtdInicial;
+        const isAdjusted = Boolean((item as any)._hasDashboardAdjustment);
+        if (!isAdjusted) {
+          existing.qtdInicial += qtdInicial;
+        } else {
+          existing.qtdInicial = qtdInicial;
+        }
         existing.lote = '-'; // Name lote removed for unified same code and validade items
       } else {
         const loteKey = key;

@@ -462,8 +462,15 @@ export function buildOfficialQuebrasRows(empresaId = 'demo'): QuebraRow[] {
   }
 
   const parsed = parseQuebrasJson(SAMPLE_QUEBRAS_JSON, empresaId);
-  cachedOfficialQuebrasRows[empresaId] = parsed.quebraRows;
-  return parsed.quebraRows;
+  const filtered = parsed.quebraRows.filter(q => {
+    const iso = q.dataISO || '';
+    const mes = q.mes || '';
+    const isSeptOct = iso.startsWith('2026-09') || iso.startsWith('2026-10') || mes.includes('09/2026') || mes.includes('10/2026');
+    return !isSeptOct;
+  });
+
+  cachedOfficialQuebrasRows[empresaId] = filtered;
+  return filtered;
 }
 
 let cachedOfficialQuebrasRetro: Record<string, RetroactiveRecord[]> = {};

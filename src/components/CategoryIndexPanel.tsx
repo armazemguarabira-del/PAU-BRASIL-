@@ -234,6 +234,22 @@ export const CATEGORY_DEFINITIONS: Record<
         color: 'border-emerald-500/40 bg-emerald-500/10 hover:border-emerald-500/70 shadow-sm'
       },
       {
+        id: 'conciliacao-estoque',
+        label: 'CONCILIAÇÃO DE ESTOQUE',
+        description: 'Portal oficial de Conciliação de Estoque — Armazém Guarabira.',
+        icon: <Scale className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />,
+        badge: 'Conciliação de Estoque',
+        color: 'border-emerald-500/40 bg-emerald-500/10 hover:border-emerald-500/70 shadow-sm'
+      },
+      {
+        id: 'lancamentos-estoque',
+        label: 'Lançamentos de estoque',
+        description: 'Portal oficial de Lançamentos de estoque — Armazém Guarabira.',
+        icon: <ClipboardList className="w-5 h-5 text-sky-600 dark:text-sky-400" />,
+        badge: 'Lançamentos de Estoque',
+        color: 'border-sky-500/40 bg-sky-500/10 hover:border-sky-500/70 shadow-sm'
+      },
+      {
         id: 'kpi-arvore',
         label: 'KPI em Árvore',
         description: 'Visão em árvore hierárquica para desdobramento de metas DPO.',
@@ -463,7 +479,7 @@ function getItemStyle(itemId: string) {
       btnBg: 'bg-teal-50/80 dark:bg-teal-500/10 border-teal-200/80 dark:border-teal-500/20'
     };
   }
-  if (itemId.includes('fefo') || itemId.includes('cadastros') || itemId.includes('auditoria-dpo') || itemId.includes('treinamentos') || itemId.includes('qualidade') || itemId.includes('kpi-arvore') || itemId.includes('padronizacao') || itemId.includes('dn-swot') || itemId.includes('semana-qualidade') || itemId.includes('acoes') || itemId.includes('gestao-capacidade')) {
+  if (itemId.includes('fefo') || itemId.includes('cadastros') || itemId.includes('auditoria-dpo') || itemId.includes('treinamentos') || itemId.includes('qualidade') || itemId.includes('kpi-arvore') || itemId.includes('padronizacao') || itemId.includes('dn-swot') || itemId.includes('semana-qualidade') || itemId.includes('acoes') || itemId.includes('gestao-capacidade') || itemId.includes('conciliacao')) {
     return {
       iconBg: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-200 dark:border-emerald-500/30',
       badgeClass: 'text-emerald-700 bg-emerald-50 border-emerald-200 dark:text-emerald-300 dark:bg-emerald-950/60 dark:border-emerald-800',

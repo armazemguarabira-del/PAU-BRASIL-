@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { syncSeptOctQuebras } from '../utils/septOctQuebrasSync';
 import { isCustomFirebaseConnected } from '../firebase';
 import { QuebrasRepository } from '../db';
 import { Usuario, Empresa, QuebraRow } from '../types';
@@ -560,69 +561,71 @@ export default function QuebrasPanel({ user, empresa, shiftStarted, onRequireShi
     let cancelLoad = false;
 
     const refreshQuebras = (isImmediate = false) => {
-      const doLoad = () => {
-        if (cancelLoad) return;
-        const officialRows = buildOfficialQuebrasRows(companyId);
-        const hasLiveDb = Array.isArray(empresaData.quebras) && empresaData.quebras.length > 0;
-        const baseRows: QuebraRow[] = hasLiveDb ? empresaData.quebras : officialRows;
-        const seenIds = new Set(baseRows.map(r => String(r.id || r._docId)));
+      syncSeptOctQuebras(companyId).then(() => {
+        const doLoad = () => {
+          if (cancelLoad) return;
+          const officialRows = buildOfficialQuebrasRows(companyId);
+          const hasLiveDb = Array.isArray(empresaData.quebras) && empresaData.quebras.length > 0;
+          const baseRows: QuebraRow[] = hasLiveDb ? empresaData.quebras : officialRows;
+          const seenIds = new Set(baseRows.map(r => String(r.id || r._docId)));
 
-        const customRows: QuebraRow[] = [];
-        const seenKeys = new Set<string>();
+          const customRows: QuebraRow[] = [];
+          const seenKeys = new Set<string>();
 
-        baseRows.forEach(r => {
-          const key = `${r.dataISO || r.data || ''}_${r.codProduto || ''}_${(r.colaborador || r.colaboradorQuebrou || r.responsavel || '').toUpperCase()}_${(r.area || '').toUpperCase()}_${r.quantidade || 0}_${r.codQuebra || ''}_${(r.motivo || '').toUpperCase()}`;
-          seenKeys.add(key);
-        });
+          baseRows.forEach(r => {
+            const key = `${r.dataISO || r.data || ''}_${r.codProduto || ''}_${(r.colaborador || r.colaboradorQuebrou || r.responsavel || '').toUpperCase()}_${(r.area || '').toUpperCase()}_${r.quantidade || 0}_${r.codQuebra || ''}_${(r.motivo || '').toUpperCase()}`;
+            seenKeys.add(key);
+          });
 
-        const addCustomIfNew = (item: QuebraRow) => {
-          if (!item) return;
-          const idStr = String(item.id || item._docId || '');
-          if (idStr && (seenIds.has(idStr) || idStr.startsWith('qb-retro-'))) return;
-          const itemKey = `${item.dataISO || item.data || ''}_${item.codProduto || ''}_${(item.colaborador || item.colaboradorQuebrou || item.responsavel || '').toUpperCase()}_${(item.area || '').toUpperCase()}_${item.quantidade || 0}_${item.codQuebra || ''}_${(item.motivo || '').toUpperCase()}`;
-          if (seenKeys.has(itemKey)) return;
-          seenKeys.add(itemKey);
-          customRows.push(item);
+          const addCustomIfNew = (item: QuebraRow) => {
+            if (!item) return;
+            const idStr = String(item.id || item._docId || '');
+            if (idStr && (seenIds.has(idStr) || idStr.startsWith('qb-retro-'))) return;
+            const itemKey = `${item.dataISO || item.data || ''}_${item.codProduto || ''}_${(item.colaborador || item.colaboradorQuebrou || item.responsavel || '').toUpperCase()}_${(item.area || '').toUpperCase()}_${item.quantidade || 0}_${item.codQuebra || ''}_${(item.motivo || '').toUpperCase()}`;
+            if (seenKeys.has(itemKey)) return;
+            seenKeys.add(itemKey);
+            customRows.push(item);
+          };
+
+          if (!hasLiveDb && empresaData.quebras && empresaData.quebras.length > 0) {
+            empresaData.quebras.forEach(addCustomIfNew);
+          }
+
+          const lsKeys = [
+            `custom_quebras_${companyId}`,
+            `quebras_${companyId}`,
+            `quebras_records_${companyId}`,
+            `local_quebras_${companyId}`
+          ];
+          lsKeys.forEach(k => {
+            const savedCustom = localStorage.getItem(k);
+            if (savedCustom) {
+              try {
+                const parsed = JSON.parse(savedCustom);
+                if (Array.isArray(parsed)) parsed.forEach(addCustomIfNew);
+              } catch (_) {}
+            }
+          });
+
+          const combined = customRows.length > 0 ? [...customRows, ...baseRows] : [...baseRows];
+          combined.sort((a, b) => (b.dataISO || '').localeCompare(a.dataISO || ''));
+          if (!cancelLoad) {
+            setQuebras(combined);
+            setIsDataLoading(false);
+          }
         };
 
-        if (!hasLiveDb && empresaData.quebras && empresaData.quebras.length > 0) {
-          empresaData.quebras.forEach(addCustomIfNew);
-        }
-
-        const lsKeys = [
-          `custom_quebras_${companyId}`,
-          `quebras_${companyId}`,
-          `quebras_records_${companyId}`,
-          `local_quebras_${companyId}`
-        ];
-        lsKeys.forEach(k => {
-          const savedCustom = localStorage.getItem(k);
-          if (savedCustom) {
-            try {
-              const parsed = JSON.parse(savedCustom);
-              if (Array.isArray(parsed)) parsed.forEach(addCustomIfNew);
-            } catch (_) {}
-          }
-        });
-
-        const combined = customRows.length > 0 ? [...customRows, ...baseRows] : [...baseRows];
-        combined.sort((a, b) => (b.dataISO || '').localeCompare(a.dataISO || ''));
-        if (!cancelLoad) {
-          setQuebras(combined);
-          setIsDataLoading(false);
-        }
-      };
-
-      if (isImmediate) {
-        doLoad();
-      } else {
-        setIsDataLoading(true);
-        if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
-          (window as any).requestIdleCallback(() => doLoad(), { timeout: 150 });
+        if (isImmediate) {
+          doLoad();
         } else {
-          setTimeout(doLoad, 16);
+          setIsDataLoading(true);
+          if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
+            (window as any).requestIdleCallback(() => doLoad(), { timeout: 150 });
+          } else {
+            setTimeout(doLoad, 16);
+          }
         }
-      }
+      });
     };
 
     refreshQuebras(false);

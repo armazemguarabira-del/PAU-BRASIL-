@@ -209,10 +209,13 @@ export class DatabaseRouter {
    */
   public getMetrics(): DatabaseMetrics {
     return {
-      readsActual: 0,
       readsAvoided: 0,
-      cacheEfficiencyPct: 100,
-      activeCacheSize: 0
+      actualReads: 0,
+      cacheHits: 0,
+      cacheMisses: 0,
+      costSavedUSD: 0,
+      costCurrentUSD: 0,
+      economyPercent: 100
     };
   }
 }

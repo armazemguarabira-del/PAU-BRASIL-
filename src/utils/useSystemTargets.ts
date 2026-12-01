@@ -7,7 +7,7 @@ export interface SystemTargets {
   fefo: number; // 98%
   stock_age_meta: number; // 80% (Saúde do Stock Age Index >= 80%)
   wqi: number; // 95%
-  repack_produtividade: number; // 30 cx/h (ou unid/h)
+  repack_produtividade: number; // 20 cx/h (ou unid/h)
   repack_tempo_segundos: number; // 50s por embalagem
   picking_produtividade: number; // 130 cx/h
   despejo_produtividade: number; // 30 cx/h (igual ao repack)
@@ -18,7 +18,7 @@ export interface SystemTargets {
   acuracidade_inventario: number; // 99.5%
   capacidade_ocupacao: number; // 85%
   montagem_produtividade: number; // 100 cx/h
-  tmr_carreta: number; // 150 min (2h30)
+  tmr_carreta: number; // 105 min (01:45)
   tmr_recarga: number; // 50 min
   tmr_terceiros: number; // 150 min (2h30)
   wlp: number; // 6.23 HL/HH
@@ -32,7 +32,7 @@ export const DEFAULT_TARGETS: SystemTargets = {
   fefo: 98,
   stock_age_meta: 80,
   wqi: 95,
-  repack_produtividade: 30,
+  repack_produtividade: 20,
   repack_tempo_segundos: 50,
   picking_produtividade: 130,
   despejo_produtividade: 30,
@@ -43,7 +43,7 @@ export const DEFAULT_TARGETS: SystemTargets = {
   acuracidade_inventario: 99.5,
   capacidade_ocupacao: 85,
   montagem_produtividade: 100,
-  tmr_carreta: 150,
+  tmr_carreta: 105,
   tmr_recarga: 50,
   tmr_terceiros: 150,
   wlp: 6.23

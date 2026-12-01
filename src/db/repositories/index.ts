@@ -7,6 +7,7 @@ import { BaseRepository } from './BaseRepository';
 import {
   RepackRow,
   RepackValidadeRow,
+  RepackProductionSession,
   DespejoRow,
   ArmazemRow,
   QuebraRow,
@@ -19,6 +20,7 @@ import {
   ProdutoMaster,
   AcessoColaborador,
   TmrDemand,
+  TmrProductionSession,
   FefoRelocationDemand,
   ArmazemTemperaturaLog
 } from '../../types';
@@ -27,6 +29,7 @@ import { CustomKpiTree } from '../../types/treeKpiTypes';
 // Repositórios Operacionais
 export const RepackRepository = new BaseRepository<RepackRow>('repack');
 export const RepackValidadesRepository = new BaseRepository<RepackValidadeRow>('repack_validades');
+export const RepackProductionSessionsRepository = new BaseRepository<RepackProductionSession>('repack_production_sessions');
 export const DespejoRepository = new BaseRepository<DespejoRow>('despejo');
 export const QuebrasRepository = new BaseRepository<QuebraRow>('quebras');
 export const ArmazemRepository = new BaseRepository<ArmazemRow>('armazem');
@@ -47,6 +50,7 @@ export const AcessosRepository = new BaseRepository<AcessoColaborador>('acessos_
 
 // Repositórios de Demandas e Logística
 export const TmrDemandsRepository = new BaseRepository<TmrDemand>('tmr_demands');
+export const TmrProductionSessionsRepository = new BaseRepository<TmrProductionSession>('tmr_production_sessions');
 export const FefoDemandsRepository = new BaseRepository<FefoRelocationDemand>('fefo_demands');
 export const TemperaturaLogsRepository = new BaseRepository<ArmazemTemperaturaLog>('temperatura_logs');
 export const EfcEfdVehiclesRepository = new BaseRepository<any>('efc_efd_vehicles');

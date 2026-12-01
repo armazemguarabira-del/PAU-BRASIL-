@@ -10,14 +10,14 @@ export const EXTERNAL_DASHBOARDS: Record<string, ExternalDashboardConfig> = {
   'retorno-de-rota': {
     id: 'retorno-de-rota',
     name: 'Retorno de Rota',
-    url: 'https://armazemguarabira-del.github.io/RETORNO-DE-ROTA-PRINCIPAL-/',
+    url: 'https://armazemguarabira-del.github.io/RETORNO-DE-ROTA/',
     badge: 'Retorno de Rota',
     description: 'Acesso direto ao aplicativo oficial de Retorno de Rota.'
   },
   'retorno-rota': {
     id: 'retorno-rota',
     name: 'Retorno de Rota',
-    url: 'https://armazemguarabira-del.github.io/RETORNO-DE-ROTA-PRINCIPAL-/',
+    url: 'https://armazemguarabira-del.github.io/RETORNO-DE-ROTA/',
     badge: 'Retorno de Rota',
     description: 'Acesso direto ao aplicativo oficial de Retorno de Rota.'
   },
@@ -69,6 +69,34 @@ export const EXTERNAL_DASHBOARDS: Record<string, ExternalDashboardConfig> = {
     url: 'https://aistudio.google.com/apps/cbe7b184-3aab-404c-8f9a-fa89782f39fa?showPreview=true&showAssistant=true&fullscreenApplet=true',
     badge: 'Conciliação & Grade',
     description: 'Auditoria de conciliação de estoque, grade de carregamento/recebimento e alinhamento fiscal e físico.'
+  },
+  'conciliacao-estoque': {
+    id: 'conciliacao-estoque',
+    name: 'CONCILIAÇÃO DE ESTOQUE',
+    url: 'https://armazemguarabira-del.github.io/ESTOQUESGUARABIRA/',
+    badge: 'Conciliação de Estoque',
+    description: 'Acesso direto ao aplicativo oficial de Conciliação de Estoque do Armazém Guarabira.'
+  },
+  'conciliacao-de-estoque': {
+    id: 'conciliacao-de-estoque',
+    name: 'CONCILIAÇÃO DE ESTOQUE',
+    url: 'https://armazemguarabira-del.github.io/ESTOQUESGUARABIRA/',
+    badge: 'Conciliação de Estoque',
+    description: 'Acesso direto ao aplicativo oficial de Conciliação de Estoque do Armazém Guarabira.'
+  },
+  'lancamentos-estoque': {
+    id: 'lancamentos-estoque',
+    name: 'Lançamentos de estoque',
+    url: 'https://armazemguarabira-del.github.io/LAN-AMENTO-DE-ESTOQUE/',
+    badge: 'Lançamentos de Estoque',
+    description: 'Acesso direto ao aplicativo oficial de Lançamentos de estoque do Armazém Guarabira.'
+  },
+  'lancamento-de-estoque': {
+    id: 'lancamento-de-estoque',
+    name: 'Lançamentos de estoque',
+    url: 'https://armazemguarabira-del.github.io/LAN-AMENTO-DE-ESTOQUE/',
+    badge: 'Lançamentos de Estoque',
+    description: 'Acesso direto ao aplicativo oficial de Lançamentos de estoque do Armazém Guarabira.'
   }
 };
 

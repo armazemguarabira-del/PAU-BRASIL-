@@ -233,7 +233,11 @@ export function isPanelAllowedForUser(
     panelId === 'gestao-puxadas-nri' ||
     panelId === 'puxadas-nri' ||
     panelId === 'gestao-conciliacao-grade' ||
-    panelId === 'conciliacao-grade'
+    panelId === 'conciliacao-grade' ||
+    panelId === 'conciliacao-estoque' ||
+    panelId === 'conciliacao-de-estoque' ||
+    panelId === 'lancamentos-estoque' ||
+    panelId === 'lancamento-de-estoque'
   ) {
     return true;
   }

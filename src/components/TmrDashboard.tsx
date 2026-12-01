@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Usuario, Empresa, TmrDemand } from '../types';
-import { getStoredTmrDemands } from '../utils/tmrManager';
+import { fetchTmrDemandsSynced, getStoredTmrDemands } from '../utils/tmrManager';
 import { getStoredEfcVehicles, EfcEfdVehicle } from '../utils/efcEfdManager';
+import { normalizeCollaboratorName } from '../utils/colaboradorUtils';
 import { useSystemTargets } from '../utils/useSystemTargets';
 import { firestoreDb } from '../database/firestoreDatabase';
 import { ManualInstrucaoCard, MetricDefinition } from './ManualInstrucaoCard';
@@ -9,6 +10,21 @@ import { IndicatorMetaHeader } from './IndicatorMetaHeader';
 import { SopBannerViewer } from './SopBannerViewer';
 import { IndicatorActionModal } from './IndicatorActionModal';
 import { ImportTmrJsonModal } from './ImportTmrJsonModal';
+import {
+  ActiveTmrTimerState,
+  TMR_CARRETA_META_LABEL,
+  TMR_CARRETA_META_MINUTES,
+  TMR_PRODUCTION_UPDATED_EVENT,
+  TmrProductionSession,
+  fetchTmrProductionSessionsSynced,
+  formatMinutesToHourMin,
+  formatSecondsToClock,
+  formatSecondsToHourMin,
+  getCurrentTmrElapsedSeconds,
+  getLocalDateISO,
+  loadAllActiveTmrTimersForCompany,
+  loadTmrProductionSessionsLocal
+} from '../utils/tmrProductionTimer';
 import { 
   Clock, 
   Truck, 
@@ -54,6 +70,9 @@ export default function TmrDashboard({ user, empresa, theme = 'dark', onBack }: 
 
   const [tmrDemands, setTmrDemands] = useState<TmrDemand[]>(() => getStoredTmrDemands(empresaId));
   const [efcVehicles, setEfcVehicles] = useState<EfcEfdVehicle[]>(() => getStoredEfcVehicles(empresaId));
+  const [tmrSessions, setTmrSessions] = useState<TmrProductionSession[]>(() => loadTmrProductionSessionsLocal(empresaId));
+  const [activeTmrTimers, setActiveTmrTimers] = useState<ActiveTmrTimerState[]>(() => loadAllActiveTmrTimersForCompany(empresaId));
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [showPopModal, setShowPopModal] = useState(false);
   const [isActionModalOpen, setIsActionModalOpen] = useState(false);
   const [showImportModal, setShowImportModal] = useState(false);
@@ -62,20 +81,52 @@ export default function TmrDashboard({ user, empresa, theme = 'dark', onBack }: 
   useEffect(() => {
     const handleTmrUpdate = () => setTmrDemands(getStoredTmrDemands(empresaId));
     const handleEfcUpdate = () => setEfcVehicles(getStoredEfcVehicles(empresaId));
+    const handleTmrProdUpdate = () => {
+      setTmrSessions(loadTmrProductionSessionsLocal(empresaId));
+      setActiveTmrTimers(loadAllActiveTmrTimersForCompany(empresaId));
+    };
+
+    fetchTmrProductionSessionsSynced(empresaId).then(synced => {
+      setTmrSessions(synced);
+    });
+    fetchTmrDemandsSynced(empresaId).then(synced => {
+      setTmrDemands(synced);
+    });
 
     window.addEventListener('tmr_demands_updated', handleTmrUpdate);
+    window.addEventListener('tmr_history_imported', handleTmrUpdate);
     window.addEventListener('efc_vehicles_updated', handleEfcUpdate);
+    window.addEventListener(TMR_PRODUCTION_UPDATED_EVENT, handleTmrProdUpdate);
+    window.addEventListener('storage', handleTmrProdUpdate);
+    window.addEventListener('storage', handleTmrUpdate);
 
     return () => {
       window.removeEventListener('tmr_demands_updated', handleTmrUpdate);
+      window.removeEventListener('tmr_history_imported', handleTmrUpdate);
       window.removeEventListener('efc_vehicles_updated', handleEfcUpdate);
+      window.removeEventListener(TMR_PRODUCTION_UPDATED_EVENT, handleTmrProdUpdate);
+      window.removeEventListener('storage', handleTmrProdUpdate);
+      window.removeEventListener('storage', handleTmrUpdate);
     };
   }, [empresaId]);
 
-  // Target Metas in Minutes with Editable States
+  useEffect(() => {
+    if (activeTmrTimers.length === 0) return;
+    setNowMs(Date.now());
+    const interval = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(interval);
+  }, [activeTmrTimers.length]);
+
+  // Target Metas in Minutes with Editable States (Carreta official meta updated to 105 min = 01:45)
   const [metaCarretaMin, setMetaCarretaMin] = useState<number>(() => {
+    const migrated = localStorage.getItem(`meta_tmr_carreta_v2_${empresaId}`) === 'true';
     const saved = localStorage.getItem(`meta_tmr_carreta_${empresaId}`);
-    return saved ? Number(saved) : (targets.tmr_carreta ?? 150);
+    if (!migrated && (!saved || Number(saved) === 150)) {
+      localStorage.setItem(`meta_tmr_carreta_${empresaId}`, String(TMR_CARRETA_META_MINUTES));
+      localStorage.setItem(`meta_tmr_carreta_v2_${empresaId}`, 'true');
+      return TMR_CARRETA_META_MINUTES;
+    }
+    return saved ? Number(saved) : (targets.tmr_carreta ?? TMR_CARRETA_META_MINUTES);
   });
   const [metaRecargaMin, setMetaRecargaMin] = useState<number>(() => {
     const saved = localStorage.getItem(`meta_tmr_recarga_${empresaId}`);
@@ -89,9 +140,10 @@ export default function TmrDashboard({ user, empresa, theme = 'dark', onBack }: 
   useEffect(() => {
     firestoreDb.getById<{ metaCarreta?: number; metaRecarga?: number; metaTerceiros?: number }>('tmr_metas_config', `tmr_metas_${empresaId}`, empresaId).then(doc => {
       if (doc) {
-        if (doc.metaCarreta !== undefined) {
+        if (doc.metaCarreta !== undefined && doc.metaCarreta !== 150) {
           setMetaCarretaMin(doc.metaCarreta);
           localStorage.setItem(`meta_tmr_carreta_${empresaId}`, String(doc.metaCarreta));
+          localStorage.setItem(`meta_tmr_carreta_v2_${empresaId}`, 'true');
         }
         if (doc.metaRecarga !== undefined) {
           setMetaRecargaMin(doc.metaRecarga);
@@ -108,6 +160,7 @@ export default function TmrDashboard({ user, empresa, theme = 'dark', onBack }: 
   const updateMetaCarreta = (val: number) => {
     setMetaCarretaMin(val);
     localStorage.setItem(`meta_tmr_carreta_${empresaId}`, String(val));
+    localStorage.setItem(`meta_tmr_carreta_v2_${empresaId}`, 'true');
     firestoreDb.create('tmr_metas_config', { id: `tmr_metas_${empresaId}`, metaCarreta: val, metaRecarga: metaRecargaMin, metaTerceiros: metaTerceirosMin }, empresaId, `tmr_metas_${empresaId}`).catch(() => {});
   };
   const updateMetaRecarga = (val: number) => {
@@ -148,29 +201,117 @@ export default function TmrDashboard({ user, empresa, theme = 'dark', onBack }: 
     });
   }, [tmrDemands, dateFilter]);
 
-  // 1. CARRETAS TMR
+  // Filter TMR Produtividade Operadores sessions (Carregamento / Descarregamento)
+  const filteredTmrSessions = useMemo(() => {
+    const now = new Date();
+    const todayISO = getLocalDateISO(now);
+    const currentMonthPrefix = todayISO.slice(0, 7);
+
+    return tmrSessions.filter(s => {
+      if (dateFilter === 'todos') return true;
+      if (dateFilter === 'hoje') {
+        return s.dataISO === todayISO;
+      }
+      if (dateFilter === '7dias') {
+        const refMs = s.endMs || s.startMs;
+        if (!refMs) return true;
+        return (now.getTime() - refMs) / (1000 * 3600 * 24) <= 7;
+      }
+      if (dateFilter === 'mes') {
+        return (s.dataISO || '').startsWith(currentMonthPrefix);
+      }
+      return true;
+    });
+  }, [tmrSessions, dateFilter]);
+
+  const carregamentoSessions = useMemo(
+    () => filteredTmrSessions.filter(s => s.tipoProcesso !== 'Descarregamento'),
+    [filteredTmrSessions]
+  );
+
+  const descarregamentoSessions = useMemo(
+    () => filteredTmrSessions.filter(s => s.tipoProcesso === 'Descarregamento'),
+    [filteredTmrSessions]
+  );
+
+  const carregamentoAvgSec = useMemo(() => {
+    if (carregamentoSessions.length === 0) return 0;
+    const totalSec = carregamentoSessions.reduce((acc, s) => acc + (s.netSeconds || (s.duracaoMin || 0) * 60), 0);
+    return Math.round(totalSec / carregamentoSessions.length);
+  }, [carregamentoSessions]);
+
+  const descarregamentoAvgSec = useMemo(() => {
+    if (descarregamentoSessions.length === 0) return 0;
+    const totalSec = descarregamentoSessions.reduce((acc, s) => acc + (s.netSeconds || (s.duracaoMin || 0) * 60), 0);
+    return Math.round(totalSec / descarregamentoSessions.length);
+  }, [descarregamentoSessions]);
+
+  const carregamentoCompliantCount = useMemo(
+    () => carregamentoSessions.filter(s => (s.duracaoMin || 0) <= META_CARRETA_MIN).length,
+    [carregamentoSessions, META_CARRETA_MIN]
+  );
+
+  const descarregamentoCompliantCount = useMemo(
+    () => descarregamentoSessions.filter(s => (s.duracaoMin || 0) <= META_CARRETA_MIN).length,
+    [descarregamentoSessions, META_CARRETA_MIN]
+  );
+
+  const coveredDemandIds = useMemo(
+    () => new Set(tmrSessions.map(s => s.demandId).filter((id): id is string => Boolean(id))),
+    [tmrSessions]
+  );
+
+  // 1. CARRETAS TMR (demandas delegadas não duplicadas + sessões de Carregamento/Descarregamento do timer)
   const finishedCarretas = useMemo(() => {
     return filteredDemands.filter(t => 
       t.status === 'done' && 
+      !coveredDemandIds.has(t.id) &&
       t.duracaoMin && 
+      t.tipoDemanda !== 'Recarga' &&
       t.tipoDemanda !== 'Terceiros' && 
-      !t.carreta?.toLowerCase().includes('terceiro')
+      !t.carreta?.toLowerCase().includes('terceiro') &&
+      !t.tipoCarga?.toLowerCase().includes('recarga')
     );
-  }, [filteredDemands]);
+  }, [filteredDemands, coveredDemandIds]);
 
-  const totalCarretasTime = finishedCarretas.reduce((acc, t) => acc + (t.duracaoMin || 0), 0);
-  const avgCarretaTimeMin = finishedCarretas.length > 0 ? Math.round(totalCarretasTime / finishedCarretas.length) : 0;
-  const compliantCarretasCount = finishedCarretas.filter(t => (t.duracaoMin || 0) <= META_CARRETA_MIN).length;
-  const pctCarretasAdherence = finishedCarretas.length > 0 ? Math.round((compliantCarretasCount / finishedCarretas.length) * 100) : 100;
+  const totalCarretasCount = finishedCarretas.length + filteredTmrSessions.length;
+  const totalCarretasTime =
+    finishedCarretas.reduce((acc, t) => acc + (t.duracaoMin || 0), 0) +
+    filteredTmrSessions.reduce((acc, s) => acc + (s.duracaoMin || 0), 0);
+  const avgCarretaTimeMin = totalCarretasCount > 0 ? Math.round(totalCarretasTime / totalCarretasCount) : 0;
+  const compliantCarretasCount =
+    finishedCarretas.filter(t => (t.duracaoMin || 0) <= META_CARRETA_MIN).length +
+    filteredTmrSessions.filter(s => (s.duracaoMin || 0) <= META_CARRETA_MIN).length;
+  const pctCarretasAdherence = totalCarretasCount > 0 ? Math.round((compliantCarretasCount / totalCarretasCount) * 100) : 100;
 
   // 2. RECARGAS TMR (from vehicles or tmrDemands)
   const finishedRecargasFromDemands = useMemo(() => {
-    return filteredDemands.filter(t => t.status === 'done' && t.tipoDemanda === 'Recarga');
-  }, [filteredDemands]);
+    return filteredDemands.filter(
+      t =>
+        t.status === 'done' &&
+        !coveredDemandIds.has(t.id) &&
+        (t.tipoDemanda === 'Recarga' || t.tipoCarga?.toLowerCase().includes('recarga'))
+    );
+  }, [filteredDemands, coveredDemandIds]);
 
   const recargaVehicles = useMemo(() => {
-    return efcVehicles.filter(v => (v.isRecarga || v.tipoCarga === 'Recarga') && v.statusCarregamento === 'Finalizado' && v.duracaoCarregamentoMin);
-  }, [efcVehicles]);
+    const now = new Date();
+    return efcVehicles.filter(v => {
+      if (!((v.isRecarga || v.tipoCarga === 'Recarga') && v.statusCarregamento === 'Finalizado' && v.duracaoCarregamentoMin)) {
+        return false;
+      }
+      if (dateFilter === 'todos') return true;
+      const vAny = v as any;
+      const rawRef = vAny.timestampFimCarregamento || vAny.timestampInicioCarregamento || vAny.dataHoraFim || vAny.criadoEm;
+      if (!rawRef) return true;
+      const refDate = new Date(rawRef);
+      if (isNaN(refDate.getTime())) return true;
+      if (dateFilter === 'hoje') return refDate.toDateString() === now.toDateString();
+      if (dateFilter === '7dias') return (now.getTime() - refDate.getTime()) / (1000 * 3600 * 24) <= 7;
+      if (dateFilter === 'mes') return refDate.getMonth() === now.getMonth() && refDate.getFullYear() === now.getFullYear();
+      return true;
+    });
+  }, [efcVehicles, dateFilter]);
 
   const totalRecargasCount = finishedRecargasFromDemands.length + recargaVehicles.length;
   const totalRecargasTime = finishedRecargasFromDemands.reduce((a, t) => a + (t.duracaoMin || 0), 0) + recargaVehicles.reduce((a, v) => a + (v.duracaoCarregamentoMin || 0), 0);
@@ -182,10 +323,11 @@ export default function TmrDashboard({ user, empresa, theme = 'dark', onBack }: 
   const finishedTerceiros = useMemo(() => {
     return filteredDemands.filter(t => 
       t.status === 'done' && 
+      !coveredDemandIds.has(t.id) &&
       t.duracaoMin && 
       (t.tipoDemanda === 'Terceiros' || t.carreta?.toLowerCase().includes('terceiro'))
     );
-  }, [filteredDemands]);
+  }, [filteredDemands, coveredDemandIds]);
 
   const totalTerceirosTime = finishedTerceiros.reduce((acc, t) => acc + (t.duracaoMin || 0), 0);
   const avgTerceirosTimeMin = finishedTerceiros.length > 0 ? Math.round(totalTerceirosTime / finishedTerceiros.length) : 0;
@@ -193,20 +335,43 @@ export default function TmrDashboard({ user, empresa, theme = 'dark', onBack }: 
   const pctTerceirosAdherence = finishedTerceiros.length > 0 ? Math.round((compliantTerceirosCount / finishedTerceiros.length) * 100) : 100;
 
   // OVERALL TMR ADHERENCE
-  const totalCompletedOps = finishedCarretas.length + totalRecargasCount + finishedTerceiros.length;
+  const totalCompletedOps = totalCarretasCount + totalRecargasCount + finishedTerceiros.length;
   const totalCompliantOps = compliantCarretasCount + compliantRecargasCount + compliantTerceirosCount;
   const overallTmrAdherence = totalCompletedOps > 0 ? Math.round((totalCompliantOps / totalCompletedOps) * 100) : 100;
 
   // COMPARATIVO META X REAL DATA
+  const carregAvgMin = carregamentoSessions.length > 0 ? Math.round(carregamentoAvgSec / 60) : 0;
+  const descarregAvgMin = descarregamentoSessions.length > 0 ? Math.round(descarregamentoAvgSec / 60) : 0;
+
   const comparativoData = [
     {
-      tipo: 'Carreta',
+      tipo: 'Carreta (Geral)',
       Real: avgCarretaTimeMin,
       Meta: META_CARRETA_MIN,
       adherence: pctCarretasAdherence,
       status: avgCarretaTimeMin <= META_CARRETA_MIN ? 'Conforme' : 'Fora da Meta',
       fill: avgCarretaTimeMin <= META_CARRETA_MIN ? '#10b981' : '#f43f5e'
     },
+    ...(carregamentoSessions.length > 0
+      ? [{
+          tipo: 'Carregamento',
+          Real: carregAvgMin,
+          Meta: META_CARRETA_MIN,
+          adherence: Math.round((carregamentoCompliantCount / carregamentoSessions.length) * 100),
+          status: carregAvgMin <= META_CARRETA_MIN ? 'Conforme' : 'Fora da Meta',
+          fill: carregAvgMin <= META_CARRETA_MIN ? '#10b981' : '#f43f5e'
+        }]
+      : []),
+    ...(descarregamentoSessions.length > 0
+      ? [{
+          tipo: 'Descarregamento',
+          Real: descarregAvgMin,
+          Meta: META_CARRETA_MIN,
+          adherence: Math.round((descarregamentoCompliantCount / descarregamentoSessions.length) * 100),
+          status: descarregAvgMin <= META_CARRETA_MIN ? 'Conforme' : 'Fora da Meta',
+          fill: descarregAvgMin <= META_CARRETA_MIN ? '#10b981' : '#f43f5e'
+        }]
+      : []),
     {
       tipo: 'Recarga',
       Real: avgRecargaTimeMin,
@@ -225,15 +390,51 @@ export default function TmrDashboard({ user, empresa, theme = 'dark', onBack }: 
     }
   ];
 
-  // PERFORMANCE BY EMPILHADOR
-  const operatorStats: Record<string, { carretas: number, recargas: number, terceiros: number, totalTime: number, totalOps: number, compliantOps: number }> = {};
-
-  const registerOp = (opName: string, timeMin: number, targetMin: number, isCarreta: boolean, isRecarga: boolean, isTerceiro: boolean) => {
-    const cleanOp = (opName || 'A DEFINIR').toUpperCase().trim();
-    if (!operatorStats[cleanOp]) {
-      operatorStats[cleanOp] = { carretas: 0, recargas: 0, terceiros: 0, totalTime: 0, totalOps: 0, compliantOps: 0 };
+  // PERFORMANCE BY EMPILHADOR (NORMALIZED COLLABORATOR KEY)
+  const operatorStats: Record<
+    string,
+    {
+      carretas: number;
+      carregamentos: number;
+      descarregamentos: number;
+      recargas: number;
+      terceiros: number;
+      totalTime: number;
+      totalOps: number;
+      compliantOps: number;
     }
-    if (isCarreta) operatorStats[cleanOp].carretas += 1;
+  > = {};
+
+  const registerOp = (
+    opName: string,
+    timeMin: number,
+    targetMin: number,
+    isCarreta: boolean,
+    isRecarga: boolean,
+    isTerceiro: boolean,
+    processo?: string
+  ) => {
+    const cleanOp = normalizeCollaboratorName(opName) || 'A DEFINIR';
+    if (!operatorStats[cleanOp]) {
+      operatorStats[cleanOp] = {
+        carretas: 0,
+        carregamentos: 0,
+        descarregamentos: 0,
+        recargas: 0,
+        terceiros: 0,
+        totalTime: 0,
+        totalOps: 0,
+        compliantOps: 0
+      };
+    }
+    if (isCarreta) {
+      operatorStats[cleanOp].carretas += 1;
+      if ((processo || '').toLowerCase().includes('descar')) {
+        operatorStats[cleanOp].descarregamentos += 1;
+      } else {
+        operatorStats[cleanOp].carregamentos += 1;
+      }
+    }
     if (isRecarga) operatorStats[cleanOp].recargas += 1;
     if (isTerceiro) operatorStats[cleanOp].terceiros += 1;
     operatorStats[cleanOp].totalOps += 1;
@@ -244,11 +445,23 @@ export default function TmrDashboard({ user, empresa, theme = 'dark', onBack }: 
   };
 
   finishedCarretas.forEach(t => {
-    registerOp(t.operadorExecutor || '', t.duracaoMin || 0, META_CARRETA_MIN, true, false, false);
+    registerOp(
+      t.operadorExecutor || t.operadorDesignado || '',
+      t.duracaoMin || 0,
+      META_CARRETA_MIN,
+      true,
+      false,
+      false,
+      (t as any).tipoProcesso
+    );
+  });
+
+  filteredTmrSessions.forEach(s => {
+    registerOp(s.operador || '', s.duracaoMin || 0, META_CARRETA_MIN, true, false, false, s.tipoProcesso);
   });
 
   finishedRecargasFromDemands.forEach(t => {
-    registerOp(t.operadorExecutor || '', t.duracaoMin || 0, META_RECARGA_MIN, false, true, false);
+    registerOp(t.operadorExecutor || t.operadorDesignado || '', t.duracaoMin || 0, META_RECARGA_MIN, false, true, false);
   });
 
   recargaVehicles.forEach(v => {
@@ -256,18 +469,118 @@ export default function TmrDashboard({ user, empresa, theme = 'dark', onBack }: 
   });
 
   finishedTerceiros.forEach(t => {
-    registerOp(t.operadorExecutor || '', t.duracaoMin || 0, META_TERCEIROS_MIN, false, false, true);
+    registerOp(t.operadorExecutor || t.operadorDesignado || '', t.duracaoMin || 0, META_TERCEIROS_MIN, false, false, true);
   });
 
   const sortedOperators = Object.entries(operatorStats).sort((a, b) => b[1].totalOps - a[1].totalOps);
 
+  const recentTmrRows = useMemo(() => {
+    type Row = {
+      key: string;
+      tipoLabel: string;
+      badgeClass: string;
+      placa: string;
+      detalhe: string;
+      operador: string;
+      inicioStr: string;
+      fimStr: string;
+      duracaoLabel: string;
+      metaLabel: string;
+      compliant: boolean;
+      sortMs: number;
+    };
+
+    const rows: Row[] = [];
+
+    filteredTmrSessions.forEach(s => {
+      const compliant = (s.duracaoMin || 0) <= META_CARRETA_MIN;
+      const pausedSec = Math.floor((s.pausedTotalMs || 0) / 1000);
+      const dataBr = s.dataISO ? s.dataISO.split('-').reverse().slice(0, 2).join('/') : '';
+      rows.push({
+        key: `tmr_prod_${s.id}`,
+        tipoLabel: s.tipoProcesso,
+        badgeClass:
+          s.tipoProcesso === 'Descarregamento'
+            ? 'bg-sky-500/10 text-sky-400 border-sky-500/20'
+            : 'bg-amber-500/10 text-amber-400 border-amber-500/20',
+        placa: s.carreta,
+        detalhe: pausedSec > 0 ? `Timer Operador · Pausa desc.: ${formatSecondsToClock(pausedSec)}` : 'Timer Produtividade Operador',
+        operador: normalizeCollaboratorName(s.operador) || s.operador,
+        inicioStr: dataBr ? `${dataBr} ${s.startTimeStr}` : s.startTimeStr,
+        fimStr: dataBr ? `${dataBr} ${s.endTimeStr}` : s.endTimeStr,
+        duracaoLabel: `${formatSecondsToHourMin(s.netSeconds)} (${s.duracaoMin}m)`,
+        metaLabel: `${formatMinutesToHourMin(META_CARRETA_MIN)} (${META_CARRETA_MIN}m)`,
+        compliant,
+        sortMs: s.endMs || s.startMs || 0
+      });
+    });
+
+    filteredDemands
+      .filter(t => t.status === 'done' && !coveredDemandIds.has(t.id))
+      .forEach(t => {
+        const isRecarga = t.tipoDemanda === 'Recarga' || t.tipoCarga?.toLowerCase().includes('recarga');
+        const isTerceiro = t.tipoDemanda === 'Terceiros' || t.carreta?.toLowerCase().includes('terceiro');
+        const targetMin = isRecarga ? META_RECARGA_MIN : isTerceiro ? META_TERCEIROS_MIN : META_CARRETA_MIN;
+        const duration = t.duracaoMin || 0;
+        const compliant = duration <= targetMin;
+        const tAny = t as any;
+        const proc = tAny.tipoProcesso as string | undefined;
+        const sortMs = new Date(t.finalizadoEm || t.iniciadoEm || t.criadoEm || 0).getTime() || 0;
+
+        rows.push({
+          key: `tmr_demand_${t.id}`,
+          tipoLabel: proc ? proc : isRecarga ? 'Recarga' : isTerceiro ? 'Terceiros' : 'Carreta TMR',
+          badgeClass: isRecarga
+            ? 'bg-purple-500/10 text-purple-400 border-purple-500/20'
+            : isTerceiro
+            ? 'bg-blue-500/10 text-blue-400 border-blue-500/20'
+            : proc === 'Descarregamento'
+            ? 'bg-sky-500/10 text-sky-400 border-sky-500/20'
+            : 'bg-amber-500/10 text-amber-400 border-amber-500/20',
+          placa: t.carreta,
+          detalhe: t.revendaNome || 'Atendimento TMR',
+          operador: normalizeCollaboratorName(t.operadorExecutor || t.operadorDesignado) || t.operadorExecutor || 'Empilhador',
+          inicioStr: t.iniciadoEm ? new Date(t.iniciadoEm).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—',
+          fimStr: t.finalizadoEm ? new Date(t.finalizadoEm).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—',
+          duracaoLabel: `${formatMinutesToHourMin(duration)} (${duration}m)`,
+          metaLabel: isRecarga || isTerceiro ? `${targetMin}m` : `${formatMinutesToHourMin(targetMin)} (${targetMin}m)`,
+          compliant,
+          sortMs
+        });
+      });
+
+    recargaVehicles.forEach(v => {
+      const duration = v.duracaoCarregamentoMin || 0;
+      const compliant = duration <= META_RECARGA_MIN;
+      const vAny = v as any;
+      const sortMs = new Date(vAny.timestampFimCarregamento || vAny.timestampInicioCarregamento || vAny.criadoEm || 0).getTime() || 0;
+
+      rows.push({
+        key: `recarga_veh_${v.id}`,
+        tipoLabel: 'Recarga',
+        badgeClass: 'bg-purple-500/10 text-purple-400 border-purple-500/20',
+        placa: v.placa,
+        detalhe: 'Rota / Recarga',
+        operador: normalizeCollaboratorName(v.operadorExecutorCarregamento) || v.operadorExecutorCarregamento || 'Empilhador',
+        inicioStr: v.horaInicioCarregamento || '—',
+        fimStr: v.horaFimCarregamento || '—',
+        duracaoLabel: `${duration} min`,
+        metaLabel: `${META_RECARGA_MIN}m`,
+        compliant,
+        sortMs
+      });
+    });
+
+    return rows.sort((a, b) => b.sortMs - a.sortMs);
+  }, [filteredTmrSessions, filteredDemands, coveredDemandIds, recargaVehicles, META_CARRETA_MIN, META_RECARGA_MIN, META_TERCEIROS_MIN]);
+
   const tmrMetricsDef: MetricDefinition[] = [
     {
       key: 'tmr_carreta',
-      label: 'TMR Carreta (Ciclo Completo / Transbordo)',
-      unit: 'min',
-      comoCalcular: 'Tempo transcorrido estritamente entre o Iniciar e o Concluir registrado pelo empilhador na Operação Empilhador. Target oficial DPO: ≤ 150 min (2h 30min).',
-      observacao: 'Contabiliza apenas tempo em operação ativa, ignorando esperas em pátio.'
+      label: 'TMR Carreta (Carregamento & Descarregamento)',
+      unit: 'min (01:45)',
+      comoCalcular: `Tempo líquido transcorrido entre Iniciar Processo e Finalizar Processo registrado pelo operador (descontando pausas). Meta média oficial por carreta: ≤ ${formatMinutesToHourMin(META_CARRETA_MIN)} (${META_CARRETA_MIN} min).`,
+      observacao: 'Identifica separadamente o tempo de Carregamento e Descarregamento das carretas e exclui períodos de pausa.'
     },
     {
       key: 'tmr_recarga',
@@ -280,7 +593,7 @@ export default function TmrDashboard({ user, empresa, theme = 'dark', onBack }: 
       key: 'tmr_terceiros',
       label: 'TMR Terceiros (Fornecedores Externos)',
       unit: 'min',
-      comoCalcular: 'Segue rigorosamente a mesma regra de tempo (Iniciar -> Concluir) e meta da Carreta. Target oficial DPO: ≤ 150 min (2h 30min).',
+      comoCalcular: 'Tempo de entrada, conferência e saída de veículos de terceiros (Iniciar -> Concluir). Target oficial DPO: ≤ 50 min.',
       observacao: 'Atribuído via painel do Conferente e executado na Operação Empilhador.'
     }
   ];
@@ -386,11 +699,11 @@ export default function TmrDashboard({ user, empresa, theme = 'dark', onBack }: 
             id: 'meta_tmr_carreta',
             label: 'Meta Carreta',
             value: META_CARRETA_MIN,
-            unit: 'min (2h30)',
+            unit: `min (${formatMinutesToHourMin(META_CARRETA_MIN)})`,
             step: 5,
             min: 1,
             onChange: updateMetaCarreta,
-            calculationText: 'Soma dos tempos de permanência no pátio de carretas ÷ Quantidade de carretas finalizadas'
+            calculationText: 'Soma dos tempos líquidos (sem pausas) de carregamento/descarregamento ÷ Quantidade de carretas finalizadas'
           },
           {
             id: 'meta_tmr_recarga',
@@ -428,17 +741,26 @@ export default function TmrDashboard({ user, empresa, theme = 'dark', onBack }: 
         {/* CARRETA TMR */}
         <div className="p-4 bg-[#11151c] border border-amber-500/30 rounded-2xl flex flex-col justify-between">
           <div className="flex items-center justify-between text-slate-400 mb-2">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-amber-400">TMR CARRETA</span>
+            <span className="text-[10px] font-bold uppercase tracking-wider text-amber-400">TMR CARRETA (MÉDIA)</span>
             <Truck className="w-4 h-4 text-amber-400" />
           </div>
-          <div className="flex items-baseline gap-2">
-            <span className="text-3xl font-black text-white font-mono">{avgCarretaTimeMin} <span className="text-sm font-normal text-slate-400">min</span></span>
-            <span className={`text-xs font-bold px-2 py-0.5 rounded ${avgCarretaTimeMin <= META_CARRETA_MIN ? 'bg-emerald-500/10 text-emerald-400' : 'bg-red-500/10 text-red-400'}`}>
-              Meta: ≤ {META_CARRETA_MIN} min
+          <div className="flex items-baseline gap-2 flex-wrap">
+            <span className="text-3xl font-black text-white font-mono">
+              {totalCarretasCount > 0 ? formatMinutesToHourMin(avgCarretaTimeMin) : '00:00'}
+            </span>
+            <span className="text-xs font-mono text-slate-400">({avgCarretaTimeMin} min)</span>
+            <span className={`text-[10px] font-bold px-2 py-0.5 rounded ${
+              totalCarretasCount === 0
+                ? 'bg-slate-800 text-slate-300'
+                : avgCarretaTimeMin <= META_CARRETA_MIN
+                ? 'bg-emerald-500/10 text-emerald-400'
+                : 'bg-red-500/10 text-red-400'
+            }`}>
+              Meta: ≤ {formatMinutesToHourMin(META_CARRETA_MIN)}
             </span>
           </div>
           <div className="mt-3 pt-2 border-t border-[#1c2530] flex justify-between text-[10px] text-slate-400">
-            <span>Concluídas: <strong className="text-white">{finishedCarretas.length}</strong></span>
+            <span>Concluídas: <strong className="text-white">{totalCarretasCount}</strong></span>
             <span>Aderência: <strong className={pctCarretasAdherence >= 85 ? 'text-emerald-400' : 'text-rose-400'}>{pctCarretasAdherence}%</strong></span>
           </div>
         </div>
@@ -492,6 +814,147 @@ export default function TmrDashboard({ user, empresa, theme = 'dark', onBack }: 
           <div className="mt-3 pt-2 border-t border-[#1c2530] flex justify-between text-[10px] text-slate-400">
             <span>No Prazo: <strong className="text-emerald-400">{totalCompliantOps}</strong></span>
             <span>Total Ops: <strong className="text-white">{totalCompletedOps}</strong></span>
+          </div>
+        </div>
+      </div>
+
+      {/* PRODUTIVIDADE OPERADORES — CARREGAMENTO VS DESCARREGAMENTO DE CARRETAS (META 01:45) */}
+      <div className="p-5 bg-[#11151c] border border-purple-500/30 rounded-2xl flex flex-col gap-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#222d3a] pb-3">
+          <div>
+            <h3 className="font-sans font-bold text-xs uppercase tracking-wider text-amber-400 flex items-center gap-2">
+              <Clock className="w-4 h-4 text-purple-400" />
+              TMR PRODUTIVIDADE OPERADORES — CARREGAMENTO VS DESCARREGAMENTO DE CARRETAS
+            </h3>
+            <p className="text-[10px] text-slate-400">
+              Tempos líquidos medidos pelo cronômetro dos operadores (pausas descontadas) · Meta por carreta: ≤ {formatMinutesToHourMin(META_CARRETA_MIN)} ({META_CARRETA_MIN} min)
+            </p>
+          </div>
+          <span className="text-[10px] font-mono font-bold px-2.5 py-1 rounded-lg bg-purple-950/60 border border-purple-700/40 text-purple-300 self-start sm:self-auto">
+            {filteredTmrSessions.length} processos finalizados · {activeTmrTimers.length} ativo(s) agora
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          {/* CARREGAMENTO */}
+          <div className="p-4 rounded-xl bg-[#151b23] border border-amber-500/30 flex flex-col justify-between gap-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-black uppercase tracking-wider text-amber-400">
+                CARREGAMENTO DE CARRETAS
+              </span>
+              <span
+                className={`text-[9px] font-black px-2 py-0.5 rounded uppercase ${
+                  carregamentoSessions.length === 0
+                    ? 'bg-slate-800 text-slate-400'
+                    : carregAvgMin <= META_CARRETA_MIN
+                    ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
+                    : 'bg-rose-500/15 text-rose-400 border border-rose-500/30'
+                }`}
+              >
+                {carregamentoSessions.length === 0
+                  ? 'Sem registros'
+                  : carregAvgMin <= META_CARRETA_MIN
+                  ? `✓ Meta ≤ ${formatMinutesToHourMin(META_CARRETA_MIN)}`
+                  : `⚠ Acima de ${formatMinutesToHourMin(META_CARRETA_MIN)}`}
+              </span>
+            </div>
+            <div className="flex items-baseline gap-2">
+              <span className="text-2xl font-black font-mono text-white">
+                {carregamentoSessions.length > 0 ? formatSecondsToHourMin(carregamentoAvgSec) : '00:00'}
+              </span>
+              <span className="text-xs font-mono text-slate-400">({carregAvgMin} min média)</span>
+            </div>
+            <div className="flex justify-between text-[10px] text-slate-400 pt-2 border-t border-[#222d3a]">
+              <span>Carretas: <strong className="text-white">{carregamentoSessions.length}</strong></span>
+              <span>
+                Na meta:{' '}
+                <strong className="text-emerald-400">
+                  {carregamentoCompliantCount}/{carregamentoSessions.length}
+                </strong>
+              </span>
+            </div>
+          </div>
+
+          {/* DESCARREGAMENTO */}
+          <div className="p-4 rounded-xl bg-[#151b23] border border-sky-500/30 flex flex-col justify-between gap-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-black uppercase tracking-wider text-sky-400">
+                DESCARREGAMENTO DE CARRETAS
+              </span>
+              <span
+                className={`text-[9px] font-black px-2 py-0.5 rounded uppercase ${
+                  descarregamentoSessions.length === 0
+                    ? 'bg-slate-800 text-slate-400'
+                    : descarregAvgMin <= META_CARRETA_MIN
+                    ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
+                    : 'bg-rose-500/15 text-rose-400 border border-rose-500/30'
+                }`}
+              >
+                {descarregamentoSessions.length === 0
+                  ? 'Sem registros'
+                  : descarregAvgMin <= META_CARRETA_MIN
+                  ? `✓ Meta ≤ ${formatMinutesToHourMin(META_CARRETA_MIN)}`
+                  : `⚠ Acima de ${formatMinutesToHourMin(META_CARRETA_MIN)}`}
+              </span>
+            </div>
+            <div className="flex items-baseline gap-2">
+              <span className="text-2xl font-black font-mono text-white">
+                {descarregamentoSessions.length > 0 ? formatSecondsToHourMin(descarregamentoAvgSec) : '00:00'}
+              </span>
+              <span className="text-xs font-mono text-slate-400">({descarregAvgMin} min média)</span>
+            </div>
+            <div className="flex justify-between text-[10px] text-slate-400 pt-2 border-t border-[#222d3a]">
+              <span>Carretas: <strong className="text-white">{descarregamentoSessions.length}</strong></span>
+              <span>
+                Na meta:{' '}
+                <strong className="text-emerald-400">
+                  {descarregamentoCompliantCount}/{descarregamentoSessions.length}
+                </strong>
+              </span>
+            </div>
+          </div>
+
+          {/* EM ANDAMENTO AGORA */}
+          <div className="p-4 rounded-xl bg-[#151b23] border border-emerald-500/25 flex flex-col justify-between gap-2">
+            <span className="text-[10px] font-black uppercase tracking-wider text-emerald-400">
+              PROCESSOS EM ANDAMENTO AGORA
+            </span>
+            {activeTmrTimers.length === 0 ? (
+              <p className="text-xs text-slate-500 py-2">
+                Nenhum operador cronometrando carreta no momento.
+              </p>
+            ) : (
+              <div className="flex flex-col gap-1.5 max-h-24 overflow-y-auto">
+                {activeTmrTimers.map((st, idx) => (
+                  <div
+                    key={`${st.operador}_${idx}`}
+                    className="flex items-center justify-between text-[11px] bg-[#0d1218] px-2.5 py-1.5 rounded-lg border border-[#222d3a]"
+                  >
+                    <div className="flex items-center gap-1.5 truncate">
+                      <span
+                        className={`px-1.5 py-0.5 rounded text-[9px] font-black uppercase ${
+                          st.tipoProcesso === 'Descarregamento'
+                            ? 'bg-sky-500/20 text-sky-300'
+                            : 'bg-amber-500/20 text-amber-300'
+                        }`}
+                      >
+                        {st.tipoProcesso}
+                      </span>
+                      <span className="font-bold text-white truncate">{st.operador}</span>
+                      {st.carreta && <span className="font-mono text-amber-300">({st.carreta})</span>}
+                    </div>
+                    <span
+                      className={`font-mono font-black shrink-0 ${
+                        st.status === 'paused' ? 'text-amber-400' : 'text-emerald-400'
+                      }`}
+                    >
+                      {st.status === 'paused' ? '⏸ ' : ''}
+                      {formatSecondsToClock(getCurrentTmrElapsedSeconds(st, nowMs))}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -583,12 +1046,19 @@ export default function TmrDashboard({ user, empresa, theme = 'dark', onBack }: 
                     </div>
                     <div className="p-2 bg-[#0d1218] rounded-lg">
                       <span className="text-[8px] text-slate-400 font-bold uppercase block">Média</span>
-                      <span className="font-mono font-black text-blue-400 text-xs">{opAvg} min</span>
+                      <span className="font-mono font-black text-blue-400 text-xs">
+                        {formatMinutesToHourMin(opAvg)} <span className="text-[9px] text-slate-400">({opAvg}m)</span>
+                      </span>
                     </div>
                     <div className="p-2 bg-[#0d1218] rounded-lg">
                       <span className="text-[8px] text-slate-400 font-bold uppercase block">Conformes</span>
                       <span className="font-mono font-black text-emerald-400 text-xs">{stats.compliantOps}</span>
                     </div>
+                  </div>
+                  <div className="flex items-center justify-between text-[10px] font-mono text-slate-400 pt-1 border-t border-[#222d3a]/60">
+                    <span>Carreg.: <strong className="text-amber-300">{stats.carregamentos}</strong></span>
+                    <span>Descarreg.: <strong className="text-sky-300">{stats.descarregamentos}</strong></span>
+                    <span>Recarga: <strong className="text-purple-300">{stats.recargas}</strong></span>
                   </div>
                 </div>
               );
@@ -622,91 +1092,41 @@ export default function TmrDashboard({ user, empresa, theme = 'dark', onBack }: 
               </tr>
             </thead>
             <tbody className="divide-y divide-[#1c2530]">
-              {/* TMR DEMANDS */}
-              {filteredDemands.filter(t => t.status === 'done').map(t => {
-                const isRecarga = t.tipoDemanda === 'Recarga';
-                const isTerceiro = t.tipoDemanda === 'Terceiros' || t.carreta?.toLowerCase().includes('terceiro');
-                const targetMin = isRecarga ? META_RECARGA_MIN : isTerceiro ? META_TERCEIROS_MIN : META_CARRETA_MIN;
-                const compliant = (t.duracaoMin || 0) <= targetMin;
-
-                return (
-                  <tr key={`tmr_demand_${t.id}`} className="hover:bg-[#151b23]/50">
+              {recentTmrRows.length === 0 ? (
+                <tr>
+                  <td colSpan={9} className="py-6 text-center text-xs text-slate-500">
+                    Nenhuma operação TMR finalizada registrada neste período.
+                  </td>
+                </tr>
+              ) : (
+                recentTmrRows.map(row => (
+                  <tr key={row.key} className="hover:bg-[#151b23]/50">
                     <td className="py-3 px-3">
-                      <span className={`text-[9px] font-bold px-2 py-0.5 rounded uppercase ${
-                        isRecarga 
-                          ? 'bg-purple-500/10 text-purple-400 border border-purple-500/20' 
-                          : isTerceiro 
-                          ? 'bg-blue-500/10 text-blue-400 border border-blue-500/20' 
-                          : 'bg-amber-500/10 text-amber-400 border border-amber-500/20'
-                      }`}>
-                        {isRecarga ? 'Recarga' : isTerceiro ? 'Terceiros' : 'Carreta TMR'}
+                      <span className={`text-[9px] font-black px-2 py-0.5 rounded uppercase border ${row.badgeClass}`}>
+                        {row.tipoLabel}
                       </span>
                     </td>
-                    <td className="py-3 px-3 font-mono font-black text-amber-300">{t.carreta}</td>
-                    <td className="py-3 px-3 font-semibold text-slate-200">{t.revendaNome}</td>
-                    <td className="py-3 px-3 text-slate-300 font-bold">{t.operadorExecutor || 'Empilhador'}</td>
-                    <td className="py-3 px-3 font-mono text-slate-400 text-[11px]">
-                      {t.iniciadoEm ? new Date(t.iniciadoEm).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : '—'}
-                    </td>
-                    <td className="py-3 px-3 font-mono text-slate-400 text-[11px]">
-                      {t.finalizadoEm ? new Date(t.finalizadoEm).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : '—'}
-                    </td>
-                    <td className="py-3 px-3 text-center font-mono font-extrabold text-white">
-                      {t.duracaoMin} min
-                    </td>
-                    <td className="py-3 px-3 text-center font-mono text-slate-400 text-[11px]">
-                      {targetMin} min
-                    </td>
+                    <td className="py-3 px-3 font-mono font-black text-amber-300">{row.placa}</td>
+                    <td className="py-3 px-3 font-semibold text-slate-200">{row.detalhe}</td>
+                    <td className="py-3 px-3 text-slate-300 font-bold">{row.operador}</td>
+                    <td className="py-3 px-3 font-mono text-slate-400 text-[11px]">{row.inicioStr}</td>
+                    <td className="py-3 px-3 font-mono text-slate-400 text-[11px]">{row.fimStr}</td>
+                    <td className="py-3 px-3 text-center font-mono font-extrabold text-white">{row.duracaoLabel}</td>
+                    <td className="py-3 px-3 text-center font-mono text-slate-400 text-[11px]">{row.metaLabel}</td>
                     <td className="py-3 px-3 text-right">
-                      <span className={`text-[9px] font-bold px-2.5 py-1 rounded-full uppercase ${
-                        compliant 
-                          ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20' 
-                          : 'bg-red-500/10 text-red-400 border border-red-500/20'
-                      }`}>
-                        {compliant ? '✓ No Prazo' : '✕ Fora do Prazo'}
+                      <span
+                        className={`text-[9px] font-bold px-2.5 py-1 rounded-full uppercase ${
+                          row.compliant
+                            ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
+                            : 'bg-red-500/10 text-red-400 border border-red-500/20'
+                        }`}
+                      >
+                        {row.compliant ? '✓ No Prazo' : '✕ Acima da Meta'}
                       </span>
                     </td>
                   </tr>
-                );
-              })}
-
-              {/* RECARGA VEHICLES */}
-              {recargaVehicles.map(v => {
-                const compliant = (v.duracaoCarregamentoMin || 0) <= META_RECARGA_MIN;
-                return (
-                  <tr key={`recarga_veh_${v.id}`} className="hover:bg-[#151b23]/50">
-                    <td className="py-3 px-3">
-                      <span className="bg-purple-500/10 text-purple-400 border border-purple-500/20 text-[9px] font-bold px-2 py-0.5 rounded uppercase">
-                        Recarga
-                      </span>
-                    </td>
-                    <td className="py-3 px-3 font-mono font-black text-amber-300">{v.placa}</td>
-                    <td className="py-3 px-3 font-semibold text-slate-200">Rota / Recarga</td>
-                    <td className="py-3 px-3 text-slate-300 font-bold">{v.operadorExecutorCarregamento || 'Empilhador'}</td>
-                    <td className="py-3 px-3 font-mono text-slate-400 text-[11px]">
-                      {v.horaInicioCarregamento || '—'}
-                    </td>
-                    <td className="py-3 px-3 font-mono text-slate-400 text-[11px]">
-                      {v.horaFimCarregamento || '—'}
-                    </td>
-                    <td className="py-3 px-3 text-center font-mono font-extrabold text-white">
-                      {v.duracaoCarregamentoMin} min
-                    </td>
-                    <td className="py-3 px-3 text-center font-mono text-slate-400 text-[11px]">
-                      {META_RECARGA_MIN} min
-                    </td>
-                    <td className="py-3 px-3 text-right">
-                      <span className={`text-[9px] font-bold px-2.5 py-1 rounded-full uppercase ${
-                        compliant 
-                          ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20' 
-                          : 'bg-red-500/10 text-red-400 border border-red-500/20'
-                      }`}>
-                        {compliant ? '✓ No Prazo' : '✕ Fora do Prazo'}
-                      </span>
-                    </td>
-                  </tr>
-                );
-              })}
+                ))
+              )}
             </tbody>
           </table>
         </div>
@@ -730,7 +1150,7 @@ export default function TmrDashboard({ user, empresa, theme = 'dark', onBack }: 
         allowedProcessos={['Ressuprimento', 'Reabastecimento', 'EFC', 'EFD', 'TMR', 'Produtividade Operador', 'Empilhador', 'Conferente', 'Ajudante']}
         defaultProcesso="TMR"
         defaultIndicador="Tempo Médio de Revenda e Produtividade de Ressuprimento"
-        defaultMeta="≤ 50 min (Recargas) / ≤ 150 min (Carretas)"
+        defaultMeta={`≤ 50 min (Recargas) / ≤ ${TMR_CARRETA_META_LABEL} (${TMR_CARRETA_META_MINUTES} min Carretas)`}
         user={user}
       />
 

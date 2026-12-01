@@ -1,19 +1,21 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { useEmpresaData } from '../context/EmpresaDataContext';
-import { getAllCollaboratorsPnpSummary, CollaboratorPnpSummary } from '../utils/pnpCollaboratorUtils';
+import {
+  getAllCollaboratorsPnpSummary,
+  CollaboratorPnpSummary,
+  invalidatePnpSummaryCache
+} from '../utils/pnpCollaboratorUtils';
+import {
+  TMR_PRODUCTION_UPDATED_EVENT,
+  fetchTmrProductionSessionsSynced,
+  formatMinutesToHourMin
+} from '../utils/tmrProductionTimer';
+import { fetchTmrDemandsSynced } from '../utils/tmrManager';
 import { CollaboratorActivitiesDrilldownModal } from './CollaboratorActivitiesDrilldownModal';
 import { 
-  Users, 
   Award, 
   Search, 
-  Filter, 
-  ChevronRight, 
-  TrendingUp, 
-  Clock, 
-  Box, 
-  Trash2,
-  Sparkles,
-  ExternalLink
+  ChevronRight
 } from 'lucide-react';
 
 interface WorkstationExecutivePnpSectionProps {
@@ -24,9 +26,37 @@ export const WorkstationExecutivePnpSection: React.FC<WorkstationExecutivePnpSec
   empresaId = 'demo'
 }) => {
   const empresaData = useEmpresaData();
-  const [selectedCollaborator, setSelectedCollaborator] = useState<CollaboratorPnpSummary | null>(null);
+  const [selectedCollaboratorName, setSelectedCollaboratorName] = useState<string | null>(null);
   const [cargoFilter, setCargoFilter] = useState<'TODOS' | 'AJUDANTE' | 'EMPILHADOR' | 'CONFERENTE' | 'ADMINISTRATIVO'>('TODOS');
   const [searchQuery, setSearchQuery] = useState('');
+  const [refreshTick, setRefreshTick] = useState(0);
+
+  useEffect(() => {
+    const handleRefresh = () => {
+      invalidatePnpSummaryCache();
+      setRefreshTick(t => t + 1);
+    };
+
+    fetchTmrProductionSessionsSynced(empresaId).then(handleRefresh);
+    fetchTmrDemandsSynced(empresaId).then(handleRefresh);
+
+    const events = [
+      TMR_PRODUCTION_UPDATED_EVENT,
+      'tmr_demands_updated',
+      'tmr_history_imported',
+      'efc_vehicles_updated',
+      'tasks_updated',
+      'tarefas_updated',
+      'repack-production-updated',
+      'repack_rows_updated',
+      'storage'
+    ];
+    events.forEach(evt => window.addEventListener(evt, handleRefresh));
+
+    return () => {
+      events.forEach(evt => window.removeEventListener(evt, handleRefresh));
+    };
+  }, [empresaId]);
 
   const allSummaries = useMemo(() => {
     return getAllCollaboratorsPnpSummary(
@@ -35,7 +65,12 @@ export const WorkstationExecutivePnpSection: React.FC<WorkstationExecutivePnpSec
       empresaData.despejo,
       empresaData.quebras
     );
-  }, [empresaId, empresaData.repack, empresaData.despejo, empresaData.quebras]);
+  }, [empresaId, empresaData.repack, empresaData.despejo, empresaData.quebras, refreshTick]);
+
+  const selectedCollaborator = useMemo(() => {
+    if (!selectedCollaboratorName) return null;
+    return allSummaries.find(c => c.nome === selectedCollaboratorName) || null;
+  }, [allSummaries, selectedCollaboratorName]);
 
   const filteredSummaries = useMemo(() => {
     return allSummaries.filter(c => {
@@ -67,7 +102,7 @@ export const WorkstationExecutivePnpSection: React.FC<WorkstationExecutivePnpSec
                 </span>
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Acompanhamento individual de metas vs real. Clique em qualquer colaborador para abrir suas atividades detalhadas.
+                Acompanhamento individual acumulado por usuário. Clique em qualquer colaborador para abrir suas atividades detalhadas.
               </p>
             </div>
           </div>
@@ -109,8 +144,8 @@ export const WorkstationExecutivePnpSection: React.FC<WorkstationExecutivePnpSec
             const isAcima = colab.percentualMeta >= 100;
             return (
               <div
-                key={colab.matricula}
-                onClick={() => setSelectedCollaborator(colab)}
+                key={`${colab.matricula}_${colab.nome}`}
+                onClick={() => setSelectedCollaboratorName(colab.nome)}
                 className="bg-slate-50/70 hover:bg-slate-100/80 dark:bg-[#141b2d] dark:hover:bg-[#1a233a] border border-slate-200 dark:border-[#222f44] hover:border-indigo-400 dark:hover:border-indigo-500/60 rounded-xl p-4 transition-all cursor-pointer group shadow-2xs dark:shadow-md flex flex-col justify-between"
               >
                 <div>
@@ -150,20 +185,45 @@ export const WorkstationExecutivePnpSection: React.FC<WorkstationExecutivePnpSec
                   </div>
 
                   {/* SUMMARY STATS */}
-                  <div className="grid grid-cols-3 gap-2 mt-2.5 text-center text-[10px]">
-                    <div className="bg-white dark:bg-[#0c1220] p-1.5 rounded border border-slate-200 dark:border-slate-800">
-                      <span className="text-slate-500 dark:text-slate-400 block text-[9px]">Repack</span>
-                      <strong className="text-slate-800 dark:text-white font-mono">{colab.repack.ritmoRealCxH} cx/h</strong>
+                  {colab.isEmpilhador ? (
+                    <div className="grid grid-cols-3 gap-2 mt-2.5 text-center text-[10px]">
+                      <div className="bg-white dark:bg-[#0c1220] p-1.5 rounded border border-slate-200 dark:border-slate-800">
+                        <span className="text-slate-500 dark:text-slate-400 block text-[9px]">TMR Acum.</span>
+                        <strong className="text-slate-800 dark:text-white font-mono">
+                          {colab.tmr.totalAtendimentos > 0
+                            ? `${formatMinutesToHourMin(colab.tmr.realMin)} (${colab.tmr.totalAtendimentos})`
+                            : '0 reg.'}
+                        </strong>
+                      </div>
+                      <div className="bg-white dark:bg-[#0c1220] p-1.5 rounded border border-slate-200 dark:border-slate-800">
+                        <span className="text-slate-500 dark:text-slate-400 block text-[9px]">Ressup. R&amp;R</span>
+                        <strong className="text-slate-800 dark:text-white font-mono">
+                          {colab.ressuprimento.totalPallets} pl
+                        </strong>
+                      </div>
+                      <div className="bg-white dark:bg-[#0c1220] p-1.5 rounded border border-slate-200 dark:border-slate-800">
+                        <span className="text-slate-500 dark:text-slate-400 block text-[9px]">EFC / EFD</span>
+                        <strong className="text-slate-800 dark:text-white font-mono">
+                          {colab.efc.totalVeiculos + colab.efd.totalVeiculos} veíc.
+                        </strong>
+                      </div>
                     </div>
-                    <div className="bg-white dark:bg-[#0c1220] p-1.5 rounded border border-slate-200 dark:border-slate-800">
-                      <span className="text-slate-500 dark:text-slate-400 block text-[9px]">Jornada</span>
-                      <strong className="text-slate-800 dark:text-white font-mono">{colab.totalHoras.toFixed(1)}h</strong>
+                  ) : (
+                    <div className="grid grid-cols-3 gap-2 mt-2.5 text-center text-[10px]">
+                      <div className="bg-white dark:bg-[#0c1220] p-1.5 rounded border border-slate-200 dark:border-slate-800">
+                        <span className="text-slate-500 dark:text-slate-400 block text-[9px]">Repack</span>
+                        <strong className="text-slate-800 dark:text-white font-mono">{colab.repack.ritmoRealCxH} cx/h</strong>
+                      </div>
+                      <div className="bg-white dark:bg-[#0c1220] p-1.5 rounded border border-slate-200 dark:border-slate-800">
+                        <span className="text-slate-500 dark:text-slate-400 block text-[9px]">Jornada</span>
+                        <strong className="text-slate-800 dark:text-white font-mono">{colab.totalHoras.toFixed(1)}h</strong>
+                      </div>
+                      <div className="bg-white dark:bg-[#0c1220] p-1.5 rounded border border-slate-200 dark:border-slate-800">
+                        <span className="text-slate-500 dark:text-slate-400 block text-[9px]">Presença</span>
+                        <strong className="text-slate-800 dark:text-white font-mono">{colab.diasTrabalhados} dias</strong>
+                      </div>
                     </div>
-                    <div className="bg-white dark:bg-[#0c1220] p-1.5 rounded border border-slate-200 dark:border-slate-800">
-                      <span className="text-slate-500 dark:text-slate-400 block text-[9px]">Presença</span>
-                      <strong className="text-slate-800 dark:text-white font-mono">{colab.diasTrabalhados} dias</strong>
-                    </div>
-                  </div>
+                  )}
                 </div>
 
                 <div className="mt-3 pt-2.5 border-t border-slate-200 dark:border-slate-800/80 flex items-center justify-between text-xs text-indigo-600 dark:text-indigo-400 font-bold">
@@ -180,7 +240,7 @@ export const WorkstationExecutivePnpSection: React.FC<WorkstationExecutivePnpSec
       {selectedCollaborator && (
         <CollaboratorActivitiesDrilldownModal
           collaborator={selectedCollaborator}
-          onClose={() => setSelectedCollaborator(null)}
+          onClose={() => setSelectedCollaboratorName(null)}
         />
       )}
     </>

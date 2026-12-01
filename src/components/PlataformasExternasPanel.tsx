@@ -52,7 +52,7 @@ const DEFAULT_PLATFORMS: ExternalPlatformTool[] = [
     id: 'retorno-rota',
     name: 'Plataforma de Retorno de Rota',
     category: 'Logística & Acerto de Rota',
-    url: 'https://armazemguarabira-del.github.io/RETORNO-DE-ROTA-PRINCIPAL-/',
+    url: 'https://armazemguarabira-del.github.io/RETORNO-DE-ROTA/',
     description: 'Ferramenta oficial para conferência, gestão e liquidação de retornos de rotas, devoluções e acertos operacionais de entrega.',
     instructions: '1. Acesse o aplicativo oficial de Retorno de Rota.\n2. Verifique as notas de retorno, devoluções e avarias de trânsito.\n3. Confirme os acertos físicos e confira os indicadores DPO.',
     status: 'active',
@@ -125,6 +125,32 @@ const DEFAULT_PLATFORMS: ExternalPlatformTool[] = [
     lastUpdatedAt: new Date().toLocaleDateString('pt-BR'),
     openMode: 'new_tab',
     iconType: 'custom'
+  },
+  {
+    id: 'conciliacao-estoque',
+    name: 'CONCILIAÇÃO DE ESTOQUE',
+    category: 'Estoque & Conferência',
+    url: 'https://armazemguarabira-del.github.io/ESTOQUESGUARABIRA/',
+    description: 'Portal oficial de Conciliação de Estoque do Armazém Guarabira.',
+    instructions: '1. Acesse a plataforma oficial de Conciliação de Estoque.\n2. Realize o confronto de saldos físicos e sistêmicos.\n3. Valide as divergências e fechamento de estoque.',
+    status: 'active',
+    lastUpdatedBy: 'Sistema Oficial',
+    lastUpdatedAt: new Date().toLocaleDateString('pt-BR'),
+    openMode: 'new_tab',
+    iconType: 'custom'
+  },
+  {
+    id: 'lancamentos-estoque',
+    name: 'Lançamentos de estoque',
+    category: 'Estoque & Movimentação',
+    url: 'https://armazemguarabira-del.github.io/LAN-AMENTO-DE-ESTOQUE/',
+    description: 'Portal oficial de Lançamentos de estoque do Armazém Guarabira.',
+    instructions: '1. Acesse a plataforma oficial de Lançamentos de estoque.\n2. Registre as movimentações, entradas e saídas de estoque.\n3. Confira os saldos atualizados após os lançamentos.',
+    status: 'active',
+    lastUpdatedBy: 'Sistema Oficial',
+    lastUpdatedAt: new Date().toLocaleDateString('pt-BR'),
+    openMode: 'new_tab',
+    iconType: 'custom'
   }
 ];
 
@@ -163,7 +189,24 @@ export default function PlataformasExternasPanel({
   useEffect(() => {
     const savedTools = safeGetLocalStorage<ExternalPlatformTool[]>('af_platform_tools_v1', DEFAULT_PLATFORMS);
     if (savedTools && Array.isArray(savedTools) && savedTools.length > 0) {
-      setTools(savedTools);
+      let changed = false;
+      const migrated = savedTools.map(t => {
+        if (t.id === 'retorno-rota' && t.url === 'https://armazemguarabira-del.github.io/RETORNO-DE-ROTA-PRINCIPAL-/') {
+          changed = true;
+          return { ...t, url: 'https://armazemguarabira-del.github.io/RETORNO-DE-ROTA/' };
+        }
+        return t;
+      });
+      DEFAULT_PLATFORMS.forEach(defTool => {
+        if (!migrated.some(t => t.id === defTool.id)) {
+          migrated.push(defTool);
+          changed = true;
+        }
+      });
+      setTools(migrated);
+      if (changed) {
+        safeSetLocalStorage('af_platform_tools_v1', migrated);
+      }
     } else {
       setTools(DEFAULT_PLATFORMS);
       safeSetLocalStorage('af_platform_tools_v1', DEFAULT_PLATFORMS);

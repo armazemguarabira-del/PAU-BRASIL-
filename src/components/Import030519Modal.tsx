@@ -13,7 +13,7 @@ import {
   Download
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
-import { Item030519Data, parse030519Text, normalizeText, save030519Quarter, parseSapNumber } from '../utils/vendaMedia030519';
+import { Item030519Data, parse030519Text, normalizeText, save030519Quarter, parseSapNumber, parseSapTwoColNumber } from '../utils/vendaMedia030519';
 import { saveVendaMediaItens } from '../utils/estoqueStorage';
 
 interface Import030519ModalProps {
@@ -94,16 +94,14 @@ export default function Import030519Modal({
           let unitRaw = 'cx';
           let qty = 0;
 
-          // Standard SAP 03.05.19 (Column G = index 6, Column AC = index 28)
+          // Standard SAP 03.05.19 (Column G = index 6, Column AC = index 28, Column AD = index 29)
           if (row.length >= 29) {
             codeRaw = String(row[6] || '').trim();
             descRaw = String(row[7] || '').trim();
             unitRaw = String(row[8] || 'cx').trim();
-            qty = parseSapNumber(row[28]);
-            if (qty === 0 && row[9] !== undefined) {
-              const vQty = parseSapNumber(row[9]);
-              if (vQty > 0) qty = vQty;
-            }
+            const totalVal = parseSapTwoColNumber(row[28], row[29]);
+            const vendaVal = parseSapTwoColNumber(row[9], row[10]);
+            qty = totalVal > 0 ? totalVal : (vendaVal > 0 ? vendaVal : 0);
           } else if (row.length >= 7) {
             codeRaw = String(row[6] || row[0] || '').trim();
             descRaw = String(row[7] || row[1] || '').trim();

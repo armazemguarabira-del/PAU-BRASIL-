@@ -388,7 +388,12 @@ export const WorkstationCriticosRecolhimento: React.FC<WorkstationCriticosProps>
 
       if (map.has(key)) {
         const existing = map.get(key)!;
-        existing.quantidade += qty;
+        const isAdjusted = Boolean((item as any)._hasDashboardAdjustment || (existing as any)._hasDashboardAdjustment);
+        if (!isAdjusted) {
+          existing.quantidade += qty;
+        } else {
+          existing.quantidade = qty;
+        }
         existing.valorTotal = existing.quantidade * precoUnitario;
         existing.lote = '-';
       } else {

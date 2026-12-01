@@ -172,11 +172,15 @@ export function getConsolidated030519Map(): Map<string, Item030519Data> {
   const qPriority = [currentQ, 'Q1', 'Q2', 'Q3', 'Q4'].filter((v, i, a) => a.indexOf(v) === i);
 
   let chosenQuarterKey = '';
-  for (const qKey of qPriority) {
-    const qData = quarters[qKey];
-    if (qData && qData.itemsMap && Object.keys(qData.itemsMap).length > 0) {
-      chosenQuarterKey = qKey;
-      break;
+  if ((quarters as any).latest && (quarters as any).latest.itemsMap && Object.keys((quarters as any).latest.itemsMap).length > 0) {
+    chosenQuarterKey = 'latest';
+  } else {
+    for (const qKey of qPriority) {
+      const qData = quarters[qKey];
+      if (qData && qData.itemsMap && Object.keys(qData.itemsMap).length > 0) {
+        chosenQuarterKey = qKey;
+        break;
+      }
     }
   }
 
@@ -447,6 +451,31 @@ export function parseSapNumber(val: any): number {
 }
 
 /**
+ * Parser para números de relatórios SAP com separação de coluna entre inteiros e decimais (ex: Coluna Total e Coluna Unid Tot)
+ */
+export function parseSapTwoColNumber(intPart: any, decPart?: any): number {
+  if (intPart === null || intPart === undefined) return 0;
+  let sInt = String(intPart).trim();
+  if (!sInt) return 0;
+  let isNeg = false;
+  if (sInt.startsWith('-') || sInt.includes('-')) {
+    isNeg = true;
+    sInt = sInt.replace(/-/g, '').trim();
+  }
+  if (sInt.includes(',') || sInt.includes('.')) {
+    const clean = sInt.replace(/\./g, '').replace(',', '.').replace(/[^\d.-]/g, '');
+    const n = parseFloat(clean);
+    return isNeg ? -Math.abs(n) : (isNaN(n) ? 0 : n);
+  }
+  let sDec = decPart !== null && decPart !== undefined ? String(decPart).trim().replace(/-/g, '').replace(/[^\d]/g, '') : '';
+  const cleanInt = sInt.replace(/[^\d]/g, '');
+  if (!cleanInt && !sDec) return 0;
+  const numStr = (cleanInt || '0') + (sDec ? '.' + sDec : '');
+  const n = parseFloat(numStr);
+  return isNeg ? -Math.abs(n) : (isNaN(n) ? 0 : n);
+}
+
+/**
  * Robust parser for text / CSV / Excel pasted from SAP report 03.05.19 (Venda Média / Giro Diário)
  * Exact SAP standard: Column G (index 6) = SKU Code, Column H (index 7) = Product Name, Column AC (index 28) = Total, Column J (index 9) = Venda
  */
@@ -486,20 +515,17 @@ export function parse030519Text(text: string, diasUteis: number = 30): Item03051
     let qty = 0;
     let vendaQty = 0;
 
-    // Caso 1: Formato padrão SAP 03.05.19 completo (Coluna G = index 6, Coluna H = index 7, Coluna AC = index 28)
+    // Caso 1: Formato padrão SAP 03.05.19 completo (Coluna G = index 6, Coluna H = index 7, Coluna AC = index 28, Coluna AD = index 29)
     if (cols.length >= 29) {
       codeRaw = cols[6] ? cols[6].trim() : '';
       descRaw = cols[7] ? cols[7].trim() : '';
       unitRaw = cols[8] ? cols[8].trim() : 'cx';
       
-      // Total está na coluna AC (index 28)
-      qty = parseSapNumber(cols[28]);
-      // Venda está na coluna J (index 9)
-      vendaQty = parseSapNumber(cols[9]);
-
-      if (qty === 0 && vendaQty > 0) {
-        qty = vendaQty;
-      }
+      const totalVal = parseSapTwoColNumber(cols[28], cols[29]);
+      const vendaVal = parseSapTwoColNumber(cols[9], cols[10]);
+      
+      qty = totalVal > 0 ? totalVal : (vendaVal > 0 ? vendaVal : 0);
+      vendaQty = vendaVal > 0 ? vendaVal : 0;
     } else if (cols.length >= 7) {
       // Caso 2: Formato com pelo menos 7 colunas (Coluna G = Código)
       codeRaw = cols[6] ? cols[6].trim() : cols[0].trim();
@@ -614,6 +640,25 @@ export function parse030519Text(text: string, diasUteis: number = 30): Item03051
 }
 
 /**
+ * Formata data de atualização do 03.05.19 para exibição amigável
+ */
+export function format030519UpdateDate(dateStr?: string | null): string {
+  if (!dateStr) return 'Não importado (Base Padrão)';
+  try {
+    const d = new Date(dateStr);
+    if (!isNaN(d.getTime())) {
+      const dia = String(d.getDate()).padStart(2, '0');
+      const mes = String(d.getMonth() + 1).padStart(2, '0');
+      const ano = d.getFullYear();
+      const hora = String(d.getHours()).padStart(2, '0');
+      const min = String(d.getMinutes()).padStart(2, '0');
+      return `${dia}/${mes}/${ano} às ${hora}:${min}`;
+    }
+  } catch {}
+  return String(dateStr);
+}
+
+/**
  * Salva trimestre com itens importados do 03.05.19
  */
 export function save030519Quarter(quarter: string, diasUteis: number, items: Item030519Data[], fileName?: string): void {
@@ -624,18 +669,41 @@ export function save030519Quarter(quarter: string, diasUteis: number, items: Ite
     itemsMap[it.codigo] = it;
   });
 
-  current[quarter] = {
-    diasUteis: diasUteis > 0 ? diasUteis : 66,
+  const nowISO = new Date().toISOString();
+  const importInfo = {
+    diasUteis: diasUteis > 0 ? diasUteis : 30,
     itemsMap,
-    importadoEm: new Date().toISOString(),
-    nomeArquivo: fileName || `03.05.19_${quarter}.xlsx`
+    importadoEm: nowISO,
+    nomeArquivo: fileName || `03.05.19_${quarter}.xlsx`,
+    skusCount: items.length
   };
+
+  current[quarter] = importInfo;
+  ['Q1', 'Q2', 'Q3', 'Q4'].forEach(q => {
+    current[q] = {
+      ...importInfo,
+      nomeArquivo: fileName || `03.05.19_${q}.xlsx`
+    };
+  });
+  (current as any).latest = importInfo;
 
   try {
     localStorage.setItem(STORAGE_KEY_TRIMESTRES_030519, JSON.stringify(current));
+    localStorage.setItem('af_030519_latest_import', JSON.stringify({
+      importadoEm: nowISO,
+      diasUteis: diasUteis > 0 ? diasUteis : 30,
+      skusCount: items.length,
+      nomeArquivo: fileName || '03.05.19.csv'
+    }));
     invalidateQuarters030519Cache();
     sync030519WithEstoqueStorage(itemsMap);
+    window.dispatchEvent(new CustomEvent(EVENT_VENDA_MEDIA_030519_UPDATED, { detail: { importadoEm: nowISO, count: items.length } }));
     window.dispatchEvent(new Event(EVENT_VENDA_MEDIA_030519_UPDATED));
+    window.dispatchEvent(new Event('vendaMedia030519Updated'));
+    window.dispatchEvent(new Event('fefo_adjustments_updated'));
+    window.dispatchEvent(new Event('validades_updated'));
+    window.dispatchEvent(new Event('stock_age_monthly_updated'));
+    window.dispatchEvent(new Event('local_data_changed'));
   } catch (e) {
     console.error('Erro ao salvar trimestre 03.05.19:', e);
   }
@@ -671,24 +739,38 @@ export function getSafe030519Item(code: string | number): Item030519Data {
 export function useVendaMedia030519() {
   const [dataMap, setDataMap] = useState<Map<string, Item030519Data>>(() => getConsolidated030519Map());
   const [allQuarters, setAllQuarters] = useState<Record<string, TrimestreStore>>(() => getStored030519Quarters());
-  const [activeQuarterInfo, setActiveQuarterInfo] = useState<{ quarter: string; skusCount: number; importadoEm?: string }>(() => {
+  const getLatestImportInfo = () => {
+    try {
+      const latestRaw = localStorage.getItem('af_030519_latest_import');
+      if (latestRaw) {
+        const p = JSON.parse(latestRaw);
+        if (p && p.importadoEm) {
+          return {
+            quarter: '03.05.19',
+            skusCount: p.skusCount || 0,
+            importadoEm: p.importadoEm
+          };
+        }
+      }
+    } catch {}
+
     try {
       const quarters = getStored030519Quarters();
-      const month = new Date().getMonth() + 1;
-      const currentQ = month <= 3 ? 'Q1' : month <= 6 ? 'Q2' : month <= 9 ? 'Q3' : 'Q4';
-      const qPriority = [currentQ, 'Q1', 'Q2', 'Q3', 'Q4'].filter((v, i, a) => a.indexOf(v) === i);
-      for (const qKey of qPriority) {
-        if (quarters[qKey] && quarters[qKey].itemsMap && Object.keys(quarters[qKey].itemsMap).length > 0) {
+      for (const qKey of ['Q4', 'Q3', 'Q2', 'Q1']) {
+        if (quarters[qKey] && quarters[qKey].importadoEm) {
           return {
             quarter: qKey,
-            skusCount: Object.keys(quarters[qKey].itemsMap).length,
+            skusCount: Object.keys(quarters[qKey].itemsMap || {}).length,
             importadoEm: quarters[qKey].importadoEm
           };
         }
       }
     } catch {}
-    return { quarter: 'Q1', skusCount: 0 };
-  });
+
+    return { quarter: 'Base Oficial', skusCount: 190, importadoEm: '2026-10-15T12:00:00.000Z' };
+  };
+
+  const [activeQuarterInfo, setActiveQuarterInfo] = useState<{ quarter: string; skusCount: number; importadoEm?: string }>(getLatestImportInfo);
 
   const reload = useCallback(() => {
     const map = getConsolidated030519Map();
@@ -696,28 +778,8 @@ export function useVendaMedia030519() {
 
     const quarters = getStored030519Quarters();
     setAllQuarters(quarters);
-    let qFound = 'Q1';
-    let count = 0;
-    let imp: string | undefined = undefined;
 
-    const month = new Date().getMonth() + 1;
-    const currentQ = month <= 3 ? 'Q1' : month <= 6 ? 'Q2' : month <= 9 ? 'Q3' : 'Q4';
-    const qPriority = [currentQ, 'Q1', 'Q2', 'Q3', 'Q4'].filter((v, i, a) => a.indexOf(v) === i);
-
-    for (const qKey of qPriority) {
-      if (quarters[qKey] && quarters[qKey].itemsMap && Object.keys(quarters[qKey].itemsMap).length > 0) {
-        qFound = qKey;
-        count = Object.keys(quarters[qKey].itemsMap).length;
-        imp = quarters[qKey].importadoEm;
-        break;
-      }
-    }
-
-    setActiveQuarterInfo({
-      quarter: qFound,
-      skusCount: count,
-      importadoEm: imp
-    });
+    setActiveQuarterInfo(getLatestImportInfo());
   }, []);
 
   useEffect(() => {

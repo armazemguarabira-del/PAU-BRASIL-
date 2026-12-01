@@ -3,16 +3,14 @@ import { TarefasRepository, getRepository } from '../db';
 const registrosRepo = getRepository<any>('registros');
 import { Usuario, Empresa, Tarefa, TmrDemand, FefoRelocationDemand } from '../types';
 import { useEmpresaData } from '../context/EmpresaDataContext';
-import { filterHistoryForUser, HistoryRestrictionNotice } from '../utils/historyFilter';
 import { 
   getStoredEfcVehicles, 
   saveEfcVehicles, 
   subscribeToEfcVehicles,
-  EfcEfdVehicle, 
-  calculateEfcMetrics, 
-  calculateEfdMetrics 
+  EfcEfdVehicle
 } from '../utils/efcEfdManager';
 import { 
+  fetchTmrDemandsSynced,
   getStoredTmrDemands, 
   updateTmrDemandStatus 
 } from '../utils/tmrManager';
@@ -22,44 +20,58 @@ import {
   updateFefoDemandStatus,
   concluirTodosGirosFefoQuebras
 } from '../utils/fefoDemandManager';
-import { saveAcoes, getAcoesAll, updateAcaoCorretiva, AcaoCorretiva } from '../utils/simulacaoAcoesUtils';
-import { saveJornadaRecord, JornadaRecord } from '../utils/jornadaUtils';
-import { add5PorquesDemand } from '../utils/fiveWhysManager';
 import { isSameCollaborator } from '../utils/colaboradorUtils';
 import { isTaskExpired, filterExpiredOpenTasks, purgeExpiredOpenTasks, deduplicateTasks } from '../utils/taskExpirationUtils';
-import { Checklist5SForm, Collaborator5SPerformanceCard } from './Checklist5SModal';
-import { GuiaAcoesOperacionais } from './GuiaAcoesOperacionais';
 import { OperationalCollaboratorPnpBanner } from './OperationalCollaboratorPnpBanner';
 import { ImportTmrJsonModal } from './ImportTmrJsonModal';
 import { ImportRrJsonModal } from './ImportRrJsonModal';
 import { getStoredTasks } from '../utils/rrManager';
+import {
+  ActiveTmrTimerState,
+  DailyTmrCarretaGoalEvaluation,
+  TMR_CARRETA_META_LABEL,
+  TMR_CARRETA_META_MINUTES,
+  TMR_PRODUCTION_UPDATED_EVENT,
+  TmrProcessType,
+  TmrProductionSession,
+  consolidateTmrByDay,
+  evaluateDailyTmrCarretaGoal,
+  fetchTmrProductionSessionsSynced,
+  finishTmrProcess,
+  formatMinutesToHourMin,
+  formatSecondsToClock,
+  formatSecondsToHourMin,
+  getCurrentTmrElapsedSeconds,
+  getCurrentTmrPausedSeconds,
+  getLocalDateISO,
+  loadActiveTmrTimerState,
+  loadTmrProductionSessionsLocal,
+  matchesOperadorFilter,
+  pauseTmrProcess,
+  resumeTmrProcess,
+  saveActiveTmrTimerState,
+  saveTmrProductionSession,
+  startTmrProcess
+} from '../utils/tmrProductionTimer';
 import { 
   Truck, 
   Clock, 
   CheckCircle2, 
   Check,
   Play, 
+  Pause,
+  Square,
   AlertTriangle, 
-  Moon, 
   Package, 
   Layers, 
-  UserCheck, 
-  Users,
   Activity,
-  ChevronDown,
   History,
   FileText,
   FileCode,
   X,
   Award,
   Download,
-  HelpCircle,
-  SquareCheck,
-  ShieldCheck,
-  Zap,
-  Power,
-  RotateCcw,
-  Sparkles
+  SquareCheck
 } from 'lucide-react';
 
 interface EmpilhadorPanelProps {
@@ -264,7 +276,6 @@ const EmpilhadorPreOperationChecklist = React.memo(function EmpilhadorPreOperati
 
 export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: EmpilhadorPanelProps) {
   const empresaId = empresa?.id || 'demo';
-  const draftKey = `empilhador_draft_${empresaId}_${user.uid || user.nome || 'guest'}`;
 
   // Active Logged-in Operator Name
   const [operatorName, setOperatorName] = useState<string>(() => user.nome || 'PAULO PEREIRA');
@@ -275,37 +286,48 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
     }
   }, [user]);
 
-  // Shift Management State (Iniciar / Encerrar Jornada)
-  const [shiftStarted, setShiftStarted] = useState<boolean>(() => {
-    return localStorage.getItem(`shift_active_${empresaId}_${user.nome}`) === 'true';
-  });
-  const [shiftStartTime, setShiftStartTime] = useState<string>(() => {
-    return localStorage.getItem(`shift_start_${empresaId}_${user.nome}`) || '';
-  });
+  const effectiveOperatorName = (user.nome || operatorName || 'OPERADOR').trim();
 
-  // POP Operational Module Selector State
-  const [selectedSopOp, setSelectedSopOp] = useState<'efc_efd' | 'ressuprimento' | 'tmr'>('efc_efd');
+  const isSupervisorUser = useMemo(() => {
+    const userRole = (user.papel || '').toLowerCase();
+    const userCargo = (user.cargo || '').toLowerCase();
+    return Boolean(
+      user.isControle ||
+      userRole === 'admin' ||
+      userRole === 'controle' ||
+      userRole.includes('supervisor') ||
+      userRole.includes('coordenador') ||
+      userRole.includes('conferente') ||
+      userCargo.includes('admin') ||
+      userCargo.includes('supervisor') ||
+      userCargo.includes('gerente') ||
+      userCargo.includes('coordenador') ||
+      userCargo.includes('conferente')
+    );
+  }, [user]);
+
+  // TMR Produtividade Operadores — Cronômetro Real (Carregamento / Descarregamento)
+  const [activeTmrTimer, setActiveTmrTimer] = useState<ActiveTmrTimerState>(() =>
+    loadActiveTmrTimerState(empresaId, user.nome || 'PAULO PEREIRA')
+  );
+  const [tmrSessions, setTmrSessions] = useState<TmrProductionSession[]>(() =>
+    loadTmrProductionSessionsLocal(empresaId)
+  );
+  const [selectedTipoProcesso, setSelectedTipoProcesso] = useState<TmrProcessType>(() =>
+    loadActiveTmrTimerState(empresaId, user.nome || 'PAULO PEREIRA').tipoProcesso || 'Carregamento'
+  );
+  const [carretaPlacaInput, setCarretaPlacaInput] = useState<string>(() =>
+    loadActiveTmrTimerState(empresaId, user.nome || 'PAULO PEREIRA').carreta || ''
+  );
+  const [tmrClockNowMs, setTmrClockNowMs] = useState<number>(() => Date.now());
+  const [pendingTmrConfirm, setPendingTmrConfirm] = useState<'start' | 'finish' | 'pause' | 'resume' | null>(null);
+  const [tmrFeedback, setTmrFeedback] = useState<string>('');
+  const [finishTmrGoalResult, setFinishTmrGoalResult] = useState<
+    (DailyTmrCarretaGoalEvaluation & { lastSession: TmrProductionSession }) | null
+  >(null);
   
   // POP Modal State
   const [showPopModal, setShowPopModal] = useState<boolean>(false);
-  const [popAgreed, setPopAgreed] = useState<boolean>(false);
-  
-  // Operator Action Comments State
-  const [actionComments, setActionComments] = useState<Record<string, string>>({});
-
-  // 5 Whys Modal State
-  const [showFiveWhysModal, setShowFiveWhysModal] = useState<boolean>(false);
-  const [shiftSuccessCelebration, setShiftSuccessCelebration] = useState<boolean>(false);
-
-  const [fiveWhysData, setFiveWhysData] = useState({
-    porque1: '',
-    porque2: '',
-    porque3: '',
-    porque4: '',
-    porque5: '',
-    causaRaiz: '',
-    planoAcao: ''
-  });
 
   // Safety Checklist State
   const checklistStorageKey = `empilhador_checklist_${user.uid || user.nome || 'demo'}_${new Date().toISOString().slice(0, 10)}`;
@@ -317,14 +339,18 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
     }
   });
 
-  // Subtab for Demand Board: 6 main operational tabs ('tmr' | 'rr' | 'realocacao_dedo' | '5s' | 'historico' | 'acoes')
-  const [demandTab, setDemandTab] = useState<'tmr' | 'rr' | 'realocacao_dedo' | '5s' | 'historico' | 'acoes'>('tmr');
+  // Subtab for Demand Board: 4 main operational tabs ('tmr' | 'rr' | 'realocacao_dedo' | 'historico')
+  const [demandTab, setDemandTab] = useState<'tmr' | 'rr' | 'realocacao_dedo' | 'historico'>('tmr');
   
-  // Per-tab history toggle states
-  const [efcHistoryView, setEfcHistoryView] = useState<boolean>(false);
+  // Per-tab history toggle & filter states
   const [tmrHistoryView, setTmrHistoryView] = useState<boolean>(false);
   const [rrHistoryView, setRrHistoryView] = useState<boolean>(false);
   const [fefoHistoryView, setFefoHistoryView] = useState<boolean>(false);
+  const [historyScope, setHistoryScope] = useState<'mine' | 'all'>(() =>
+    isSupervisorUser ? 'all' : 'mine'
+  );
+  const [historyCatFilter, setHistoryCatFilter] = useState<'all' | 'tmr' | 'rr' | 'efc' | 'efd' | 'fefo'>('all');
+  const [tmrHistoryProcessFilter, setTmrHistoryProcessFilter] = useState<'all' | 'Carregamento' | 'Descarregamento' | 'Recarga'>('all');
   
   // TMR & RR JSON Import Modal State
   const [showImportTmrModal, setShowImportTmrModal] = useState<boolean>(false);
@@ -379,12 +405,14 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
     };
 
     window.addEventListener('tmr_demands_updated', reloadTmr);
+    window.addEventListener('tmr_history_imported', reloadTmr);
     window.addEventListener('fefo_demands_updated', reloadFefoDebounced);
 
     return () => {
       unsubEfc();
       if (fefoTimer) clearTimeout(fefoTimer);
       window.removeEventListener('tmr_demands_updated', reloadTmr);
+      window.removeEventListener('tmr_history_imported', reloadTmr);
       window.removeEventListener('fefo_demands_updated', reloadFefoDebounced);
     };
   }, [empresaId, checklistDone]);
@@ -488,143 +516,158 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
     }
   };
 
-  // Shift Start / End Logic
-  const handleStartShift = () => {
-    const nowStr = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-    setShiftStarted(true);
-    setShiftStartTime(nowStr);
-    localStorage.setItem(`shift_active_${empresaId}_${user.nome}`, 'true');
-    localStorage.setItem(`shift_start_${empresaId}_${user.nome}`, nowStr);
-    triggerToast(`Jornada iniciada às ${nowStr} por ${user.nome || operatorName}! Bom trabalho.`);
-  };
-
-  const handleRequestEndShift = () => {
-    // Check if operator met all targets today
-    const activeOperatorClean = (user.nome || operatorName).toUpperCase().trim();
-    const myCompletedEfc = efcVehicles.filter(v => v.statusCarregamento === 'Finalizado' && (v.operadorExecutorCarregamento || '').toUpperCase().includes(activeOperatorClean));
-    const myCompletedEfd = efcVehicles.filter(v => v.statusDescarregamento === 'Finalizado' && (v.operadorExecutorDescarregamento || '').toUpperCase().includes(activeOperatorClean));
-    
-    const totalDone = myCompletedEfc.length + myCompletedEfd.length;
-    const delayedEfc = myCompletedEfc.filter(v => v.efcCompliant === false).length;
-    const delayedEfd = myCompletedEfd.filter(v => v.efdCompliant === false).length;
-
-    if (totalDone > 0 && delayedEfc === 0 && delayedEfd === 0) {
-      // Targets MET!
-      setShiftSuccessCelebration(true);
-      setShiftStarted(false);
-      localStorage.removeItem(`shift_active_${empresaId}_${user.nome}`);
-    } else if (totalDone === 0) {
-      // No tasks finished, open 5 Whys
-      setShowFiveWhysModal(true);
-    } else if (delayedEfc > 0 || delayedEfd > 0) {
-      // Missed some target -> Required 5 Whys
-      setShowFiveWhysModal(true);
-    } else {
-      setShiftSuccessCelebration(true);
-      setShiftStarted(false);
-      localStorage.removeItem(`shift_active_${empresaId}_${user.nome}`);
+  // Sync TMR Produtividade Operadores state, sessions & delegated TMR demands
+  useEffect(() => {
+    const restored = loadActiveTmrTimerState(empresaId, effectiveOperatorName);
+    setActiveTmrTimer(restored);
+    if (restored.status !== 'idle') {
+      setSelectedTipoProcesso(restored.tipoProcesso || 'Carregamento');
+      setCarretaPlacaInput(restored.carreta || '');
     }
-  };
+    setTmrSessions(loadTmrProductionSessionsLocal(empresaId));
+    setTmrDemands(getStoredTmrDemands(empresaId));
 
-  const handleSubmitFiveWhys = () => {
-    if (!fiveWhysData.porque1 || !fiveWhysData.causaRaiz) {
-      alert('Por favor preencha ao menos o Primeiro Porquê e a Causa Raiz para concluir o encerramento de turno.');
-      return;
-    }
-
-    // Save Action Item for management
-    const existing = getAcoesAll();
-    const newAcao: any = {
-      id: `5W_${Date.now()}`,
-      data: new Date().toLocaleDateString('pt-BR'),
-      dataISO: new Date().toISOString().split('T')[0],
-      hora: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
-      processo: 'Carregamento',
-      setor: 'Pátio Operacional',
-      colaboradorResponsavel: user.nome || operatorName,
-      indicador: 'EFC / EFD Metas de Pátio',
-      meta: '100% no prazo (EFC ≤06:30 / EFD ≤22:00)',
-      resultadoObtido: 'Desvio no tempo de ciclo do turno',
-      desvioEncontrado: `Análise de causa raiz 5 Porquês por ${user.nome || operatorName}`,
-      causaRaiz: 'Método',
-      status: 'Pendente',
-      responsavelTratativa: 'Supervisor de Operações',
-      prazo: new Date(Date.now() + 2*86400000).toISOString().split('T')[0],
-      comentarioOperador: fiveWhysData.planoAcao || 'Encaminhado via 5 Porquês',
-      cincoPorques: {
-        porque1: fiveWhysData.porque1,
-        porque2: fiveWhysData.porque2,
-        porque3: fiveWhysData.porque3,
-        porque4: fiveWhysData.porque4,
-        porque5: fiveWhysData.porque5
-      },
-      contramedida: fiveWhysData.planoAcao,
-      simulado: false,
-      tipoAcao: 'Corretiva',
-      prioridade: 'Alta',
-      criadoEm: new Date().toISOString(),
-      historicoAlteracoes: [{
-        dataHora: new Date().toLocaleString('pt-BR'),
-        usuario: user.nome || operatorName,
-        alteracao: '5 Porquês registrado no encerramento de jornada do empilhador'
-      }]
-    };
-
-    saveAcoes([newAcao, ...existing]);
-
-    add5PorquesDemand(empresaId, {
-      data: new Date().toLocaleDateString('pt-BR'),
-      dataISO: new Date().toISOString().split('T')[0],
-      hora: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
-      colaborador: user.nome || operatorName,
-      processo: 'EFC / EFD / Empilhador',
-      indicador: 'EFC / EFD Metas de Pátio',
-      meta: '100% no prazo (EFC ≤06:30 / EFD ≤22:00)',
-      resultadoObtido: 'Desvio no tempo de ciclo do turno',
-      desvioEncontrado: fiveWhysData.porque1 || 'Análise de causa raiz 5 Porquês por empilhador',
-      porque1: fiveWhysData.porque1,
-      porque2: fiveWhysData.porque2,
-      porque3: fiveWhysData.porque3,
-      porque4: fiveWhysData.porque4,
-      porque5: fiveWhysData.porque5,
-      status: 'Pendente'
+    fetchTmrProductionSessionsSynced(empresaId).then(synced => {
+      setTmrSessions(synced);
+    });
+    fetchTmrDemandsSynced(empresaId).then(synced => {
+      setTmrDemands(synced);
     });
 
-    const nowStr = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-    const todayStr = new Date().toLocaleDateString('pt-BR');
-    const todayISO = new Date().toISOString().split('T')[0];
-    const parts = todayISO.split('-');
-    const mesAno = `${parts[1]}/${parts[0]}`;
-
-    let diffHrs = 7.33;
-    if (shiftStartTime) {
-      try {
-        const [h1, m1] = shiftStartTime.split(':').map(Number);
-        const [h2, m2] = nowStr.split(':').map(Number);
-        diffHrs = parseFloat(((Math.max(0, (h2 * 60 + m2) - (h1 * 60 + m1))) / 60).toFixed(2)) || 7.33;
-      } catch (e) {}
-    }
-
-    const jrn: JornadaRecord = {
-      id: `jrn-emp-${Date.now()}`,
-      colaboradorNome: user.nome || operatorName || 'Empilhador',
-      cargo: 'Empilhador',
-      dataStr: todayStr,
-      dataISO: todayISO,
-      mesAno,
-      horaInicio: shiftStartTime || '07:00',
-      horaFim: nowStr,
-      duracaoHoras: diffHrs,
-      empresaId: empresaId || 'demo',
-      observacoes: 'Jornada Operação Empilhador',
-      criadoEm: new Date().toISOString()
+    const handleTmrSync = () => {
+      setActiveTmrTimer(loadActiveTmrTimerState(empresaId, effectiveOperatorName));
+      setTmrSessions(loadTmrProductionSessionsLocal(empresaId));
+      setTmrDemands(getStoredTmrDemands(empresaId));
     };
-    saveJornadaRecord(jrn);
 
-    setShowFiveWhysModal(false);
-    setShiftStarted(false);
-    localStorage.removeItem(`shift_active_${empresaId}_${user.nome}`);
-    triggerToast('Jornada encerrada e formulário de 5 Porquês enviado ao supervisor com sucesso!');
+    window.addEventListener(TMR_PRODUCTION_UPDATED_EVENT, handleTmrSync);
+    window.addEventListener('tmr_demands_updated', handleTmrSync);
+    window.addEventListener('tmr_history_imported', handleTmrSync);
+    window.addEventListener('storage', handleTmrSync);
+    return () => {
+      window.removeEventListener(TMR_PRODUCTION_UPDATED_EVENT, handleTmrSync);
+      window.removeEventListener('tmr_demands_updated', handleTmrSync);
+      window.removeEventListener('tmr_history_imported', handleTmrSync);
+      window.removeEventListener('storage', handleTmrSync);
+    };
+  }, [empresaId, effectiveOperatorName]);
+
+  // Live 1s clock while TMR process timer is active
+  useEffect(() => {
+    if (activeTmrTimer.status === 'idle') return;
+    setTmrClockNowMs(Date.now());
+    const timer = setInterval(() => {
+      setTmrClockNowMs(Date.now());
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [activeTmrTimer.status]);
+
+  const showTmrTimerFeedback = (msg: string) => {
+    setTmrFeedback(msg);
+    setTimeout(() => {
+      setTmrFeedback(prev => (prev === msg ? '' : prev));
+    }, 6000);
+  };
+
+  const todayTmrISO = getLocalDateISO(new Date(tmrClockNowMs));
+  const currentTmrSessionSec = getCurrentTmrElapsedSeconds(activeTmrTimer, tmrClockNowMs);
+  const currentTmrPausedSec = getCurrentTmrPausedSeconds(activeTmrTimer, tmrClockNowMs);
+
+  const consolidatedTmrByDay = useMemo(() => {
+    return consolidateTmrByDay(tmrSessions, {
+      activeStates: [activeTmrTimer],
+      nowMs: tmrClockNowMs,
+      filterOperador: effectiveOperatorName,
+      includeActiveInAverages: false
+    });
+  }, [tmrSessions, activeTmrTimer, tmrClockNowMs, effectiveOperatorName]);
+
+  const todayTmrDayStats = consolidatedTmrByDay[todayTmrISO] || null;
+  const todayTmrGoalEval = useMemo(
+    () => evaluateDailyTmrCarretaGoal(todayTmrDayStats, TMR_CARRETA_META_MINUTES),
+    [todayTmrDayStats]
+  );
+
+  const handleConfirmTmrAction = async () => {
+    const action = pendingTmrConfirm;
+    setPendingTmrConfirm(null);
+    if (!action) return;
+
+    const nowMs = Date.now();
+    setTmrClockNowMs(nowMs);
+
+    if (action === 'start') {
+      const next = startTmrProcess(
+        {
+          ...activeTmrTimer,
+          empresaId,
+          operador: effectiveOperatorName
+        },
+        {
+          tipoProcesso: selectedTipoProcesso,
+          carreta: carretaPlacaInput
+        },
+        nowMs
+      );
+      setActiveTmrTimer(next);
+      saveActiveTmrTimerState(next);
+      const placaMsg = next.carreta ? ` (${next.carreta})` : '';
+      showTmrTimerFeedback(
+        `${next.tipoProcesso} iniciado às ${next.sessionStartTimeStr}${placaMsg}. Meta média por carreta: ≤ ${TMR_CARRETA_META_LABEL} (${TMR_CARRETA_META_MINUTES} min).`
+      );
+      triggerToast(`TMR ${next.tipoProcesso}${placaMsg} iniciado!`);
+    } else if (action === 'pause') {
+      const next = pauseTmrProcess(activeTmrTimer, nowMs);
+      setActiveTmrTimer(next);
+      saveActiveTmrTimerState(next);
+      showTmrTimerFeedback(
+        `Processo pausado às ${next.pauseStartTimeStr}. O tempo em pausa não impacta sua média de ${TMR_CARRETA_META_LABEL}/carreta.`
+      );
+      triggerToast('Cronômetro TMR pausado.');
+    } else if (action === 'resume') {
+      const next = resumeTmrProcess(activeTmrTimer, nowMs);
+      setActiveTmrTimer(next);
+      saveActiveTmrTimerState(next);
+      showTmrTimerFeedback(
+        `${next.tipoProcesso} retomado às ${new Date(nowMs).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}.`
+      );
+      triggerToast(`TMR ${next.tipoProcesso} retomado!`);
+    } else if (action === 'finish') {
+      const { session, nextState } = finishTmrProcess(activeTmrTimer, nowMs);
+      setActiveTmrTimer(nextState);
+      saveActiveTmrTimerState(nextState);
+      setCarretaPlacaInput('');
+
+      if (session) {
+        const updatedSessions = await saveTmrProductionSession(session);
+        setTmrSessions(updatedSessions);
+
+        const dayMapAfter = consolidateTmrByDay(updatedSessions, {
+          filterOperador: effectiveOperatorName,
+          nowMs
+        });
+        const dayAfter = dayMapAfter[session.dataISO] || null;
+        const evalResult = evaluateDailyTmrCarretaGoal(dayAfter, TMR_CARRETA_META_MINUTES);
+
+        setFinishTmrGoalResult({
+          ...evalResult,
+          lastSession: session
+        });
+
+        const sessionHHMM = formatSecondsToHourMin(session.netSeconds);
+        if (evalResult.atingiuMeta) {
+          showTmrTimerFeedback(
+            `${session.tipoProcesso} finalizado (${sessionHHMM}). Meta diária ATINGIDA: média de ${evalResult.avgFormattedHHMM}/carreta (≤ ${TMR_CARRETA_META_LABEL})!`
+          );
+          triggerToast(`Meta TMR ≤ ${TMR_CARRETA_META_LABEL} atingida! Média hoje: ${evalResult.avgFormattedHHMM}`);
+        } else {
+          showTmrTimerFeedback(
+            `${session.tipoProcesso} finalizado (${sessionHHMM}). Média de hoje: ${evalResult.avgFormattedHHMM}/carreta (Meta: ≤ ${TMR_CARRETA_META_LABEL}).`
+          );
+          triggerToast(`Processo TMR finalizado. Média hoje: ${evalResult.avgFormattedHHMM}`, true);
+        }
+      }
+    }
   };
 
   const handleRedoChecklist = () => {
@@ -877,14 +920,14 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
     const finished = updatedList.find(d => d.id === tId);
     const durMin = finished?.duracaoMin || 1;
     const isRecargaOrTerceiros = targetDemand?.tipoCarga === 'Recarga' || targetDemand?.tipoCarga === 'Terceiros';
-    const targetMin = isRecargaOrTerceiros ? 50 : 150; // 50 min for Recarga/Terceiros, 2h 30min (150 min) for Carreta
+    const targetMin = isRecargaOrTerceiros ? 50 : TMR_CARRETA_META_MINUTES; // 50 min for Recarga/Terceiros, 01:45 (105 min) for Carreta
     const hitTarget = durMin <= targetMin;
-    const targetLabel = isRecargaOrTerceiros ? '50 min' : '2h 30min';
+    const targetLabel = isRecargaOrTerceiros ? '50 min' : `${TMR_CARRETA_META_LABEL} (${TMR_CARRETA_META_MINUTES} min)`;
 
     if (hitTarget) {
-      triggerToast(`⚡ Demanda TMR concluída em ${durMin} min — DENTRO DA META (≤ ${targetLabel})!`, true);
+      triggerToast(`⚡ Demanda TMR concluída em ${formatMinutesToHourMin(durMin)} (${durMin} min) — ATINGIU A META (≤ ${targetLabel})!`, false);
     } else {
-      triggerToast(`⚠️ Demanda TMR concluída em ${durMin} min — FORA DA META (Meta ≤ ${targetLabel}).`, false);
+      triggerToast(`⚠️ Demanda TMR concluída em ${formatMinutesToHourMin(durMin)} (${durMin} min) — ACIMA DA META (≤ ${targetLabel}).`, true);
     }
   };
 
@@ -1010,83 +1053,318 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
     });
   }, [checklistDone, fefoDemands]);
 
-  // Completed items by logged in user
+  const matchesActiveUser = (candidateName?: string): boolean => {
+    if (!candidateName) return false;
+    return (
+      isSameCollaborator(candidateName, activeOperatorClean, empresaData.colaboradores) ||
+      matchesOperadorFilter(candidateName, effectiveOperatorName)
+    );
+  };
+
+  const toTimestampMs = (isoOrMs?: string | number): number => {
+    if (typeof isoOrMs === 'number' && Number.isFinite(isoOrMs)) return isoOrMs;
+    if (!isoOrMs) return 0;
+    const ms = new Date(isoOrMs).getTime();
+    return Number.isFinite(ms) ? ms : 0;
+  };
+
+  // Completed items scoped by logged-in user (or whole team when historyScope === 'all')
   const myCompletedEfc = useMemo(() => {
     if (!checklistDone) return [];
-    return efcVehicles.filter(v => 
-      !(v.isRecarga || v.tipoCarga === 'Recarga') && 
-      v.statusCarregamento === 'Finalizado' && 
-      isSameCollaborator(v.operadorExecutorCarregamento, activeOperatorClean, empresaData.colaboradores)
-    );
-  }, [checklistDone, efcVehicles, activeOperatorClean, empresaData.colaboradores]);
+    return efcVehicles
+      .filter(v => {
+        if (v.isRecarga || v.tipoCarga === 'Recarga' || v.statusCarregamento !== 'Finalizado') return false;
+        if (historyScope === 'all') return true;
+        return (
+          matchesActiveUser(v.operadorExecutorCarregamento) ||
+          (Array.isArray(v.operadoresExecutoresCarregamento) &&
+            v.operadoresExecutoresCarregamento.some(op => matchesActiveUser(op)))
+        );
+      })
+      .sort((a, b) => {
+        const bAny = b as any;
+        const aAny = a as any;
+        return (
+          toTimestampMs(bAny.timestampFimCarregamento || bAny.dataHoraFim) -
+          toTimestampMs(aAny.timestampFimCarregamento || aAny.dataHoraFim)
+        );
+      });
+  }, [checklistDone, efcVehicles, historyScope, activeOperatorClean, effectiveOperatorName, empresaData.colaboradores]);
   
   const myCompletedEfd = useMemo(() => {
     if (!checklistDone) return [];
-    return efcVehicles.filter(v => 
-      v.statusDescarregamento === 'Finalizado' && 
-      isSameCollaborator(v.operadorExecutorDescarregamento, activeOperatorClean, empresaData.colaboradores)
-    );
-  }, [checklistDone, efcVehicles, activeOperatorClean, empresaData.colaboradores]);
+    return efcVehicles
+      .filter(v => {
+        if (v.statusDescarregamento !== 'Finalizado') return false;
+        if (historyScope === 'all') return true;
+        return (
+          matchesActiveUser(v.operadorExecutorDescarregamento) ||
+          (Array.isArray(v.operadoresExecutoresDescarregamento) &&
+            v.operadoresExecutoresDescarregamento.some(op => matchesActiveUser(op)))
+        );
+      })
+      .sort((a, b) => {
+        const bAny = b as any;
+        const aAny = a as any;
+        return (
+          toTimestampMs(bAny.timestampFimDescarregamento || bAny.dataHoraFim) -
+          toTimestampMs(aAny.timestampFimDescarregamento || aAny.dataHoraFim)
+        );
+      });
+  }, [checklistDone, efcVehicles, historyScope, activeOperatorClean, effectiveOperatorName, empresaData.colaboradores]);
 
-  const completedRecargasEfc = useMemo(() => {
+  const myCompletedTmrSessions = useMemo(() => {
     if (!checklistDone) return [];
-    return efcVehicles.filter(v => 
-      (v.isRecarga || v.tipoCarga === 'Recarga') && 
-      v.statusCarregamento === 'Finalizado' && 
-      isSameCollaborator(v.operadorExecutorCarregamento, activeOperatorClean, empresaData.colaboradores)
-    ).map(v => ({
-      id: v.id,
-      carreta: v.placa || 'Recarga EFC',
-      revendaNome: v.tipoCarga || 'Recarga',
-      status: 'done' as const,
-      duracaoMin: v.duracaoCarregamentoMin || 15
-    }));
-  }, [checklistDone, efcVehicles, activeOperatorClean, empresaData.colaboradores]);
+    return tmrSessions.filter(s =>
+      historyScope === 'all' ? true : matchesOperadorFilter(s.operador, effectiveOperatorName)
+    );
+  }, [checklistDone, tmrSessions, historyScope, effectiveOperatorName]);
 
   const myCompletedTmr = useMemo(() => {
     if (!checklistDone) return [];
-    const doneTmr = tmrDemands.filter(t => t.status === 'done');
 
-    const doneRecargas = efcVehicles.filter(v => {
-      return (v.isRecarga || v.tipoCarga === 'Recarga') && v.statusCarregamento === 'Finalizado';
-    }).map(v => {
-      const vAny = v as any;
-      return {
-        id: v.id,
-        carreta: v.placa || 'Recarga EFC',
-        revendaNome: v.tipoCarga || 'Recarga',
-        tipoDemanda: 'Recarga' as const,
-        status: 'done' as const,
-        duracaoMin: v.duracaoCarregamentoMin || 15,
-        operadorExecutor: v.operadorExecutorCarregamento || activeOperatorClean,
-        operadorDesignado: v.operadorExecutorCarregamento || activeOperatorClean,
-        iniciadoEm: vAny.dataHoraInicio || vAny.criadoEm || vAny.horarioInicioReal || undefined,
-        finalizadoEm: vAny.dataHoraFim || vAny.horarioFimReal || undefined,
-        instrucoes: 'Recarga EFC'
-      };
-    });
+    // Avoid duplicate counting if a timer session is linked to a TmrDemand
+    const coveredDemandIds = new Set(
+      tmrSessions.map(s => s.demandId).filter((id): id is string => Boolean(id))
+    );
 
-    return [...doneTmr, ...doneRecargas];
-  }, [checklistDone, tmrDemands, activeOperatorClean, efcVehicles]);
+    const doneTmr = tmrDemands
+      .filter(t => {
+        if (t.status !== 'done') return false;
+        if (coveredDemandIds.has(t.id)) return false;
+        if (historyScope === 'all') return true;
+        const execName = (t.operadorExecutor || '').trim();
+        if (execName) return matchesActiveUser(execName);
+        if (matchesActiveUser(t.operadorDesignado)) return true;
+        if (Array.isArray(t.operadoresAtribuidos) && t.operadoresAtribuidos.some(o => matchesActiveUser(o))) {
+          return true;
+        }
+        return false;
+      })
+      .map(t => ({
+        ...t,
+        _sortMs: toTimestampMs(t.finalizadoEm || t.iniciadoEm || t.criadoEm)
+      }));
+
+    const doneRecargas = efcVehicles
+      .filter(v => {
+        if (!((v.isRecarga || v.tipoCarga === 'Recarga') && v.statusCarregamento === 'Finalizado')) {
+          return false;
+        }
+        if (historyScope === 'all') return true;
+        return (
+          matchesActiveUser(v.operadorExecutorCarregamento) ||
+          (Array.isArray(v.operadoresExecutoresCarregamento) &&
+            v.operadoresExecutoresCarregamento.some(op => matchesActiveUser(op)))
+        );
+      })
+      .map(v => {
+        const vAny = v as any;
+        const endRef = vAny.timestampFimCarregamento || vAny.dataHoraFim || vAny.horarioFimReal || undefined;
+        const startRef = vAny.timestampInicioCarregamento || vAny.dataHoraInicio || vAny.criadoEm || vAny.horarioInicioReal || undefined;
+        return {
+          id: v.id,
+          carreta: v.placa || 'Recarga EFC',
+          revendaNome: v.tipoCarga || 'Recarga',
+          tipoDemanda: 'Recarga' as const,
+          status: 'done' as const,
+          duracaoMin: v.duracaoCarregamentoMin || 15,
+          operadorExecutor: v.operadorExecutorCarregamento || activeOperatorClean,
+          operadorDesignado: v.operadorExecutorCarregamento || activeOperatorClean,
+          iniciadoEm: startRef,
+          finalizadoEm: endRef,
+          instrucoes: 'Recarga EFC',
+          _sortMs: toTimestampMs(endRef || startRef)
+        };
+      });
+
+    const doneSessionsAsTmr = myCompletedTmrSessions.map(s => ({
+      id: s.id,
+      carreta: s.carreta,
+      revendaNome: `${s.tipoProcesso} de Carreta (Timer TMR)`,
+      tipoDemanda: 'Carreta' as const,
+      tipoProcesso: s.tipoProcesso,
+      pausedTotalMs: s.pausedTotalMs,
+      netSeconds: s.netSeconds,
+      status: 'done' as const,
+      duracaoMin: s.duracaoMin,
+      operadorExecutor: s.operador,
+      operadorDesignado: s.operador,
+      iniciadoEm: new Date(s.startMs).toISOString(),
+      finalizadoEm: new Date(s.endMs).toISOString(),
+      instrucoes: `${s.tipoProcesso} · Pausa descontada: ${formatSecondsToClock(Math.floor((s.pausedTotalMs || 0) / 1000))}`,
+      _sortMs: s.endMs || s.startMs
+    }));
+
+    return [...doneSessionsAsTmr, ...doneTmr, ...doneRecargas].sort((a: any, b: any) => (b._sortMs || 0) - (a._sortMs || 0));
+  }, [checklistDone, tmrSessions, tmrDemands, efcVehicles, myCompletedTmrSessions, historyScope, activeOperatorClean, effectiveOperatorName, empresaData.colaboradores]);
 
   const myCompletedPicking = useMemo(() => {
     if (!checklistDone) return [];
-    return tasks.filter(t => t.status === 'done');
-  }, [checklistDone, tasks]);
+    return tasks
+      .filter(t => {
+        if (t.status !== 'done') return false;
+        if (historyScope === 'all') return true;
+        return matchesActiveUser(t.operador);
+      })
+      .sort((a, b) => toTimestampMs(b.finalizadoEm || b.iniciadoEm || b.criadoEm) - toTimestampMs(a.finalizadoEm || a.iniciadoEm || a.criadoEm));
+  }, [checklistDone, tasks, historyScope, activeOperatorClean, effectiveOperatorName, empresaData.colaboradores]);
 
   const myCompletedFefo = useMemo(() => {
     if (!checklistDone) return [];
-    return fefoDemands.filter(t => {
-      if (t.status !== 'done') return false;
-      // Se for admin/conferente ou operador geral, ou se bater com o nome do operador ativo
-      if (!t.operadorExecutor) return true;
-      if (isSameCollaborator(t.operadorExecutor, activeOperatorClean, empresaData.colaboradores)) return true;
-      if (activeOperatorClean.includes('RONILDO') && t.operadorExecutor.toUpperCase().includes('RONILDO')) return true;
-      if (activeOperatorClean.includes('MARIVALDO') && t.operadorExecutor.toUpperCase().includes('MARIVALDO')) return true;
-      if (activeOperatorClean.includes('CONFERENTE') || activeOperatorClean.includes('ADMIN') || activeOperatorClean.includes('SUPERVIS')) return true;
-      return true; // Exibir histórico completo de giros da equipe de empilhadores
+    return fefoDemands
+      .filter(t => {
+        if (t.status !== 'done') return false;
+        if (historyScope === 'all') return true;
+        if (!t.operadorExecutor) return false;
+        return matchesActiveUser(t.operadorExecutor);
+      })
+      .sort((a, b) => toTimestampMs((b as any).finalizadoEm || b.solicitadoEm) - toTimestampMs((a as any).finalizadoEm || a.solicitadoEm));
+  }, [checklistDone, fefoDemands, historyScope, activeOperatorClean, effectiveOperatorName, empresaData.colaboradores]);
+
+  const filteredCompletedTmrForSubtab = useMemo(() => {
+    if (tmrHistoryProcessFilter === 'all') return myCompletedTmr;
+    return myCompletedTmr.filter((t: any) => {
+      const proc = (t.tipoProcesso || '').toString().toLowerCase();
+      const tipoDem = (t.tipoDemanda || '').toString().toLowerCase();
+      const tipoCarga = (t.tipoCarga || '').toString().toLowerCase();
+      if (tmrHistoryProcessFilter === 'Recarga') {
+        return tipoDem === 'recarga' || tipoCarga.includes('recarga');
+      }
+      if (tmrHistoryProcessFilter === 'Descarregamento') {
+        return proc.includes('descar');
+      }
+      return proc.includes('carreg') || (!proc && tipoDem !== 'recarga' && !tipoCarga.includes('recarga'));
     });
-  }, [checklistDone, fefoDemands, activeOperatorClean, empresaData.colaboradores]);
+  }, [myCompletedTmr, tmrHistoryProcessFilter]);
+
+  const consolidatedHistoryItems = useMemo(() => {
+    if (!checklistDone) return [];
+    type HistEntry = {
+      key: string;
+      cat: 'tmr' | 'rr' | 'efc' | 'efd' | 'fefo';
+      badge: string;
+      title: string;
+      subtitle: string;
+      operator: string;
+      startLabel?: string;
+      endLabel?: string;
+      durationLabel: string;
+      statusLabel: string;
+      isCompliant: boolean;
+      sortMs: number;
+    };
+
+    const entries: HistEntry[] = [];
+
+    myCompletedTmr.forEach((t: any) => {
+      const isRecarga = t.tipoDemanda === 'Recarga' || (t.tipoCarga || '').toLowerCase().includes('recarga');
+      const isTerceiro = t.tipoDemanda === 'Terceiros' || (t.carreta || '').toLowerCase().includes('terceiro');
+      const slaLimit = isRecarga || isTerceiro ? 50 : TMR_CARRETA_META_MINUTES;
+      const duration = t.duracaoMin || 0;
+      const hitMeta = duration <= slaLimit;
+      const procLabel = t.tipoProcesso
+        ? `TMR ${t.tipoProcesso.toUpperCase()}`
+        : isRecarga
+        ? 'TMR RECARGA'
+        : isTerceiro
+        ? 'TMR TERCEIROS'
+        : 'DEMANDA TMR';
+      const sortMs = toTimestampMs(t.finalizadoEm || t.iniciadoEm || t.criadoEm);
+      entries.push({
+        key: `hist_tmr_${t.id}`,
+        cat: 'tmr',
+        badge: procLabel,
+        title: `Carreta: ${t.carreta || t.id} · ${t.revendaNome || 'TMR'}`,
+        subtitle: t.instrucoes || 'Movimentação TMR',
+        operator: t.operadorExecutor || t.operadorDesignado || effectiveOperatorName,
+        startLabel: t.iniciadoEm ? new Date(t.iniciadoEm).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : undefined,
+        endLabel: t.finalizadoEm ? new Date(t.finalizadoEm).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : undefined,
+        durationLabel: `${formatMinutesToHourMin(duration)} (${duration} min)`,
+        statusLabel: hitMeta
+          ? `✓ Na Meta ≤ ${isRecarga || isTerceiro ? '50m' : TMR_CARRETA_META_LABEL}`
+          : `⚠ Acima de ${isRecarga || isTerceiro ? '50m' : TMR_CARRETA_META_LABEL}`,
+        isCompliant: hitMeta,
+        sortMs
+      });
+    });
+
+    myCompletedPicking.forEach(t => {
+      const tAny = t as any;
+      const duration = t.duracaoMin || 1;
+      const hitMeta = duration <= 5;
+      const sortMs = toTimestampMs(t.finalizadoEm || t.iniciadoEm || t.criadoEm);
+      entries.push({
+        key: `hist_rr_${t.id}`,
+        cat: 'rr',
+        badge: 'RESSUPRIMENTO R&R',
+        title: `SKU ${t.codigo} · ${t.descricao}`,
+        subtitle: `${tAny.tipoOperacao || tAny.operacao || 'Ressuprimento'} · Qtd: ${t.quantidade || tAny.caixas || 1} cx/pal · Conferente: ${t.conferente || '—'}`,
+        operator: t.operador || effectiveOperatorName,
+        startLabel: t.iniciadoEm ? new Date(t.iniciadoEm).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : undefined,
+        endLabel: t.finalizadoEm ? new Date(t.finalizadoEm).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : undefined,
+        durationLabel: `${duration} min`,
+        statusLabel: hitMeta ? '✓ No Prazo (≤5m)' : '⚠ Excedeu SLA (>5m)',
+        isCompliant: hitMeta,
+        sortMs
+      });
+    });
+
+    myCompletedEfc.forEach(v => {
+      const vAny = v as any;
+      const sortMs = toTimestampMs(vAny.timestampFimCarregamento || vAny.dataHoraFim || vAny.criadoEm);
+      entries.push({
+        key: `hist_efc_${v.id}`,
+        cat: 'efc',
+        badge: 'CARREGAMENTO EFC',
+        title: `Placa: ${v.placa} · Mapa ${v.mapa}`,
+        subtitle: `Início: ${v.horaInicioCarregamento || '--:--'} · Fim: ${v.horaFimCarregamento || '--:--'}`,
+        operator: v.operadorExecutorCarregamento || effectiveOperatorName,
+        durationLabel: `${v.duracaoCarregamentoMin || 15} min`,
+        statusLabel: v.efcCompliant ? '✓ No Prazo' : '⚠ Atrasado',
+        isCompliant: Boolean(v.efcCompliant),
+        sortMs
+      });
+    });
+
+    myCompletedEfd.forEach(v => {
+      const vAny = v as any;
+      const sortMs = toTimestampMs(vAny.timestampFimDescarregamento || vAny.dataHoraFim || vAny.criadoEm);
+      entries.push({
+        key: `hist_efd_${v.id}`,
+        cat: 'efd',
+        badge: 'DESCARREGAMENTO EFD',
+        title: `Placa: ${v.placa} · Mapa ${v.mapa}`,
+        subtitle: `Início: ${v.horaInicioDescarregamento || '--:--'} · Fim: ${v.horaFimDescarregamento || '--:--'}`,
+        operator: v.operadorExecutorDescarregamento || effectiveOperatorName,
+        durationLabel: `${v.duracaoDescarregamentoMin || 20} min`,
+        statusLabel: v.efdCompliant ? '✓ No Prazo' : '⚠ Atrasado',
+        isCompliant: Boolean(v.efdCompliant),
+        sortMs
+      });
+    });
+
+    myCompletedFefo.forEach(v => {
+      const vAny = v as any;
+      const duration = v.duracaoMin || 6;
+      const sortMs = toTimestampMs(vAny.finalizadoEm || v.solicitadoEm);
+      entries.push({
+        key: `hist_fefo_${v.id}`,
+        cat: 'fefo',
+        badge: 'REALOCAÇÃO FEFO',
+        title: `SKU: ${v.codigo} · ${v.descricao}`,
+        subtitle: `Mover de ${v.ruaOndeEsta} ➔ ${v.ruaOndePrecisaEstar}${v.quantidadeCaixas ? ` (${v.quantidadeCaixas} cx)` : ''}`,
+        operator: v.operadorExecutor || effectiveOperatorName,
+        endLabel: v.solicitadoEm ? new Date(v.solicitadoEm).toLocaleDateString('pt-BR') : undefined,
+        durationLabel: `${duration} min`,
+        statusLabel: duration <= 15 ? '✓ Concluída (≤15m)' : '✓ Concluída',
+        isCompliant: duration <= 15,
+        sortMs
+      });
+    });
+
+    return entries.sort((a, b) => b.sortMs - a.sortMs);
+  }, [checklistDone, myCompletedTmr, myCompletedPicking, myCompletedEfc, myCompletedEfd, myCompletedFefo, effectiveOperatorName]);
 
   // Total operations count
   const totalOpsCompleted = myCompletedEfc.length + myCompletedEfd.length + myCompletedTmr.length + myCompletedPicking.length + myCompletedFefo.length;
@@ -1234,8 +1512,10 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
                   <span className="text-[9px] font-bold uppercase tracking-wider">Demanda TMR</span>
                   <Layers className="w-3.5 h-3.5 text-purple-400" />
                 </div>
-                <span className="text-xl font-black text-purple-400 block">{myCompletedTmr.length} ativas</span>
-                <span className="text-[9px] text-slate-400">Atendimentos para revendas</span>
+                <span className="text-xl font-black text-purple-400 block">{myCompletedTmr.length} concluídas</span>
+                <span className="text-[9px] text-slate-400">
+                  {myAssignedTmr.filter(t => t.status !== 'done').length} pendentes · Carretas & Recargas
+                </span>
               </div>
             </div>
           </div>
@@ -1248,37 +1528,24 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
                   <Activity className="w-4 h-4 text-amber-400" /> QUADRO DE DEMANDAS DO DIA DOS EMPILHADORES
                 </h4>
                 <p className="text-[10px] text-slate-400 font-medium">
-                  Ciclo Operacional Ativo: TMR (Recargas) ➔ Ressuprimento (RR) ➔ Realocação FEFO ➔ 5S & Ações
+                  Ciclo Operacional Ativo: TMR (Carretas & Recargas) ➔ Ressuprimento (R&R) ➔ Realocação FEFO ➔ Histórico Consolidado
                 </p>
               </div>
 
-              {/* SHIFT CONTROLS */}
+              {/* TMR PRODUTIVIDADE OPERADORES HEADER BADGE (SUBSTITUI INICIAR/ENCERRAR JORNADA) */}
               <div className="flex flex-wrap items-center gap-2">
-                {!shiftStarted ? (
-                  <button
-                    onClick={handleStartShift}
-                    className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer shadow-md"
-                  >
-                    <Power className="w-3.5 h-3.5" /> Iniciar Jornada
-                  </button>
-                ) : (
-                  <div className="flex items-center gap-2">
-                    <span className="text-[10px] text-emerald-400 font-mono font-bold bg-emerald-500/10 px-2 py-1 rounded border border-emerald-500/20">
-                      Jornada desde {shiftStartTime}
-                    </span>
-                    <button
-                      onClick={handleRequestEndShift}
-                      className="px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer shadow-md"
-                    >
-                      <Power className="w-3.5 h-3.5" /> Encerrar Jornada
-                    </button>
-                  </div>
-                )}
+                <div className="px-3 py-1.5 rounded-lg bg-[#151b23] border border-purple-500/30 text-[11px] font-bold text-slate-300 flex items-center gap-2">
+                  <Clock className="w-3.5 h-3.5 text-purple-400" />
+                  <span>
+                    TMR Produtividade Operadores · Meta Média:{' '}
+                    <strong className="text-amber-400 font-mono">≤ {TMR_CARRETA_META_LABEL} / carreta</strong>
+                  </span>
+                </div>
               </div>
             </div>
 
-            {/* TAB SELECTORS - 6 OPERATIONAL TABS */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 bg-[#151b23] border border-[#222d3a] p-2 rounded-xl w-full">
+            {/* TAB SELECTORS - 4 OPERATIONAL TABS */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 bg-[#151b23] border border-[#222d3a] p-2 rounded-xl w-full">
               <button
                 onClick={() => setDemandTab('tmr')}
                 className={`px-3 py-2.5 rounded-lg font-sans font-bold text-xs uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
@@ -1325,18 +1592,6 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
               </button>
 
               <button
-                onClick={() => setDemandTab('5s')}
-                className={`px-3 py-2.5 rounded-lg font-sans font-bold text-xs uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
-                  demandTab === '5s'
-                    ? 'bg-amber-500 text-slate-950 font-black shadow'
-                    : 'text-slate-400 hover:text-white bg-transparent'
-                }`}
-              >
-                <CheckCircle2 className="w-4 h-4 shrink-0" />
-                <span className="truncate">4. 5S</span>
-              </button>
-
-              <button
                 onClick={() => setDemandTab('historico')}
                 className={`px-3 py-2.5 rounded-lg font-sans font-bold text-xs uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
                   demandTab === 'historico'
@@ -1345,28 +1600,277 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
                 }`}
               >
                 <History className="w-4 h-4 shrink-0" />
-                <span className="truncate">5. Histórico</span>
+                <span className="truncate">4. Histórico</span>
                 <span className="bg-cyan-950 text-cyan-200 text-[9px] px-1.5 py-0.5 rounded-full font-mono shrink-0">
                   {totalOpsCompleted}
                 </span>
-              </button>
-
-              <button
-                onClick={() => setDemandTab('acoes')}
-                className={`px-3 py-2.5 rounded-lg font-sans font-bold text-xs uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
-                  demandTab === 'acoes'
-                    ? 'bg-amber-500 text-slate-950 font-black shadow'
-                    : 'text-slate-400 hover:text-white bg-transparent'
-                }`}
-              >
-                <ShieldCheck className="w-4 h-4 shrink-0" />
-                <span className="truncate">6. Guia Ações</span>
               </button>
             </div>
 
             {/* ABA 2: TMR REVENDAS / DELEGADAS PELO CONFERENTE */}
             {demandTab === 'tmr' && (
               <div className="flex flex-col gap-4">
+                {/* TMR TIMER — PRODUTIVIDADE OPERADORES (CARREGAMENTO / DESCARREGAMENTO DE CARRETAS) */}
+                <div
+                  className={`rounded-2xl border p-4 sm:p-5 transition-all shadow-sm ${
+                    activeTmrTimer.status === 'running'
+                      ? 'bg-emerald-950/20 border-emerald-500/50'
+                      : activeTmrTimer.status === 'paused'
+                      ? 'bg-amber-950/20 border-amber-500/50'
+                      : 'bg-[#11151c] border-purple-500/35'
+                  }`}
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 mb-4 border-b border-[#222d3a]">
+                    <div className="flex items-center gap-2">
+                      <span className="font-sans font-black text-xs sm:text-sm tracking-widest text-amber-400 uppercase flex items-center gap-2">
+                        🚛 TMR TIMER — PRODUTIVIDADE OPERADORES
+                      </span>
+                    </div>
+                    <div className="text-xs text-slate-400 tracking-wider font-semibold">
+                      META MÉDIA CARRETA:{' '}
+                      <strong className="text-amber-400 font-mono">
+                        ≤ {TMR_CARRETA_META_LABEL} ({TMR_CARRETA_META_MINUTES} min)
+                      </strong>
+                    </div>
+                  </div>
+
+                  {/* Seleção de Processo (Carregamento vs Descarregamento) & Placa/Carreta */}
+                  <div className="grid grid-cols-1 md:grid-cols-12 gap-3 mb-4">
+                    <div className="md:col-span-7 flex flex-col gap-1.5">
+                      <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+                        Tipo de Processo na Carreta
+                      </span>
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          disabled={activeTmrTimer.status !== 'idle'}
+                          onClick={() => setSelectedTipoProcesso('Carregamento')}
+                          className={`px-3 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 border transition-all ${
+                            (activeTmrTimer.status === 'idle' ? selectedTipoProcesso : activeTmrTimer.tipoProcesso) === 'Carregamento'
+                              ? 'bg-amber-500 text-slate-950 border-amber-300 shadow'
+                              : 'bg-[#151b23] text-slate-300 border-[#222d3a] hover:border-amber-500/40'
+                          } ${activeTmrTimer.status !== 'idle' ? 'opacity-80 cursor-not-allowed' : 'cursor-pointer'}`}
+                        >
+                          <Truck className="w-4 h-4" />
+                          <span>Carregamento</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={activeTmrTimer.status !== 'idle'}
+                          onClick={() => setSelectedTipoProcesso('Descarregamento')}
+                          className={`px-3 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 border transition-all ${
+                            (activeTmrTimer.status === 'idle' ? selectedTipoProcesso : activeTmrTimer.tipoProcesso) === 'Descarregamento'
+                              ? 'bg-sky-500 text-slate-950 border-sky-300 shadow'
+                              : 'bg-[#151b23] text-slate-300 border-[#222d3a] hover:border-sky-500/40'
+                          } ${activeTmrTimer.status !== 'idle' ? 'opacity-80 cursor-not-allowed' : 'cursor-pointer'}`}
+                        >
+                          <Truck className="w-4 h-4" />
+                          <span>Descarregamento</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="md:col-span-5 flex flex-col gap-1.5">
+                      <label className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+                        Identificação da Carreta / Placa (Opcional)
+                      </label>
+                      <input
+                        type="text"
+                        disabled={activeTmrTimer.status !== 'idle'}
+                        value={activeTmrTimer.status === 'idle' ? carretaPlacaInput : activeTmrTimer.carreta}
+                        onChange={e => setCarretaPlacaInput(e.target.value.toUpperCase())}
+                        placeholder="Ex: RLT5J54 ou CARRETA 01"
+                        className="w-full px-3 py-2.5 rounded-xl bg-[#151b23] border border-[#222d3a] focus:border-amber-500 text-xs font-mono font-bold text-white uppercase outline-none disabled:opacity-75"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Relógios e Botões */}
+                  <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pt-3 border-t border-[#222d3a]">
+                    <div className="flex items-start sm:items-center gap-3">
+                      <div
+                        className={`p-3 rounded-xl border shrink-0 ${
+                          activeTmrTimer.status === 'running'
+                            ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-400'
+                            : activeTmrTimer.status === 'paused'
+                            ? 'bg-amber-500/15 border-amber-500/40 text-amber-400'
+                            : 'bg-[#151b23] border-[#222d3a] text-slate-400'
+                        }`}
+                      >
+                        <Clock className="w-6 h-6" />
+                      </div>
+
+                      <div>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-[10px] font-black uppercase tracking-widest text-slate-400">
+                            Cronômetro TMR Carretas
+                          </span>
+                          {activeTmrTimer.status === 'running' && (
+                            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-[10px] font-black uppercase">
+                              <span className="relative flex h-2 w-2">
+                                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                                <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
+                              </span>
+                              Em {activeTmrTimer.tipoProcesso}
+                            </span>
+                          )}
+                          {activeTmrTimer.status === 'paused' && (
+                            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-400 text-[10px] font-black uppercase">
+                              ⏸ Pausado ({activeTmrTimer.tipoProcesso})
+                            </span>
+                          )}
+                          {activeTmrTimer.status === 'idle' && (
+                            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-[#151b23] border border-[#222d3a] text-slate-400 text-[10px] font-bold uppercase">
+                              Aguardando Início
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex items-baseline gap-4 mt-1 flex-wrap">
+                          <div className="flex items-baseline gap-1.5">
+                            <span className="text-[10px] font-bold uppercase text-slate-400">Sessão:</span>
+                            <span
+                              data-testid="tmr-session-clock"
+                              className={`font-mono text-2xl sm:text-3xl font-black tracking-wider ${
+                                activeTmrTimer.status === 'running'
+                                  ? 'text-emerald-400'
+                                  : activeTmrTimer.status === 'paused'
+                                  ? 'text-amber-400'
+                                  : 'text-slate-200'
+                              }`}
+                            >
+                              {formatSecondsToClock(currentTmrSessionSec)}
+                            </span>
+                          </div>
+
+                          <div className="flex items-baseline gap-1.5 pl-3 border-l border-[#222d3a]">
+                            <span className="text-[10px] font-bold uppercase text-slate-400">Média Hoje:</span>
+                            <span
+                              className={`font-mono text-base font-black ${
+                                todayTmrGoalEval.carretasCount === 0
+                                  ? 'text-slate-400'
+                                  : todayTmrGoalEval.atingiuMeta
+                                  ? 'text-emerald-400'
+                                  : 'text-rose-400'
+                              }`}
+                            >
+                              {todayTmrGoalEval.carretasCount > 0 ? todayTmrGoalEval.avgFormattedHHMM : '--:--'} / {TMR_CARRETA_META_LABEL}
+                            </span>
+                            <span className="text-[10px] font-mono text-slate-400">
+                              ({todayTmrGoalEval.carretasCount} {todayTmrGoalEval.carretasCount === 1 ? 'carreta' : 'carretas'})
+                            </span>
+                          </div>
+
+                          <div className="flex items-baseline gap-2 pl-3 border-l border-[#222d3a] text-[10px] font-mono text-slate-300">
+                            <span>
+                              Carreg.: <strong className="text-amber-400">{todayTmrGoalEval.carregamentoCount}</strong>
+                              {todayTmrGoalEval.carregamentoCount > 0 && ` (${todayTmrGoalEval.carregamentoAvgFormattedHHMM})`}
+                            </span>
+                            <span>·</span>
+                            <span>
+                              Descarreg.: <strong className="text-sky-400">{todayTmrGoalEval.descarregamentoCount}</strong>
+                              {todayTmrGoalEval.descarregamentoCount > 0 && ` (${todayTmrGoalEval.descarregamentoAvgFormattedHHMM})`}
+                            </span>
+                          </div>
+
+                          {((todayTmrDayStats?.totalPausedSeconds || 0) > 0 || currentTmrPausedSec > 0) && (
+                            <div className="flex items-baseline gap-1.5 pl-3 border-l border-[#222d3a]">
+                              <span className="text-[10px] font-bold uppercase text-slate-400">Pausa:</span>
+                              <span className="font-mono text-xs font-bold text-amber-400">
+                                {formatSecondsToClock(
+                                  activeTmrTimer.status !== 'idle'
+                                    ? currentTmrPausedSec
+                                    : todayTmrDayStats?.totalPausedSeconds || 0
+                                )}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+
+                        {activeTmrTimer.status !== 'idle' && (
+                          <p className="text-[11px] text-slate-400 mt-1">
+                            Início: <strong className="font-mono text-slate-200">{activeTmrTimer.sessionStartTimeStr}</strong>
+                            {activeTmrTimer.carreta && (
+                              <>
+                                {' '}· Carreta: <strong className="font-mono text-amber-300">{activeTmrTimer.carreta}</strong>
+                              </>
+                            )}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Botões: Iniciar/Finalizar Processo e Pausa/Retomar Processo */}
+                    <div className="flex flex-wrap items-center gap-3 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPendingTmrConfirm(activeTmrTimer.status === 'idle' ? 'start' : 'finish')
+                        }
+                        className={`px-5 py-3 rounded-xl font-black text-xs uppercase tracking-wider flex items-center gap-2 cursor-pointer transition-all shadow-md ${
+                          activeTmrTimer.status === 'idle'
+                            ? 'bg-emerald-600 hover:bg-emerald-500 text-white border border-emerald-400/50'
+                            : 'bg-rose-600 hover:bg-rose-500 text-white border border-rose-400/50'
+                        }`}
+                      >
+                        {activeTmrTimer.status === 'idle' ? (
+                          <>
+                            <Play className="w-4 h-4 fill-current" />
+                            <span>Iniciar Processo</span>
+                          </>
+                        ) : (
+                          <>
+                            <Square className="w-4 h-4 fill-current" />
+                            <span>Finalizar Processo</span>
+                          </>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={activeTmrTimer.status === 'idle'}
+                        onClick={() =>
+                          setPendingTmrConfirm(activeTmrTimer.status === 'paused' ? 'resume' : 'pause')
+                        }
+                        title={
+                          activeTmrTimer.status === 'idle'
+                            ? 'Inicie o processo primeiro para utilizar a pausa'
+                            : activeTmrTimer.status === 'paused'
+                            ? 'Retomar cronômetro TMR do processo atual'
+                            : 'Pausar cronômetro TMR para cumprir outras demandas sem afetar a média'
+                        }
+                        className={`px-5 py-3 rounded-xl font-black text-xs uppercase tracking-wider flex items-center gap-2 transition-all shadow-md ${
+                          activeTmrTimer.status === 'idle'
+                            ? 'bg-[#151b23] text-slate-500 border border-[#222d3a] opacity-60 cursor-not-allowed shadow-none'
+                            : activeTmrTimer.status === 'paused'
+                            ? 'bg-blue-600 hover:bg-blue-500 text-white border border-blue-400/50 cursor-pointer animate-pulse'
+                            : 'bg-amber-500 hover:bg-amber-400 text-slate-950 border border-amber-300/60 cursor-pointer'
+                        }`}
+                      >
+                        {activeTmrTimer.status === 'paused' ? (
+                          <>
+                            <Play className="w-4 h-4 fill-current" />
+                            <span>Retomar Processo</span>
+                          </>
+                        ) : (
+                          <>
+                            <Pause className="w-4 h-4 fill-current" />
+                            <span>Pausa</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </div>
+
+                  {tmrFeedback && (
+                    <div className="mt-3 px-3.5 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs font-bold flex items-center gap-2">
+                      <CheckCircle2 className="w-4 h-4 shrink-0" />
+                      <span>{tmrFeedback}</span>
+                    </div>
+                  )}
+                </div>
+
                 <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-3 bg-[#0d1218] p-3 rounded-xl border border-purple-500/30">
                   <div className="flex items-center gap-2 flex-wrap">
                     <button
@@ -1392,7 +1896,7 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
 
                   <div className="flex items-center gap-2 w-full md:w-auto justify-between md:justify-end">
                     <span className="text-[10px] text-purple-300 font-mono font-bold bg-purple-950/60 px-2.5 py-1.5 rounded-lg border border-purple-800/40 hidden sm:inline-block">
-                      SLA Meta: ≤ 150m Carretas · ≤ 50m Recarga
+                      SLA Meta: ≤ {TMR_CARRETA_META_LABEL} ({TMR_CARRETA_META_MINUTES}m) Carretas · ≤ 50m Recarga
                     </span>
 
                     {/* BOTAO IMPORTAR JSON TMR */}
@@ -1498,87 +2002,148 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
                     )}
                   </div>
                 ) : (
-                  <div className="grid grid-cols-1 gap-3 max-h-[520px] overflow-y-auto">
-                    {myCompletedTmr.length === 0 ? (
-                      <div className="text-center p-8 bg-[#11151c] rounded-xl border border-[#1c2530] flex flex-col items-center justify-center gap-3">
-                        <div className="p-3 rounded-full bg-purple-500/10 text-purple-400">
-                          <History className="w-8 h-8" />
-                        </div>
-                        <div className="flex flex-col gap-1 text-center">
-                          <p className="text-xs text-slate-300 font-bold">Nenhuma demanda TMR concluída registrada ainda.</p>
-                          <span className="text-[11px] text-slate-500 max-w-md">
-                            Alimente o histórico importando arquivos JSON com Carreta, Empilhador, Turno, Início e Fim.
-                          </span>
-                        </div>
+                  <div className="flex flex-col gap-3">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-[#0d1218] p-2.5 rounded-xl border border-[#1c2530]">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {(['all', 'Carregamento', 'Descarregamento', 'Recarga'] as const).map(proc => (
+                          <button
+                            key={proc}
+                            type="button"
+                            onClick={() => setTmrHistoryProcessFilter(proc)}
+                            className={`px-2.5 py-1 rounded-lg text-[10px] font-black uppercase cursor-pointer transition-all ${
+                              tmrHistoryProcessFilter === proc
+                                ? 'bg-purple-600 text-white shadow'
+                                : 'bg-[#151b23] text-slate-400 hover:text-white'
+                            }`}
+                          >
+                            {proc === 'all' ? `Todos (${myCompletedTmr.length})` : proc}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="flex items-center gap-1 bg-[#151b23] p-1 rounded-lg border border-[#222d3a] self-start sm:self-auto">
                         <button
                           type="button"
-                          onClick={() => setShowImportTmrModal(true)}
-                          className="mt-2 px-4 py-2 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white text-xs font-black uppercase tracking-wider rounded-xl shadow-lg flex items-center gap-2 cursor-pointer transition-all"
+                          onClick={() => setHistoryScope('mine')}
+                          className={`px-2.5 py-1 rounded text-[10px] font-black uppercase cursor-pointer transition-all ${
+                            historyScope === 'mine' ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-white'
+                          }`}
                         >
-                          <FileCode className="w-4 h-4" />
-                          <span>Importar Arquivo JSON de TMR</span>
+                          Meus
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setHistoryScope('all')}
+                          className={`px-2.5 py-1 rounded text-[10px] font-black uppercase cursor-pointer transition-all ${
+                            historyScope === 'all' ? 'bg-cyan-600 text-white' : 'text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          Equipe
                         </button>
                       </div>
-                    ) : (
-                      myCompletedTmr.map(t => {
-                        const tAny = t as any;
-                        const isCarreta = !tAny.tipoDemanda || tAny.tipoDemanda === 'Carreta' || (tAny.carreta && !tAny.carreta.toLowerCase().includes('recarga'));
-                        const slaLimit = isCarreta ? 150 : 50;
-                        const duration = t.duracaoMin || 0;
-                        const isWithinSla = duration <= slaLimit;
-                        const instrucoes = tAny.instrucoes || '';
+                    </div>
 
-                        return (
-                          <div 
-                            key={`tmr_hist_${t.id}`} 
-                            className="p-3.5 bg-[#11151c] border border-purple-500/30 hover:border-purple-500/60 rounded-xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs transition-all shadow-sm"
-                          >
-                            <div className="flex flex-col gap-1">
-                              <div className="flex items-center gap-2 flex-wrap">
-                                <span className="font-mono text-amber-300 font-black text-xs px-2 py-0.5 bg-amber-500/10 rounded border border-amber-500/20">
-                                  Carreta: {tAny.carreta || tAny.id}
-                                </span>
-                                <span className="text-xs font-bold text-white">
-                                  {tAny.revendaNome || 'TMR Carregamento'}
-                                </span>
-                                <span className="px-2 py-0.5 rounded text-[9px] font-bold bg-purple-500/20 text-purple-300 border border-purple-500/30">
-                                  {instrucoes.includes('Turno') ? instrucoes.replace(' · Importado via JSON', '') : 'Turno Operacional'}
-                                </span>
-                              </div>
-
-                              <div className="flex items-center gap-3 text-[10px] text-slate-400 mt-1 flex-wrap">
-                                <span>
-                                  Empilhador: <strong className="text-slate-200 font-bold">{t.operadorExecutor || t.operadorDesignado || activeOperatorClean}</strong>
-                                </span>
-                                {t.iniciadoEm && (
-                                  <span>
-                                    Início: <strong className="text-slate-300 font-mono">{new Date(t.iniciadoEm).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}</strong>
-                                  </span>
-                                )}
-                                {t.finalizadoEm && (
-                                  <span>
-                                    Fim: <strong className="text-slate-300 font-mono">{new Date(t.finalizadoEm).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}</strong>
-                                  </span>
-                                )}
-                              </div>
-                            </div>
-
-                            <div className="flex items-center sm:flex-col items-end gap-1.5 shrink-0 border-t sm:border-t-0 border-slate-800 pt-2 sm:pt-0 w-full sm:w-auto justify-between sm:justify-end">
-                              <span className={`px-2 py-0.5 rounded text-[9px] font-black uppercase ${
-                                isWithinSla 
-                                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30' 
-                                  : 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
-                              }`}>
-                                {isWithinSla ? '✓ No Prazo SLA' : '⚠ Excedeu SLA'}
-                              </span>
-                              <span className="text-xs font-mono font-black text-white">
-                                {duration} min <span className="text-[10px] text-slate-400 font-normal">/ meta {slaLimit}m</span>
-                              </span>
-                            </div>
+                    <div className="grid grid-cols-1 gap-3 max-h-[520px] overflow-y-auto">
+                      {filteredCompletedTmrForSubtab.length === 0 ? (
+                        <div className="text-center p-8 bg-[#11151c] rounded-xl border border-[#1c2530] flex flex-col items-center justify-center gap-3">
+                          <div className="p-3 rounded-full bg-purple-500/10 text-purple-400">
+                            <History className="w-8 h-8" />
                           </div>
-                        );
-                      })
-                    )}
+                          <div className="flex flex-col gap-1 text-center">
+                            <p className="text-xs text-slate-300 font-bold">Nenhuma demanda TMR concluída registrada neste filtro.</p>
+                            <span className="text-[11px] text-slate-500 max-w-md">
+                              Finalize processos pelo cronômetro acima, conclua demandas atribuídas ou importe arquivos JSON.
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setShowImportTmrModal(true)}
+                            className="mt-2 px-4 py-2 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white text-xs font-black uppercase tracking-wider rounded-xl shadow-lg flex items-center gap-2 cursor-pointer transition-all"
+                          >
+                            <FileCode className="w-4 h-4" />
+                            <span>Importar Arquivo JSON de TMR</span>
+                          </button>
+                        </div>
+                      ) : (
+                        filteredCompletedTmrForSubtab.map(t => {
+                          const tAny = t as any;
+                          const isRecargaOrTerceiros =
+                            tAny.tipoDemanda === 'Recarga' ||
+                            tAny.tipoDemanda === 'Terceiros' ||
+                            (tAny.tipoCarga || '').toLowerCase().includes('recarga') ||
+                            (tAny.carreta || '').toLowerCase().includes('recarga') ||
+                            (tAny.carreta || '').toLowerCase().includes('terceiro');
+                          const isCarreta = !isRecargaOrTerceiros;
+                          const slaLimit = isCarreta ? TMR_CARRETA_META_MINUTES : 50;
+                          const duration = t.duracaoMin || 0;
+                          const isWithinSla = duration <= slaLimit;
+                          const instrucoes = tAny.instrucoes || '';
+                          const tipoProcLabel = tAny.tipoProcesso as TmrProcessType | undefined;
+
+                          return (
+                            <div 
+                              key={`tmr_hist_${t.id}`} 
+                              className="p-3.5 bg-[#11151c] border border-purple-500/30 hover:border-purple-500/60 rounded-xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs transition-all shadow-sm"
+                            >
+                              <div className="flex flex-col gap-1">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <span className="font-mono text-amber-300 font-black text-xs px-2 py-0.5 bg-amber-500/10 rounded border border-amber-500/20">
+                                    Carreta: {tAny.carreta || tAny.id}
+                                  </span>
+                                  {tipoProcLabel && (
+                                    <span
+                                      className={`px-2 py-0.5 rounded text-[9px] font-black uppercase border ${
+                                        tipoProcLabel === 'Descarregamento'
+                                          ? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+                                          : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                                      }`}
+                                    >
+                                      {tipoProcLabel}
+                                    </span>
+                                  )}
+                                  <span className="text-xs font-bold text-white">
+                                    {tAny.revendaNome || 'TMR Carregamento'}
+                                  </span>
+                                  <span className="px-2 py-0.5 rounded text-[9px] font-bold bg-purple-500/20 text-purple-300 border border-purple-500/30">
+                                    {instrucoes.includes('Turno') ? instrucoes.replace(' · Importado via JSON', '') : instrucoes || 'Turno Operacional'}
+                                  </span>
+                                </div>
+
+                                <div className="flex items-center gap-3 text-[10px] text-slate-400 mt-1 flex-wrap">
+                                  <span>
+                                    Empilhador: <strong className="text-slate-200 font-bold">{t.operadorExecutor || t.operadorDesignado || activeOperatorClean}</strong>
+                                  </span>
+                                  {t.iniciadoEm && (
+                                    <span>
+                                      Início: <strong className="text-slate-300 font-mono">{new Date(t.iniciadoEm).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}</strong>
+                                    </span>
+                                  )}
+                                  {t.finalizadoEm && (
+                                    <span>
+                                      Fim: <strong className="text-slate-300 font-mono">{new Date(t.finalizadoEm).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}</strong>
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+
+                              <div className="flex items-center sm:flex-col items-end gap-1.5 shrink-0 border-t sm:border-t-0 border-slate-800 pt-2 sm:pt-0 w-full sm:w-auto justify-between sm:justify-end">
+                                <span className={`px-2 py-0.5 rounded text-[9px] font-black uppercase ${
+                                  isWithinSla 
+                                    ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30' 
+                                    : 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
+                                }`}>
+                                  {isWithinSla ? `✓ Na Meta ≤ ${isCarreta ? TMR_CARRETA_META_LABEL : '50m'}` : `⚠ Acima de ${isCarreta ? TMR_CARRETA_META_LABEL : '50m'}`}
+                                </span>
+                                <span className="text-xs font-mono font-black text-white">
+                                  {formatMinutesToHourMin(duration)} ({duration} min){' '}
+                                  <span className="text-[10px] text-slate-400 font-normal">/ meta {isCarreta ? TMR_CARRETA_META_LABEL : '50m'}</span>
+                                </span>
+                              </div>
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
                   </div>
                 )}
               </div>
@@ -1977,123 +2542,146 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
               </div>
             )}
 
-            {/* ABA 5: REALIZAÇÃO DO 5S */}
-            {demandTab === '5s' && (
-              <div className="flex flex-col gap-6">
-                <Collaborator5SPerformanceCard user={user} userNombre={user.nome || operatorName} />
-
-                <div className="bg-[#11151c] border border-[#222d3a] rounded-2xl p-4 sm:p-6 shadow-xl flex flex-col gap-6">
-                  <div className="flex items-center justify-between border-b border-[#222d3a] pb-4">
-                    <div>
-                      <h3 className="text-lg font-black uppercase tracking-wider text-white flex items-center gap-2">
-                        <CheckCircle2 className="w-6 h-6 text-amber-400" />
-                        Realização do Checklist 5S — Operação Empilhador
-                      </h3>
-                      <p className="text-xs text-slate-400 mt-1">
-                        Realize a verificação diária de 5S das empilhadeiras e das ruas de armazenagem (Pátio, Armazém e Corredores).
-                      </p>
-                    </div>
-                  </div>
-
-                  <Checklist5SForm 
-                    defaultSetor="EMPILHADEIRAS" 
-                    userNombre={user.nome || operatorName} 
-                    user={user} 
-                    empresaId={empresaId} 
-                    liderAuditor="Líder Operacional"
-                    onSaveSuccess={() => {
-                      alert('✓ Auditoria 5S registrada com sucesso!');
-                    }} 
-                  />
-                </div>
-              </div>
-            )}
-
-            {/* TAB CONTENT 6: HISTÓRICO DE CONCLUSÕES */}
+            {/* ABA 4: HISTÓRICO CONSOLIDADO DE DEMANDAS */}
             {demandTab === 'historico' && (
               <div className="flex flex-col gap-4">
-                <div className="p-3 bg-[#0d1218] border border-[#222d3a] rounded-xl flex items-center justify-between text-xs">
-                  <span className="text-slate-300 font-semibold">
-                    Histórico completo de carretas, veículos e tarefas finalizadas por <strong>{user.nome || operatorName}</strong>
-                  </span>
-                  <span className="text-slate-400 text-[10px]">
-                    Controle de tempos e movimentos registrados com data e hora.
-                  </span>
+                <div className="p-3 bg-[#0d1218] border border-cyan-500/30 rounded-xl flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs">
+                  <div>
+                    <span className="text-slate-200 font-bold block">
+                      Histórico Acumulado — {historyScope === 'mine' ? effectiveOperatorName : 'Toda a Equipe de Empilhadores'}
+                    </span>
+                    <span className="text-slate-400 text-[10px]">
+                      Inclui Timer TMR (Carregamento/Descarregamento), Demandas TMR/Recarga, Ressuprimento R&R, EFC, EFD e FEFO salvos de forma persistente.
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 bg-[#151b23] p-1 rounded-xl border border-[#222d3a] self-start md:self-auto shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setHistoryScope('mine')}
+                      className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase cursor-pointer transition-all ${
+                        historyScope === 'mine' ? 'bg-amber-500 text-slate-950 shadow' : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      Meus Registros
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setHistoryScope('all')}
+                      className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase cursor-pointer transition-all ${
+                        historyScope === 'all' ? 'bg-cyan-600 text-white shadow' : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      Equipe Completa
+                    </button>
+                  </div>
                 </div>
 
-                <div className="grid grid-cols-1 gap-3 max-h-[500px] overflow-y-auto">
-                  {myCompletedEfc.length === 0 && myCompletedEfd.length === 0 && myCompletedTmr.length === 0 && myCompletedPicking.length === 0 && myCompletedFefo.length === 0 ? (
-                    <p className="text-xs text-slate-500 text-center p-8">Nenhuma operação finalizada ainda nesta sessão.</p>
-                  ) : (
-                    <>
-                      {myCompletedFefo.map(v => (
-                        <div key={`hist_fefo_${v.id}`} className="p-3 bg-[#11151c] border border-red-500/30 rounded-xl flex items-center justify-between">
-                          <div>
-                            <span className="text-[10px] font-black text-red-400 uppercase tracking-widest block">REALOCAÇÃO FEFO</span>
-                            <h5 className="text-xs font-bold text-white">SKU: {v.codigo} · {v.descricao}</h5>
-                            <span className="text-[10px] text-slate-400">
-                              Mover de <strong>{v.ruaOndeEsta}</strong> ➔ para <strong>{v.ruaOndePrecisaEstar}</strong>
-                            </span>
-                          </div>
-                          <div className="text-right font-mono text-xs">
-                            <span className="text-emerald-400 font-bold block">✓ Concluída</span>
-                            <span className="text-[10px] text-slate-400">{v.duracaoMin || 1} min</span>
-                          </div>
-                        </div>
-                      ))}
-                      {myCompletedEfc.map(v => (
-                        <div key={`hist_efc_${v.id}`} className="p-3 bg-[#11151c] border border-emerald-500/30 rounded-xl flex items-center justify-between">
-                          <div>
-                            <span className="text-[10px] font-black text-amber-400 uppercase tracking-widest block">CARREGAMENTO EFC</span>
-                            <h5 className="text-xs font-bold text-white">Placa: {v.placa} · Mapa {v.mapa}</h5>
-                            <span className="text-[10px] text-slate-400">
-                              Início: {v.horaInicioCarregamento || '--:--'} · Fim: {v.horaFimCarregamento || '--:--'}
-                            </span>
-                          </div>
-                          <div className="text-right">
-                            <span className="text-xs font-mono font-bold text-emerald-400 block">{v.duracaoCarregamentoMin || 15} min</span>
-                            <span className="text-[9px] text-slate-400">{v.efcCompliant ? '✅ No Prazo' : '⚠️ Atrasado'}</span>
-                          </div>
-                        </div>
-                      ))}
+                {/* CATEGORY FILTER CHIPS */}
+                <div className="flex flex-wrap items-center gap-2">
+                  {[
+                    { id: 'all' as const, label: 'Todos', count: totalOpsCompleted, activeClass: 'bg-cyan-600 text-white border-cyan-400/50' },
+                    { id: 'tmr' as const, label: 'TMR / Carretas', count: myCompletedTmr.length, activeClass: 'bg-purple-600 text-white border-purple-400/50' },
+                    { id: 'rr' as const, label: 'Ressupr. R&R', count: myCompletedPicking.length, activeClass: 'bg-emerald-600 text-white border-emerald-400/50' },
+                    { id: 'efc' as const, label: 'EFC', count: myCompletedEfc.length, activeClass: 'bg-amber-500 text-slate-950 border-amber-300/60' },
+                    { id: 'efd' as const, label: 'EFD', count: myCompletedEfd.length, activeClass: 'bg-sky-600 text-white border-sky-400/50' },
+                    { id: 'fefo' as const, label: 'FEFO', count: myCompletedFefo.length, activeClass: 'bg-rose-600 text-white border-rose-400/50' }
+                  ].map(chip => (
+                    <button
+                      key={chip.id}
+                      type="button"
+                      onClick={() => setHistoryCatFilter(chip.id)}
+                      className={`px-3 py-1.5 rounded-lg text-[11px] font-black uppercase tracking-wider border cursor-pointer transition-all flex items-center gap-1.5 ${
+                        historyCatFilter === chip.id
+                          ? `${chip.activeClass} shadow`
+                          : 'bg-[#151b23] text-slate-400 hover:text-white border-[#222d3a]'
+                      }`}
+                    >
+                      <span>{chip.label}</span>
+                      <span className="font-mono text-[10px] opacity-90">({chip.count})</span>
+                    </button>
+                  ))}
+                </div>
 
-                      {myCompletedEfd.map(v => (
-                        <div key={`hist_efd_${v.id}`} className="p-3 bg-[#11151c] border border-blue-500/30 rounded-xl flex items-center justify-between">
-                          <div>
-                            <span className="text-[10px] font-black text-sky-400 uppercase tracking-widest block">DESCARREGAMENTO EFD</span>
-                            <h5 className="text-xs font-bold text-white">Placa: {v.placa} · Mapa {v.mapa}</h5>
-                            <span className="text-[10px] text-slate-400">
-                              Início: {v.horaInicioDescarregamento || '--:--'} · Fim: {v.horaFimDescarregamento || '--:--'}
-                            </span>
-                          </div>
-                          <div className="text-right">
-                            <span className="text-xs font-mono font-bold text-emerald-400 block">{v.duracaoDescarregamentoMin || 20} min</span>
-                            <span className="text-[9px] text-slate-400">{v.efdCompliant ? '✅ No Prazo' : '⚠️ Atrasado'}</span>
-                          </div>
-                        </div>
-                      ))}
+                <div className="grid grid-cols-1 gap-3 max-h-[540px] overflow-y-auto">
+                  {(() => {
+                    const visibleItems =
+                      historyCatFilter === 'all'
+                        ? consolidatedHistoryItems
+                        : consolidatedHistoryItems.filter(item => item.cat === historyCatFilter);
 
-                      {myCompletedTmr.map(t => (
-                        <div key={`hist_tmr_${t.id}`} className="p-3 bg-[#11151c] border border-purple-500/30 rounded-xl flex items-center justify-between">
-                          <div>
-                            <span className="text-[10px] font-black text-purple-400 uppercase tracking-widest block">DEMANDA TMR</span>
-                            <h5 className="text-xs font-bold text-white">Carreta: {t.carreta} ({t.revendaNome})</h5>
-                            <span className="text-[10px] text-slate-400">Paletes PBR / Vasilhame</span>
+                    if (visibleItems.length === 0) {
+                      return (
+                        <div className="text-center p-8 bg-[#11151c] rounded-xl border border-[#1c2530]">
+                          <p className="text-xs text-slate-400 font-bold">
+                            Nenhuma operação finalizada registrada neste filtro ainda.
+                          </p>
+                          <span className="text-[10px] text-slate-500 block mt-1">
+                            Conclua processos TMR, Ressuprimento R&R, EFC, EFD ou Realocação FEFO para acumular aqui.
+                          </span>
+                        </div>
+                      );
+                    }
+
+                    return visibleItems.map(item => {
+                      const borderClass =
+                        item.cat === 'tmr'
+                          ? 'border-purple-500/35'
+                          : item.cat === 'rr'
+                          ? 'border-emerald-500/35'
+                          : item.cat === 'efc'
+                          ? 'border-amber-500/35'
+                          : item.cat === 'efd'
+                          ? 'border-sky-500/35'
+                          : 'border-rose-500/35';
+
+                      const badgeClass =
+                        item.cat === 'tmr'
+                          ? 'text-purple-400'
+                          : item.cat === 'rr'
+                          ? 'text-emerald-400'
+                          : item.cat === 'efc'
+                          ? 'text-amber-400'
+                          : item.cat === 'efd'
+                          ? 'text-sky-400'
+                          : 'text-rose-400';
+
+                      return (
+                        <div
+                          key={item.key}
+                          className={`p-3.5 bg-[#11151c] border ${borderClass} rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3`}
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-2 flex-wrap mb-1">
+                              <span className={`text-[10px] font-black uppercase tracking-widest ${badgeClass}`}>
+                                {item.badge}
+                              </span>
+                              <span className="px-2 py-0.5 rounded bg-[#151b23] border border-[#222d3a] text-[10px] font-bold text-slate-200 uppercase">
+                                {item.operator}
+                              </span>
+                            </div>
+                            <h5 className="text-xs font-bold text-white truncate">{item.title}</h5>
+                            <p className="text-[10px] text-slate-400 mt-0.5">{item.subtitle}</p>
+                            {(item.startLabel || item.endLabel) && (
+                              <div className="flex items-center gap-3 text-[10px] text-slate-500 font-mono mt-1 flex-wrap">
+                                {item.startLabel && <span>Início: {item.startLabel}</span>}
+                                {item.endLabel && <span>Fim: {item.endLabel}</span>}
+                              </div>
+                            )}
                           </div>
-                          <div className="text-right">
-                            <span className="text-xs font-mono font-bold text-emerald-400 block">{t.duracaoMin || 20} min</span>
+
+                          <div className="text-left sm:text-right shrink-0 border-t sm:border-t-0 border-[#1c2530] pt-2 sm:pt-0">
+                            <span className={`text-xs font-mono font-black block ${item.isCompliant ? 'text-emerald-400' : 'text-rose-400'}`}>
+                              {item.durationLabel}
+                            </span>
+                            <span className="text-[10px] text-slate-400 block mt-0.5">{item.statusLabel}</span>
                           </div>
                         </div>
-                      ))}
-                    </>
-                  )}
+                      );
+                    });
+                  })()}
                 </div>
               </div>
-            )}
-
-            {/* ABA 8: GUIA DE AÇÕES DO OPERADOR DE EMPILHADEIRA */}
-            {demandTab === 'acoes' && (
-              <GuiaAcoesOperacionais user={user} roleName="Operador de Empilhadeira" />
             )}
           </div>
 
@@ -2148,7 +2736,6 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
 
                   <button
                     onClick={() => {
-                      setPopAgreed(true);
                       setShowPopModal(false);
                       triggerToast('Termo de ciência do POP registrado com sucesso!');
                     }}
@@ -2161,121 +2748,234 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
             </div>
           )}
 
-          {/* 5 WHYS (5 PORQUÊS) DIAGNOSTIC MODAL */}
-          {showFiveWhysModal && (
-            <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4">
-              <div className="bg-[#11151c] border border-amber-500/50 rounded-2xl p-6 max-w-2xl w-full flex flex-col gap-4 shadow-2xl">
-                <div className="flex items-center justify-between border-b border-amber-500/30 pb-3">
-                  <div className="flex items-center gap-2">
-                    <HelpCircle className="w-5 h-5 text-amber-400" />
-                    <h3 className="text-sm font-black text-white uppercase tracking-wider">
-                      ANÁLISE DE CAUSA RAIZ — FERRAMENTA DOS 5 PORQUÊS
-                    </h3>
-                  </div>
-                </div>
-
-                <p className="text-xs text-amber-200/90 bg-amber-500/10 border border-amber-500/20 p-3 rounded-xl leading-relaxed">
-                  ⚠️ <strong>Atenção:</strong> A meta operacional do turno não foi atingida em 100%. Para concluir o encerramento da jornada, preencha obrigatoriamente a análise de 5 Porquês que será enviada ao Painel Executivo / Workstation para o Supervisor.
-                </p>
-
-                <div className="space-y-3 max-h-[350px] overflow-y-auto pr-2">
-                  <div>
-                    <label className="text-[10px] font-bold text-slate-300 uppercase block mb-1">1º Porquê: Qual foi o problema / desvio ocorrido?</label>
-                    <input
-                      type="text"
-                      placeholder="Ex: Carregamento do mapa 016080 atrasou mais de 20 minutos"
-                      value={fiveWhysData.porque1}
-                      onChange={e => setFiveWhysData({ ...fiveWhysData, porque1: e.target.value })}
-                      className="g-input w-full text-xs"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="text-[10px] font-bold text-slate-300 uppercase block mb-1">2º Porquê: Por que esse problema aconteceu?</label>
-                    <input
-                      type="text"
-                      placeholder="Ex: Falta de paletes de vasilhame na linha de apoio"
-                      value={fiveWhysData.porque2}
-                      onChange={e => setFiveWhysData({ ...fiveWhysData, porque2: e.target.value })}
-                      className="g-input w-full text-xs"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="text-[10px] font-bold text-slate-300 uppercase block mb-1">3º Porquê: Por que a causa acima ocorreu?</label>
-                    <input
-                      type="text"
-                      placeholder="Ex: A empilhadeira de ressuprimento estava ocupada descarregando outra carreta"
-                      value={fiveWhysData.porque3}
-                      onChange={e => setFiveWhysData({ ...fiveWhysData, porque3: e.target.value })}
-                      className="g-input w-full text-xs"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="text-[10px] font-bold text-slate-300 uppercase block mb-1">4º Porquê: Por que não havia plano de contingência?</label>
-                    <input
-                      type="text"
-                      placeholder="Ex: A priorização das tarefas no quadro não estava ordenada por horário"
-                      value={fiveWhysData.porque4}
-                      onChange={e => setFiveWhysData({ ...fiveWhysData, porque4: e.target.value })}
-                      className="g-input w-full text-xs"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="text-[10px] font-bold text-slate-300 uppercase block mb-1">5º Porquê: Qual a causa sistêmica / falha do processo?</label>
-                    <input
-                      type="text"
-                      placeholder="Ex: Ausência de alinhamento prévio no início do turno entre conferente e empilhador"
-                      value={fiveWhysData.porque5}
-                      onChange={e => setFiveWhysData({ ...fiveWhysData, porque5: e.target.value })}
-                      className="g-input w-full text-xs"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="text-[10px] font-bold text-amber-400 uppercase block mb-1">Causa Raiz & Plano de Ação Sugerido</label>
-                    <textarea
-                      rows={2}
-                      placeholder="Descreva a contramedida para evitar que esse atraso se repita no próximo turno..."
-                      value={fiveWhysData.causaRaiz}
-                      onChange={e => setFiveWhysData({ ...fiveWhysData, causaRaiz: e.target.value, planoAcao: e.target.value })}
-                      className="g-input w-full text-xs"
-                    />
-                  </div>
-                </div>
-
-                <div className="flex justify-end gap-3 border-t border-slate-800 pt-3">
+          {/* MODAL DE CONFIRMAÇÃO DO CRONÔMETRO TMR PRODUTIVIDADE OPERADORES */}
+          {pendingTmrConfirm && (
+            <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 animate-fadeIn">
+              <div className="bg-[#11151c] border border-purple-500/50 rounded-2xl max-w-md w-full p-6 shadow-2xl flex flex-col gap-4">
+                <div className="flex items-center justify-between border-b border-[#222d3a] pb-3">
+                  <h3 className="text-sm font-black uppercase tracking-wider text-white flex items-center gap-2">
+                    <Clock className="w-4 h-4 text-amber-400" />
+                    {pendingTmrConfirm === 'start' && `Confirmar Início — ${selectedTipoProcesso}`}
+                    {pendingTmrConfirm === 'finish' && `Confirmar Finalização — ${activeTmrTimer.tipoProcesso}`}
+                    {pendingTmrConfirm === 'pause' && 'Confirmar Pausa no Processo TMR'}
+                    {pendingTmrConfirm === 'resume' && 'Confirmar Retomada do Processo TMR'}
+                  </h3>
                   <button
-                    onClick={handleSubmitFiveWhys}
-                    className="px-6 py-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs uppercase tracking-wider cursor-pointer shadow-lg"
+                    type="button"
+                    onClick={() => setPendingTmrConfirm(null)}
+                    className="text-slate-400 hover:text-white cursor-pointer"
                   >
-                    ENVIAR 5 PORQUÊS E ENCERRAR JORNADA
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+
+                <div className="text-xs text-slate-300 leading-relaxed space-y-2">
+                  {pendingTmrConfirm === 'start' && (
+                    <p>
+                      Tem certeza que deseja iniciar o cronômetro de{' '}
+                      <strong className="text-amber-400">{selectedTipoProcesso}</strong>
+                      {carretaPlacaInput ? (
+                        <>
+                          {' '}para a carreta <strong className="font-mono text-white">{carretaPlacaInput}</strong>
+                        </>
+                      ) : null}
+                      ? A meta média por carreta é de <strong className="text-emerald-400">≤ {TMR_CARRETA_META_LABEL} ({TMR_CARRETA_META_MINUTES} min)</strong>.
+                    </p>
+                  )}
+
+                  {pendingTmrConfirm === 'finish' && (
+                    <>
+                      <p>
+                        Tem certeza que deseja encerrar o processo de{' '}
+                        <strong className="text-rose-400">{activeTmrTimer.tipoProcesso}</strong>? O tempo será consolidado na média do dia.
+                      </p>
+                      <div className="p-3 rounded-xl bg-[#151b23] border border-[#222d3a] font-mono text-xs flex flex-col gap-1">
+                        <div className="flex justify-between">
+                          <span className="text-slate-400">Processo / Carreta:</span>
+                          <strong className="text-white">
+                            {activeTmrTimer.tipoProcesso}{activeTmrTimer.carreta ? ` (${activeTmrTimer.carreta})` : ''}
+                          </strong>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-slate-400">Tempo líquido nesta carreta:</span>
+                          <strong className="text-emerald-400">{formatSecondsToClock(currentTmrSessionSec)}</strong>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-slate-400">Pausas descontadas:</span>
+                          <strong className="text-amber-400">{formatSecondsToClock(currentTmrPausedSec)}</strong>
+                        </div>
+                        <div className="flex justify-between border-t border-[#222d3a] pt-1 mt-1">
+                          <span className="text-slate-400">Meta média por carreta:</span>
+                          <strong className="text-amber-400">≤ {TMR_CARRETA_META_LABEL} ({TMR_CARRETA_META_MINUTES} min)</strong>
+                        </div>
+                      </div>
+                    </>
+                  )}
+
+                  {pendingTmrConfirm === 'pause' && (
+                    <p>
+                      Tem certeza que deseja <strong className="text-amber-400">pausar o processo</strong>? Enquanto estiver em pausa para cumprir outras demandas, o cronômetro não contará tempo e sua média por carreta não será prejudicada.
+                    </p>
+                  )}
+
+                  {pendingTmrConfirm === 'resume' && (
+                    <p>
+                      Tem certeza que deseja <strong className="text-blue-400">retomar o processo ({activeTmrTimer.tipoProcesso})</strong>? O cronômetro voltará a contar a partir de{' '}
+                      <strong className="font-mono text-white">{formatSecondsToClock(currentTmrSessionSec)}</strong>.
+                    </p>
+                  )}
+                </div>
+
+                <div className="flex items-center justify-end gap-3 border-t border-[#222d3a] pt-3">
+                  <button
+                    type="button"
+                    onClick={() => setPendingTmrConfirm(null)}
+                    className="px-4 py-2 rounded-xl border border-[#222d3a] hover:bg-[#151b23] text-slate-400 hover:text-white text-xs font-bold uppercase cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleConfirmTmrAction}
+                    className={`px-5 py-2 rounded-xl font-black text-xs uppercase cursor-pointer shadow-lg text-white ${
+                      pendingTmrConfirm === 'start'
+                        ? 'bg-emerald-600 hover:bg-emerald-500'
+                        : pendingTmrConfirm === 'finish'
+                        ? 'bg-rose-600 hover:bg-rose-500'
+                        : pendingTmrConfirm === 'pause'
+                        ? 'bg-amber-500 hover:bg-amber-400 text-slate-950'
+                        : 'bg-blue-600 hover:bg-blue-500'
+                    }`}
+                  >
+                    Sim, Confirmar
                   </button>
                 </div>
               </div>
             </div>
           )}
 
-          {/* SHIFT SUCCESS CELEBRATION MODAL */}
-          {shiftSuccessCelebration && (
-            <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4">
-              <div className="bg-[#11151c] border border-emerald-500/50 rounded-2xl p-6 max-w-md w-full flex flex-col items-center text-center gap-4 shadow-2xl">
-                <div className="w-16 h-16 rounded-full bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-3xl">
-                  🎉
+          {/* MODAL DE RESULTADO AO FINALIZAR PROCESSO TMR (META 01:45 / CARRETA) */}
+          {finishTmrGoalResult && (
+            <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4 animate-fadeIn">
+              <div
+                className={`bg-[#11151c] border rounded-2xl max-w-md w-full p-6 shadow-2xl flex flex-col gap-4 ${
+                  finishTmrGoalResult.atingiuMeta ? 'border-emerald-500/60' : 'border-rose-500/50'
+                }`}
+              >
+                <div className="flex flex-col items-center text-center gap-3">
+                  <div
+                    className={`p-4 rounded-full border ${
+                      finishTmrGoalResult.atingiuMeta
+                        ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-400'
+                        : 'bg-rose-500/15 border-rose-500/40 text-rose-400'
+                    }`}
+                  >
+                    {finishTmrGoalResult.atingiuMeta ? (
+                      <Award className="w-10 h-10" />
+                    ) : (
+                      <Clock className="w-10 h-10" />
+                    )}
+                  </div>
+
+                  <span
+                    className={`px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-widest border ${
+                      finishTmrGoalResult.atingiuMeta
+                        ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                        : 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+                    }`}
+                  >
+                    {finishTmrGoalResult.atingiuMeta
+                      ? `Meta de ≤ ${finishTmrGoalResult.metaLabel} por carreta atingida`
+                      : `Meta diária: ≤ ${finishTmrGoalResult.metaLabel} por carreta`}
+                  </span>
+
+                  <h3 className="text-lg font-black text-white uppercase tracking-wider leading-tight">
+                    {finishTmrGoalResult.atingiuMeta
+                      ? 'PARABÉNS! META DE 01:45 ATINGIDA!'
+                      : 'PROCESSO FINALIZADO — MÉDIA ACIMA DE 01:45'}
+                  </h3>
+
+                  <p className="text-xs text-slate-300 leading-relaxed">
+                    {finishTmrGoalResult.atingiuMeta ? (
+                      <>
+                        Excelente trabalho! Sua média consolidada de hoje ficou em{' '}
+                        <strong className="text-emerald-400 font-mono">
+                          {finishTmrGoalResult.avgFormattedHHMM} ({finishTmrGoalResult.avgMinutes} min)
+                        </strong>{' '}
+                        por carreta — dentro da meta de{' '}
+                        <strong className="text-white">≤ {finishTmrGoalResult.metaLabel}</strong>.
+                      </>
+                    ) : (
+                      <>
+                        Sua média consolidada de hoje ficou em{' '}
+                        <strong className="text-rose-400 font-mono">
+                          {finishTmrGoalResult.avgFormattedHHMM} ({finishTmrGoalResult.avgMinutes} min)
+                        </strong>{' '}
+                        por carreta, ultrapassando a meta de{' '}
+                        <strong className="text-white">{finishTmrGoalResult.metaLabel}</strong> em{' '}
+                        <strong className="text-amber-300 font-mono">
+                          +{Math.max(1, finishTmrGoalResult.diferencaMinutos)} min
+                        </strong>.
+                      </>
+                    )}
+                  </p>
                 </div>
-                <h3 className="text-lg font-black text-white uppercase tracking-wider">
-                  PARABÉNS, METAS ATINGIDAS!
-                </h3>
-                <p className="text-xs text-slate-300 leading-relaxed">
-                  Você concluiu todas as tarefas do turno dentro do padrão DPO Ambev sem desvios de tempo. Excelente trabalho!
-                </p>
+
+                <div className="p-3.5 rounded-xl bg-[#151b23] border border-[#222d3a] font-mono text-xs flex flex-col gap-1.5">
+                  <div className="flex justify-between">
+                    <span className="text-slate-400">Processo Encerrado:</span>
+                    <strong className="text-white">
+                      {finishTmrGoalResult.lastSession.tipoProcesso} · {finishTmrGoalResult.lastSession.carreta}
+                    </strong>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-400">Duração Líquida Desta Carreta:</span>
+                    <strong
+                      className={
+                        finishTmrGoalResult.lastSession.duracaoMin <= finishTmrGoalResult.metaMinutes
+                          ? 'text-emerald-400'
+                          : 'text-rose-400'
+                      }
+                    >
+                      {formatSecondsToClock(finishTmrGoalResult.lastSession.netSeconds)} ({finishTmrGoalResult.lastSession.duracaoMin} min)
+                    </strong>
+                  </div>
+                  <div className="flex justify-between border-t border-[#222d3a] pt-1.5 mt-0.5">
+                    <span className="text-slate-400">Média Consolidada Hoje ({finishTmrGoalResult.carretasCount} carretas):</span>
+                    <strong className={finishTmrGoalResult.atingiuMeta ? 'text-emerald-400' : 'text-rose-400'}>
+                      {finishTmrGoalResult.avgFormattedHHMM} / {finishTmrGoalResult.metaLabel}
+                    </strong>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-400">Carregamento ({finishTmrGoalResult.carregamentoCount}):</span>
+                    <strong className="text-amber-400">
+                      {finishTmrGoalResult.carregamentoCount > 0 ? finishTmrGoalResult.carregamentoAvgFormattedHHMM : '--:--'}
+                    </strong>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-400">Descarregamento ({finishTmrGoalResult.descarregamentoCount}):</span>
+                    <strong className="text-sky-400">
+                      {finishTmrGoalResult.descarregamentoCount > 0 ? finishTmrGoalResult.descarregamentoAvgFormattedHHMM : '--:--'}
+                    </strong>
+                  </div>
+                  {finishTmrGoalResult.totalPausedSeconds > 0 && (
+                    <div className="flex justify-between">
+                      <span className="text-slate-400">Pausas Descontadas Hoje:</span>
+                      <strong className="text-amber-400">{formatSecondsToClock(finishTmrGoalResult.totalPausedSeconds)}</strong>
+                    </div>
+                  )}
+                </div>
+
                 <button
-                  onClick={() => setShiftSuccessCelebration(false)}
-                  className="px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs uppercase tracking-wider cursor-pointer shadow-lg w-full mt-2"
+                  type="button"
+                  onClick={() => setFinishTmrGoalResult(null)}
+                  className={`w-full py-3 rounded-xl font-black text-xs uppercase tracking-wider cursor-pointer shadow-lg text-white ${
+                    finishTmrGoalResult.atingiuMeta
+                      ? 'bg-emerald-600 hover:bg-emerald-500'
+                      : 'bg-blue-600 hover:bg-blue-500'
+                  }`}
                 >
-                  OK — CONCLUIR
+                  Entendido
                 </button>
               </div>
             </div>

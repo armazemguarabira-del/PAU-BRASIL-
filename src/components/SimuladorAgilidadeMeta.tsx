@@ -32,7 +32,7 @@ export const SimuladorAgilidadeMeta: React.FC<SimuladorAgilidadeProps> = ({
   totalCaixasUnidades,
   tempoTotalMinutos,
   metaHectolitrosMensal = 450,
-  metaCxHora = 10,
+  metaCxHora = 20,
   diasUteisElapsed = 18,
   diasUteisTotal = 22
 }) => {
@@ -48,7 +48,7 @@ export const SimuladorAgilidadeMeta: React.FC<SimuladorAgilidadeProps> = ({
 
   // Real Current Metrics
   const horasTrabalhadas = Math.max(0.1, tempoTotalMinutos / 60);
-  const effectiveMetaCxHora = metaCxHora && metaCxHora > 0 ? metaCxHora : (isRepack ? 10 : 30);
+  const effectiveMetaCxHora = metaCxHora && metaCxHora > 0 ? metaCxHora : (isRepack ? 20 : 30);
   const agilidadeAtualCxHora = totalCaixasUnidades > 0 ? totalCaixasUnidades / horasTrabalhadas : (isRepack ? 10.0 : 32.0);
   const agilidadeAtualHlHora = totalHectolitros > 0 ? totalHectolitros / horasTrabalhadas : 1.89;
   const tempoMedioMinUnit = totalCaixasUnidades > 0 ? tempoTotalMinutos / totalCaixasUnidades : (isRepack ? 6.0 : (44 / 60)); // minutes per package

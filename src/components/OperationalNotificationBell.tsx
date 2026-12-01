@@ -71,17 +71,34 @@ export const OperationalNotificationBell: React.FC<OperationalNotificationBellPr
   const [reminderConfigs, setReminderConfigs] = useState<OperationalReminderConfig[]>(() => getStoredReminders());
 
   useEffect(() => {
-    const handleRemindersUpdate = () => {
-      setReminderConfigs(getStoredReminders());
+    let isMounted = true;
+    const handleRemindersUpdate = (e?: Event) => {
+      if (e && e.type === 'storage') {
+        if (e instanceof StorageEvent && e.key !== null && e.key !== 'af_operational_reminders_config') {
+          return;
+        }
+        if (!(e instanceof StorageEvent)) {
+          return;
+        }
+      }
+      queueMicrotask(() => {
+        if (isMounted) {
+          setReminderConfigs(getStoredReminders());
+        }
+      });
     };
     if (typeof window !== 'undefined') {
       window.addEventListener('af_reminders_updated', handleRemindersUpdate);
       window.addEventListener('storage', handleRemindersUpdate);
       return () => {
+        isMounted = false;
         window.removeEventListener('af_reminders_updated', handleRemindersUpdate);
         window.removeEventListener('storage', handleRemindersUpdate);
       };
     }
+    return () => {
+      isMounted = false;
+    };
   }, []);
 
   // Resolve active role
