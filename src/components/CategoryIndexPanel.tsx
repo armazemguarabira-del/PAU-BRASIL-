@@ -546,16 +546,16 @@ export default function CategoryIndexPanel({
   });
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       {/* Category Header Banner */}
-      <div className="bg-gradient-to-r from-[#0d1b3e] via-[#112555] to-[#0a1530] border-2 border-blue-500/40 rounded-2xl p-6 relative overflow-hidden shadow-xl text-white">
+      <div className="bg-gradient-to-r from-[#0d1b3e] via-[#112555] to-[#0a1530] border-2 border-blue-500/40 rounded-2xl p-4 sm:p-6 relative overflow-hidden shadow-xl text-white">
         <div className="absolute top-0 right-0 w-80 h-80 bg-blue-500/10 rounded-full blur-3xl pointer-events-none" />
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 relative z-10">
-          <div className="flex items-center gap-4">
-            <div className="p-3.5 bg-blue-900/60 border border-blue-400/40 rounded-2xl shadow-inner flex items-center justify-center shrink-0 text-blue-300">
+          <div className="flex items-start sm:items-center gap-3.5 sm:gap-4">
+            <div className="w-12 h-12 sm:w-14 sm:h-14 bg-blue-900/60 border border-blue-400/40 rounded-2xl shadow-inner flex items-center justify-center shrink-0 text-blue-300">
               {config.icon}
             </div>
-            <div>
+            <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="text-[10px] font-black uppercase tracking-widest text-sky-300 bg-sky-500/20 px-2.5 py-0.5 rounded-md border border-sky-400/30">
                   Índice da Categoria
@@ -564,7 +564,7 @@ export default function CategoryIndexPanel({
                   {visibleItems.length} Módulo(s) disponível(is)
                 </span>
               </div>
-              <h1 className="text-xl sm:text-2xl font-black text-white uppercase tracking-tight mt-1">
+              <h1 className="text-lg sm:text-2xl font-black text-white uppercase tracking-tight mt-1">
                 {config.title}
               </h1>
               <p className="text-xs text-blue-100/90 font-medium max-w-2xl mt-0.5 leading-relaxed">
@@ -575,22 +575,22 @@ export default function CategoryIndexPanel({
 
           {/* Local Filter Box */}
           <div className="relative w-full md:w-72 shrink-0">
-            <Search className="w-4 h-4 text-blue-300 absolute left-3 top-3" />
+            <Search className="w-4 h-4 text-blue-300 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               placeholder={`Filtrar em ${config.title}...`}
               value={filterText}
               onChange={(e) => setFilterText(e.target.value)}
-              className="w-full bg-[#070e20]/90 border border-blue-500/40 text-white placeholder:text-blue-300/60 text-xs rounded-xl pl-9 pr-3 py-2.5 outline-none focus:border-sky-400 focus:ring-1 focus:ring-sky-400 transition-all"
+              className="w-full bg-[#070e20]/90 border border-blue-500/40 text-white placeholder:text-blue-300/60 text-xs rounded-xl pl-9 pr-3 py-2.5 min-h-[42px] outline-none focus:border-sky-400 focus:ring-1 focus:ring-sky-400 transition-all"
             />
           </div>
         </div>
       </div>
 
       {/* Full-Screen Cards Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 sm:gap-5">
         {visibleItems.length === 0 ? (
-          <div className="col-span-full bg-white dark:bg-[#111a30] border border-slate-200 dark:border-slate-800 rounded-2xl p-12 text-center space-y-3 shadow-sm">
+          <div className="col-span-full bg-white dark:bg-[#111a30] border border-slate-200 dark:border-slate-800 rounded-2xl p-8 sm:p-12 text-center space-y-3 shadow-sm">
             <Search className="w-10 h-10 text-slate-400 dark:text-slate-600 mx-auto" />
             <h3 className="text-sm font-black text-slate-800 dark:text-slate-200 uppercase tracking-wide">
               Nenhum módulo encontrado
@@ -619,29 +619,29 @@ export default function CategoryIndexPanel({
                 key={item.id}
                 type="button"
                 onClick={handleCardClick}
-                className={`text-left bg-white dark:bg-[#111a30] border border-slate-200 dark:border-slate-800/90 rounded-2xl p-5 sm:p-6 relative group transition-all duration-300 cursor-pointer shadow-md hover:shadow-2xl hover:-translate-y-1.5 flex flex-col justify-between overflow-hidden min-h-[220px] ${style.hoverBorder}`}
+                className={`text-left bg-white dark:bg-[#111a30] border border-slate-200 dark:border-slate-800/90 rounded-2xl p-4 sm:p-6 relative group transition-all duration-300 cursor-pointer shadow-md hover:shadow-2xl hover:-translate-y-1 flex flex-col justify-between overflow-hidden min-h-[190px] sm:min-h-[220px] ${style.hoverBorder}`}
               >
                 {/* Top decorative gradient bar */}
                 <div className={`absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r ${style.topLine} opacity-80 group-hover:opacity-100 group-hover:h-2 transition-all duration-300`} />
 
                 <div>
                   {/* Header row: Icon, Badge and Arrow */}
-                  <div className="flex items-center justify-between gap-3">
-                    <div className={`p-3 rounded-2xl border shadow-sm ${style.iconBg} transition-transform duration-300 group-hover:scale-105`}>
+                  <div className="flex items-center justify-between gap-3 pt-1">
+                    <div className={`w-11 h-11 rounded-2xl border shadow-sm flex items-center justify-center shrink-0 ${style.iconBg} transition-transform duration-300 group-hover:scale-105`}>
                       {item.icon}
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 shrink-0">
                       {isExternal ? (
-                        <span className="text-[10px] font-black uppercase tracking-wider px-3 py-1 rounded-lg border shadow-xs bg-amber-500/15 text-amber-600 dark:text-amber-300 border-amber-300 dark:border-amber-500/30 flex items-center gap-1">
-                          <ExternalLink className="w-3 h-3 text-amber-500" /> Link Direto
+                        <span className="text-[10px] font-black uppercase tracking-wider px-2.5 py-1 rounded-lg border shadow-xs bg-amber-500/15 text-amber-600 dark:text-amber-300 border-amber-300 dark:border-amber-500/30 flex items-center gap-1">
+                          <ExternalLink className="w-3 h-3 text-amber-500 shrink-0" /> Link Direto
                         </span>
                       ) : item.badge ? (
-                        <span className={`text-[10px] font-black uppercase tracking-wider px-3 py-1 rounded-lg border shadow-xs ${style.badgeClass}`}>
+                        <span className={`text-[10px] font-black uppercase tracking-wider px-2.5 py-1 rounded-lg border shadow-xs ${style.badgeClass}`}>
                           {item.badge}
                         </span>
                       ) : null}
-                      <div className="w-8 h-8 rounded-xl bg-slate-100 dark:bg-[#0b1222] border border-slate-200/80 dark:border-slate-800 flex items-center justify-center text-slate-400 group-hover:text-white group-hover:bg-blue-600 group-hover:border-blue-600 transition-all duration-200 shadow-xs">
+                      <div className="w-8 h-8 rounded-xl bg-slate-100 dark:bg-[#0b1222] border border-slate-200/80 dark:border-slate-800 flex items-center justify-center text-slate-400 group-hover:text-white group-hover:bg-blue-600 group-hover:border-blue-600 transition-all duration-200 shadow-xs shrink-0">
                         {isExternal ? (
                           <ExternalLink className="w-4 h-4 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
                         ) : (
@@ -652,7 +652,7 @@ export default function CategoryIndexPanel({
                   </div>
 
                   {/* Title and Description */}
-                  <div className="mt-4">
+                  <div className="mt-3.5 sm:mt-4">
                     <h3 className="text-base sm:text-lg font-black text-slate-900 dark:text-white uppercase tracking-tight group-hover:text-blue-600 dark:group-hover:text-sky-400 transition-colors flex items-center gap-1.5">
                       <span>{item.label}</span>
                       {isExternal && <ExternalLink className="w-4 h-4 text-amber-400 shrink-0 inline" />}
@@ -664,18 +664,18 @@ export default function CategoryIndexPanel({
                 </div>
 
                 {/* Interactive Bottom CTA Footer */}
-                <div className="mt-5 pt-3.5 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between">
+                <div className="mt-4 sm:mt-5 pt-3 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider">
-                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
                     <span>{isExternal ? 'Portal Externo' : 'Disponível'}</span>
                   </div>
                   
-                  <div className={`flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-xl border transition-all duration-200 ${style.btnBg} ${style.btnText} ${style.btnHover} group-hover:text-white`}>
+                  <div className={`flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-xl border transition-all duration-200 ${style.btnBg} ${style.btnText} ${style.btnHover} group-hover:text-white shrink-0`}>
                     <span>{isExternal ? 'Abrir Plataforma' : 'Acessar Módulo'}</span>
                     {isExternal ? (
-                      <ExternalLink className="w-3.5 h-3.5 transition-transform duration-200 group-hover:translate-x-0.5" />
+                      <ExternalLink className="w-3.5 h-3.5 shrink-0 transition-transform duration-200 group-hover:translate-x-0.5" />
                     ) : (
-                      <ChevronRight className="w-3.5 h-3.5 transition-transform duration-200 group-hover:translate-x-1" />
+                      <ChevronRight className="w-3.5 h-3.5 shrink-0 transition-transform duration-200 group-hover:translate-x-1" />
                     )}
                   </div>
                 </div>

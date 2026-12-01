@@ -673,7 +673,7 @@ export default function LoginAuth({ onAuthSuccess, onBackToLanding }: LoginAuthP
   };
 
   return (
-    <div className="min-h-screen bg-transparent text-[#1f2937] flex items-center justify-center p-6 relative z-10 select-none">
+    <div className="min-h-screen bg-transparent text-[#1f2937] flex items-center justify-center p-2 sm:p-6 relative z-10 select-none">
       
       <div className="w-full max-w-[440px] relative z-10">
         {/* Top Header */}
@@ -699,7 +699,7 @@ export default function LoginAuth({ onAuthSuccess, onBackToLanding }: LoginAuthP
           )}
 
           {/* Form panels */}
-          <div className="p-8">
+          <div className="p-5 sm:p-8">
             
             {/* MFA PASSCODE FORM */}
             {mfaAtingido ? (

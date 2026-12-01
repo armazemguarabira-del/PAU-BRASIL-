@@ -709,12 +709,12 @@ export default function AjudantePanel({ user, empresa, theme = 'dark' }: Ajudant
   };
 
   return (
-    <div className="w-full flex flex-col gap-6 text-slate-900 dark:text-slate-100 p-2 sm:p-4 md:p-6 bg-transparent min-h-screen">
+    <div className="w-full flex flex-col gap-4 sm:gap-6 text-slate-900 dark:text-slate-100 p-1.5 sm:p-4 md:p-6 bg-transparent min-h-screen">
       
       {/* TOAST NOTIFICATION */}
       {toastMessage && (
-        <div className="fixed top-5 right-5 z-50 bg-emerald-600 text-white font-bold px-4 py-3 rounded-xl shadow-2xl flex items-center gap-2 border border-emerald-400 animate-bounce">
-          <Sparkles className="w-5 h-5 text-amber-300" />
+        <div className="fixed bottom-20 sm:top-5 sm:bottom-auto left-4 right-4 sm:left-auto sm:right-5 z-50 bg-emerald-600 text-white font-bold px-4 py-3 rounded-xl shadow-2xl flex items-center justify-center sm:justify-start gap-2 border border-emerald-400 animate-bounce">
+          <Sparkles className="w-5 h-5 text-amber-300 shrink-0" />
           <span className="text-xs">{toastMessage}</span>
         </div>
       )}
@@ -723,41 +723,41 @@ export default function AjudantePanel({ user, empresa, theme = 'dark' }: Ajudant
       <OperationalCollaboratorPnpBanner user={user} theme={theme} />
 
       {/* HEADER BAR */}
-      <div className="bg-white dark:bg-[#11151c] border border-slate-200 dark:border-[#222d3a] text-slate-900 dark:text-slate-100 p-4 sm:p-5 rounded-2xl flex flex-col md:flex-row items-start md:items-center justify-between gap-4 shadow-sm">
-        <div className="flex items-center gap-3.5">
-          <div className="p-3 bg-blue-50 dark:bg-blue-500/10 border border-blue-100 dark:border-blue-500/30 rounded-2xl text-blue-600 dark:text-blue-400 shrink-0">
-            <Users className="w-6 h-6" />
+      <div className="bg-white dark:bg-[#11151c] border border-slate-200 dark:border-[#222d3a] text-slate-900 dark:text-slate-100 p-3.5 sm:p-5 rounded-2xl flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3 sm:gap-4 shadow-sm">
+        <div className="flex items-center gap-3">
+          <div className="w-11 h-11 bg-blue-50 dark:bg-blue-500/10 border border-blue-100 dark:border-blue-500/30 rounded-2xl text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
+            <Users className="w-5 h-5 sm:w-6 sm:h-6" />
           </div>
-          <div>
+          <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <span className="bg-blue-50 dark:bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-200 dark:border-blue-500/30 text-[11px] font-black uppercase px-3 py-0.5 rounded-full inline-block">
+              <span className="bg-blue-50 dark:bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-200 dark:border-blue-500/30 text-[10px] sm:text-[11px] font-black uppercase px-2.5 sm:px-3 py-0.5 rounded-full inline-block">
                 Especialista de Armazém
               </span>
             </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400 font-medium mt-1">
+            <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 font-medium mt-1 leading-snug">
               Atendimento unificado: Repack, Despejo e Avarias de Quebras.
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 bg-slate-50 dark:bg-[#151b23] px-3.5 py-2 rounded-xl border border-slate-200 dark:border-[#222d3a]">
+        <div className="flex items-center justify-center md:justify-start gap-2 bg-slate-50 dark:bg-[#151b23] px-3.5 py-2 rounded-xl border border-slate-200 dark:border-[#222d3a] w-full md:w-auto">
           <Clock className="w-4 h-4 text-blue-600 dark:text-amber-400 shrink-0" />
-          <span className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+          <span className="text-[11px] sm:text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
             Controle via <strong className="text-blue-600 dark:text-amber-400">Repack Timer</strong> · Meta {REPACK_DEFAULT_META_SKU_HORA} SKU/h
           </span>
         </div>
       </div>
 
       {/* 3 METRIC CARDS (REPACK, DESPEJO, QUALIDADE & WQI DO MÊS) */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 w-full">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-3 sm:gap-4 w-full">
         {/* CARD 1: META REPACK HOJE */}
         <div className="bg-white dark:bg-[#11151c] border border-slate-200 dark:border-[#222d3a] text-slate-900 dark:text-slate-100 p-4 sm:p-5 rounded-2xl shadow-sm flex flex-col justify-between h-full">
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <div className="p-2.5 bg-blue-50 dark:bg-blue-500/10 text-blue-500 dark:text-blue-400 rounded-xl border border-blue-100 dark:border-blue-500/20 shrink-0">
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+              <div className="w-10 h-10 bg-blue-50 dark:bg-blue-500/10 text-blue-500 dark:text-blue-400 rounded-xl border border-blue-100 dark:border-blue-500/20 flex items-center justify-center shrink-0">
                 <RefreshCw className="w-5 h-5" />
               </div>
-              <div>
+              <div className="min-w-0">
                 <span className="font-extrabold text-[11px] text-slate-700 dark:text-slate-300 uppercase tracking-wider block">
                   META REPACK HOJE
                 </span>
@@ -767,24 +767,24 @@ export default function AjudantePanel({ user, empresa, theme = 'dark' }: Ajudant
               </div>
             </div>
 
-            <div>
+            <div className="shrink-0">
               {isDataLoading ? (
-                <span className="border border-indigo-200 dark:border-indigo-800 text-indigo-600 dark:text-indigo-400 font-bold text-[10px] uppercase px-2.5 py-1 rounded-full inline-flex items-center gap-1.5 animate-pulse">
+                <span className="border border-indigo-200 dark:border-indigo-800 text-indigo-600 dark:text-indigo-400 font-bold text-[9px] sm:text-[10px] uppercase px-2 sm:px-2.5 py-1 rounded-full inline-flex items-center gap-1.5 animate-pulse whitespace-nowrap">
                   <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 animate-ping"></span>
                   PROCESSANDO...
                 </span>
               ) : (todayRepackEntries.length === 0 && totalRepackRealMins === 0) ? (
-                <span className="border border-slate-300 dark:border-slate-700 text-slate-500 dark:text-slate-400 font-bold text-[10px] uppercase px-2.5 py-1 rounded-full inline-flex items-center gap-1.5">
+                <span className="border border-slate-300 dark:border-slate-700 text-slate-500 dark:text-slate-400 font-bold text-[9px] sm:text-[10px] uppercase px-2 sm:px-2.5 py-1 rounded-full inline-flex items-center gap-1.5 whitespace-nowrap">
                   <span className="w-1.5 h-1.5 rounded-full bg-slate-400"></span>
                   SEM REGISTROS
                 </span>
               ) : (hasMissedRepackMeta || isGatilhoRepack10CxAtivo) ? (
-                <span className="bg-rose-50 dark:bg-rose-500/10 text-rose-700 dark:text-rose-400 border border-rose-300 dark:border-rose-500/30 font-bold text-[10px] uppercase px-2.5 py-1 rounded-full inline-flex items-center gap-1.5">
+                <span className="bg-rose-50 dark:bg-rose-500/10 text-rose-700 dark:text-rose-400 border border-rose-300 dark:border-rose-500/30 font-bold text-[9px] sm:text-[10px] uppercase px-2 sm:px-2.5 py-1 rounded-full inline-flex items-center gap-1.5 whitespace-nowrap">
                   <span className="w-1.5 h-1.5 rounded-full bg-rose-500"></span>
                   FORA DA META
                 </span>
               ) : (
-                <span className="bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-300 dark:border-emerald-500/30 font-bold text-[10px] uppercase px-2.5 py-1 rounded-full inline-flex items-center gap-1.5">
+                <span className="bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-300 dark:border-emerald-500/30 font-bold text-[9px] sm:text-[10px] uppercase px-2 sm:px-2.5 py-1 rounded-full inline-flex items-center gap-1.5 whitespace-nowrap">
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
                   META ATINGIDA
                 </span>
@@ -813,12 +813,12 @@ export default function AjudantePanel({ user, empresa, theme = 'dark' }: Ajudant
 
         {/* CARD 2: META DESPEJO HOJE */}
         <div className="bg-white dark:bg-[#11151c] border border-slate-200 dark:border-[#222d3a] text-slate-900 dark:text-slate-100 p-4 sm:p-5 rounded-2xl shadow-sm flex flex-col justify-between h-full">
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <div className="p-2.5 bg-rose-50 dark:bg-rose-500/10 text-rose-500 dark:text-rose-400 rounded-xl border border-rose-100 dark:border-rose-500/20 shrink-0">
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+              <div className="w-10 h-10 bg-rose-50 dark:bg-rose-500/10 text-rose-500 dark:text-rose-400 rounded-xl border border-rose-100 dark:border-rose-500/20 flex items-center justify-center shrink-0">
                 <Trash2 className="w-5 h-5" />
               </div>
-              <div>
+              <div className="min-w-0">
                 <span className="font-extrabold text-[11px] text-slate-700 dark:text-slate-300 uppercase tracking-wider block">
                   META DESPEJO HOJE
                 </span>
@@ -828,24 +828,24 @@ export default function AjudantePanel({ user, empresa, theme = 'dark' }: Ajudant
               </div>
             </div>
 
-            <div>
+            <div className="shrink-0">
               {isDataLoading ? (
-                <span className="border border-indigo-200 dark:border-indigo-800 text-indigo-600 dark:text-indigo-400 font-bold text-[10px] uppercase px-2.5 py-1 rounded-full inline-flex items-center gap-1.5 animate-pulse">
+                <span className="border border-indigo-200 dark:border-indigo-800 text-indigo-600 dark:text-indigo-400 font-bold text-[9px] sm:text-[10px] uppercase px-2 sm:px-2.5 py-1 rounded-full inline-flex items-center gap-1.5 animate-pulse whitespace-nowrap">
                   <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 animate-ping"></span>
                   PROCESSANDO...
                 </span>
               ) : todayDespejoEntries.length === 0 ? (
-                <span className="border border-slate-300 dark:border-slate-700 text-slate-500 dark:text-slate-400 font-bold text-[10px] uppercase px-2.5 py-1 rounded-full inline-flex items-center gap-1.5">
+                <span className="border border-slate-300 dark:border-slate-700 text-slate-500 dark:text-slate-400 font-bold text-[9px] sm:text-[10px] uppercase px-2 sm:px-2.5 py-1 rounded-full inline-flex items-center gap-1.5 whitespace-nowrap">
                   <span className="w-1.5 h-1.5 rounded-full bg-slate-400"></span>
                   SEM REGISTROS
                 </span>
               ) : hasMissedDespejoMeta ? (
-                <span className="bg-rose-50 dark:bg-rose-500/10 text-rose-700 dark:text-rose-400 border border-rose-300 dark:border-rose-500/30 font-bold text-[10px] uppercase px-2.5 py-1 rounded-full inline-flex items-center gap-1.5">
+                <span className="bg-rose-50 dark:bg-rose-500/10 text-rose-700 dark:text-rose-400 border border-rose-300 dark:border-rose-500/30 font-bold text-[9px] sm:text-[10px] uppercase px-2 sm:px-2.5 py-1 rounded-full inline-flex items-center gap-1.5 whitespace-nowrap">
                   <span className="w-1.5 h-1.5 rounded-full bg-rose-500"></span>
                   FORA DA META
                 </span>
               ) : (
-                <span className="bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-300 dark:border-emerald-500/30 font-bold text-[10px] uppercase px-2.5 py-1 rounded-full inline-flex items-center gap-1.5">
+                <span className="bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-300 dark:border-emerald-500/30 font-bold text-[9px] sm:text-[10px] uppercase px-2 sm:px-2.5 py-1 rounded-full inline-flex items-center gap-1.5 whitespace-nowrap">
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
                   META ATINGIDA
                 </span>
@@ -863,20 +863,20 @@ export default function AjudantePanel({ user, empresa, theme = 'dark' }: Ajudant
 
         {/* CARD 3: QUALIDADE & WQI DO MÊS */}
         <div className="bg-white dark:bg-[#11151c] border border-slate-200 dark:border-[#222d3a] text-slate-900 dark:text-slate-100 p-4 sm:p-5 rounded-2xl shadow-sm flex flex-col justify-between h-full">
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <div className="p-2.5 bg-sky-50 dark:bg-sky-500/10 text-sky-500 dark:text-sky-400 rounded-xl border border-sky-100 dark:border-sky-500/20 shrink-0">
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+              <div className="w-10 h-10 bg-sky-50 dark:bg-sky-500/10 text-sky-500 dark:text-sky-400 rounded-xl border border-sky-100 dark:border-sky-500/20 flex items-center justify-center shrink-0">
                 <Award className="w-5 h-5" />
               </div>
-              <div>
+              <div className="min-w-0">
                 <span className="font-extrabold text-[11px] text-slate-700 dark:text-slate-300 uppercase tracking-wider block">
                   QUALIDADE & WQI DO MÊS
                 </span>
               </div>
             </div>
 
-            <div>
-              <span className="bg-emerald-100 dark:bg-emerald-500/20 text-emerald-800 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-500/40 font-extrabold text-[10px] uppercase px-2.5 py-1 rounded-full inline-flex items-center gap-1.5">
+            <div className="shrink-0">
+              <span className="bg-emerald-100 dark:bg-emerald-500/20 text-emerald-800 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-500/40 font-extrabold text-[9px] sm:text-[10px] uppercase px-2 sm:px-2.5 py-1 rounded-full inline-flex items-center gap-1.5 whitespace-nowrap">
                 <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
                 META ATINGIDA
               </span>
@@ -894,31 +894,31 @@ export default function AjudantePanel({ user, empresa, theme = 'dark' }: Ajudant
       </div>
 
       {/* MAIN TABS NAV - SYMMETRICAL TABS */}
-      <div className="bg-white dark:bg-[#11151c] border border-slate-200 dark:border-[#222d3a] p-1.5 rounded-2xl flex items-center gap-1.5 shadow-sm overflow-x-auto w-full">
+      <div className="bg-white dark:bg-[#11151c] border border-slate-200 dark:border-[#222d3a] p-2 rounded-2xl grid grid-cols-2 sm:grid-cols-4 lg:flex lg:flex-wrap items-center gap-1.5 sm:gap-2 shadow-sm w-full">
         <button
           onClick={() => setActiveTab('repack')}
-          className={`px-4 py-2.5 rounded-xl font-bold text-xs uppercase tracking-wider transition-all cursor-pointer flex items-center gap-2 whitespace-nowrap ${
+          className={`px-2.5 sm:px-4 py-2.5 min-h-[44px] rounded-xl font-bold text-[11px] sm:text-xs uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-1.5 sm:gap-2 ${
             activeTab === 'repack'
               ? 'bg-blue-600 text-white shadow-sm'
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-50 dark:hover:bg-[#18202d]'
           }`}
         >
           <RefreshCw className="w-3.5 h-3.5 shrink-0" />
-          <span>1. REPACK</span>
+          <span className="truncate">1. REPACK</span>
         </button>
 
         <button
           onClick={() => setActiveTab('despejo')}
-          className={`px-4 py-2.5 rounded-xl font-bold text-xs uppercase tracking-wider transition-all cursor-pointer flex items-center gap-2 whitespace-nowrap relative ${
+          className={`px-2.5 sm:px-4 py-2.5 min-h-[44px] rounded-xl font-bold text-[11px] sm:text-xs uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-1.5 sm:gap-2 relative ${
             activeTab === 'despejo'
               ? 'bg-blue-600 text-white shadow-sm'
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-50 dark:hover:bg-[#18202d]'
           }`}
         >
           <Trash2 className="w-3.5 h-3.5 shrink-0" />
-          <span>2. DESPEJO</span>
+          <span className="truncate">2. DESPEJO</span>
           {pendingDespejoTasksCount > 0 && (
-            <span className="px-1.5 py-0.2 rounded-full bg-rose-500 text-white text-[10px] font-black animate-pulse shadow-xs">
+            <span className="px-1.5 py-0.2 rounded-full bg-rose-500 text-white text-[10px] font-black animate-pulse shadow-xs shrink-0">
               {pendingDespejoTasksCount}
             </span>
           )}
@@ -926,74 +926,74 @@ export default function AjudantePanel({ user, empresa, theme = 'dark' }: Ajudant
 
         <button
           onClick={() => setActiveTab('quebras')}
-          className={`px-4 py-2.5 rounded-xl font-bold text-xs uppercase tracking-wider transition-all cursor-pointer flex items-center gap-2 whitespace-nowrap ${
+          className={`px-2.5 sm:px-4 py-2.5 min-h-[44px] rounded-xl font-bold text-[11px] sm:text-xs uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-1.5 sm:gap-2 ${
             activeTab === 'quebras'
               ? 'bg-blue-600 text-white shadow-sm'
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-50 dark:hover:bg-[#18202d]'
           }`}
         >
           <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-          <span>3. QUEBRAS</span>
+          <span className="truncate">3. QUEBRAS</span>
         </button>
 
         <button
           onClick={() => setActiveTab('retorno_rota')}
-          className={`px-4 py-2.5 rounded-xl font-bold text-xs uppercase tracking-wider transition-all cursor-pointer flex items-center gap-2 whitespace-nowrap ${
+          className={`px-2.5 sm:px-4 py-2.5 min-h-[44px] rounded-xl font-bold text-[11px] sm:text-xs uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-1.5 sm:gap-2 ${
             activeTab === 'retorno_rota'
               ? 'bg-blue-600 text-white shadow-sm'
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-50 dark:hover:bg-[#18202d]'
           }`}
         >
           <Truck className="w-3.5 h-3.5 shrink-0" />
-          <span>4. RETORNO DE ROTA</span>
+          <span className="truncate">4. RETORNO DE ROTA</span>
         </button>
 
         <button
           onClick={() => setActiveTab('5s')}
-          className={`px-4 py-2.5 rounded-xl font-bold text-xs uppercase tracking-wider transition-all cursor-pointer flex items-center gap-2 whitespace-nowrap ${
+          className={`px-2.5 sm:px-4 py-2.5 min-h-[44px] rounded-xl font-bold text-[11px] sm:text-xs uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-1.5 sm:gap-2 ${
             activeTab === '5s'
               ? 'bg-blue-600 text-white shadow-sm'
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-50 dark:hover:bg-[#18202d]'
           }`}
         >
           <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-          <span>5. REALIZAÇÃO DO 5S</span>
+          <span className="truncate">5. REALIZAÇÃO DO 5S</span>
         </button>
 
         <button
           onClick={() => setActiveTab('historico')}
-          className={`px-4 py-2.5 rounded-xl font-bold text-xs uppercase tracking-wider transition-all cursor-pointer flex items-center gap-2 whitespace-nowrap ${
+          className={`px-2.5 sm:px-4 py-2.5 min-h-[44px] rounded-xl font-bold text-[11px] sm:text-xs uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-1.5 sm:gap-2 ${
             activeTab === 'historico'
               ? 'bg-blue-600 text-white shadow-sm'
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-50 dark:hover:bg-[#18202d]'
           }`}
         >
           <History className="w-3.5 h-3.5 shrink-0" />
-          <span>6. HISTÓRICO</span>
+          <span className="truncate">6. HISTÓRICO</span>
         </button>
 
         <button
           onClick={() => setActiveTab('acoes')}
-          className={`px-4 py-2.5 rounded-xl font-bold text-xs uppercase tracking-wider transition-all cursor-pointer flex items-center gap-2 whitespace-nowrap ${
+          className={`px-2.5 sm:px-4 py-2.5 min-h-[44px] rounded-xl font-bold text-[11px] sm:text-xs uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-1.5 sm:gap-2 ${
             activeTab === 'acoes'
               ? 'bg-blue-600 text-white shadow-sm'
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-50 dark:hover:bg-[#18202d]'
           }`}
         >
           <Zap className="w-3.5 h-3.5 shrink-0" />
-          <span>7. GUIA AÇÕES</span>
+          <span className="truncate">7. GUIA AÇÕES</span>
         </button>
 
         <button
           onClick={() => setActiveTab('montagem')}
-          className={`px-4 py-2.5 rounded-xl font-bold text-xs uppercase tracking-wider transition-all cursor-pointer flex items-center gap-2 whitespace-nowrap ${
+          className={`px-2.5 sm:px-4 py-2.5 min-h-[44px] rounded-xl font-bold text-[11px] sm:text-xs uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-1.5 sm:gap-2 ${
             activeTab === 'montagem'
               ? 'bg-amber-600 text-white shadow-sm'
               : 'text-amber-500 dark:text-amber-400 hover:text-amber-300 hover:bg-amber-500/10'
           }`}
         >
           <Zap className="w-3.5 h-3.5 shrink-0 text-amber-400" />
-          <span>8. MONTAGEM & FAST PICKING</span>
+          <span className="truncate">8. MONTAGEM & FAST PICKING</span>
         </button>
       </div>
 
@@ -1041,12 +1041,12 @@ export default function AjudantePanel({ user, empresa, theme = 'dark' }: Ajudant
 
       {/* TAB CONTENT 4: RETORNO DE ROTA */}
       {activeTab === 'retorno_rota' && (
-        <div className="bg-white dark:bg-[#11151c] border border-slate-200 dark:border-[#222d3a] rounded-2xl p-6 shadow-sm flex flex-col gap-6">
+        <div className="bg-white dark:bg-[#11151c] border border-slate-200 dark:border-[#222d3a] rounded-2xl p-4 sm:p-6 shadow-sm flex flex-col gap-5 sm:gap-6">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-200 dark:border-[#222d3a] pb-4">
             <div>
-              <div className="flex items-center gap-2">
-                <Truck className="w-6 h-6 text-emerald-600 dark:text-emerald-400" />
-                <h3 className="text-lg font-black uppercase tracking-wider text-slate-900 dark:text-white">
+              <div className="flex items-center gap-2 flex-wrap">
+                <Truck className="w-5 h-5 sm:w-6 sm:h-6 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <h3 className="text-base sm:text-lg font-black uppercase tracking-wider text-slate-900 dark:text-white">
                   Retorno de Rota — Operação Ajudante
                 </h3>
                 <span className="bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/30 text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full">
@@ -1060,28 +1060,28 @@ export default function AjudantePanel({ user, empresa, theme = 'dark' }: Ajudant
           </div>
 
           {/* LINK ACCESSIBLE CARD */}
-          <div className="bg-slate-50 dark:bg-[#151b23] border border-emerald-300 dark:border-emerald-500/30 rounded-2xl p-6 md:p-8 flex flex-col md:flex-row items-center justify-between gap-6 shadow-xs relative overflow-hidden">
+          <div className="bg-slate-50 dark:bg-[#151b23] border border-emerald-300 dark:border-emerald-500/30 rounded-2xl p-4 sm:p-6 md:p-8 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-5 shadow-xs relative overflow-hidden">
             <div className="absolute -right-10 -bottom-10 opacity-5 pointer-events-none">
               <Truck className="w-64 h-64 text-emerald-600 dark:text-emerald-400" />
             </div>
 
-            <div className="flex items-start gap-4 z-10">
-              <div className="p-4 bg-emerald-100 dark:bg-emerald-500/10 border border-emerald-300 dark:border-emerald-500/30 rounded-2xl text-emerald-700 dark:text-emerald-400 shrink-0">
-                <ExternalLink className="w-8 h-8" />
+            <div className="flex flex-col sm:flex-row items-start gap-3.5 sm:gap-4 z-10 min-w-0">
+              <div className="w-12 h-12 sm:w-14 sm:h-14 bg-emerald-100 dark:bg-emerald-500/10 border border-emerald-300 dark:border-emerald-500/30 rounded-2xl text-emerald-700 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                <ExternalLink className="w-6 h-6 sm:w-7 sm:h-7" />
               </div>
-              <div className="flex flex-col gap-1">
-                <span className="text-xs font-mono font-bold text-blue-700 dark:text-amber-400 uppercase tracking-widest">
+              <div className="flex flex-col gap-1 min-w-0">
+                <span className="text-[11px] font-mono font-bold text-blue-700 dark:text-amber-400 uppercase tracking-widest">
                   SISTEMA OFICIAL DE RETORNO DE ROTA
                 </span>
-                <h4 className="text-xl font-black text-slate-900 dark:text-white">
+                <h4 className="text-lg sm:text-xl font-black text-slate-900 dark:text-white leading-tight">
                   PLATAFORMA RETORNO DE ROTA DOS VEÍCULOS
                 </h4>
                 <p className="text-xs text-slate-600 dark:text-slate-300 max-w-xl leading-relaxed">
                   Acesse o sistema externo definitivo para registro de chegada, conferência de vasilhames e checklists de prestação de contas de rotas.
                 </p>
-                <div className="mt-3 inline-flex items-center gap-2 text-[11px] font-mono text-slate-700 dark:text-slate-300 bg-white dark:bg-[#0d1117] px-3.5 py-2 rounded-xl border border-slate-200 dark:border-[#222d3a] w-fit shadow-xs">
-                  <span className="text-emerald-600 dark:text-emerald-400 font-bold">URL:</span>
-                  <span className="text-emerald-700 dark:text-emerald-300 underline font-medium">https://armazemguarabira-del.github.io/RETORNO-DE-ROTA/</span>
+                <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px] font-mono text-slate-700 dark:text-slate-300 bg-white dark:bg-[#0d1117] px-3.5 py-2 rounded-xl border border-slate-200 dark:border-[#222d3a] w-full sm:w-fit max-w-full shadow-xs">
+                  <span className="text-emerald-600 dark:text-emerald-400 font-bold shrink-0">URL:</span>
+                  <span className="text-emerald-700 dark:text-emerald-300 underline font-medium break-all">https://armazemguarabira-del.github.io/RETORNO-DE-ROTA/</span>
                 </div>
               </div>
             </div>
@@ -1090,10 +1090,10 @@ export default function AjudantePanel({ user, empresa, theme = 'dark' }: Ajudant
               href="https://armazemguarabira-del.github.io/RETORNO-DE-ROTA/"
               target="_blank"
               rel="noopener noreferrer"
-              className="z-10 py-4 px-6 bg-emerald-600 hover:bg-emerald-500 text-white font-black text-sm uppercase tracking-wider rounded-xl cursor-pointer transition-all shadow-md flex items-center gap-3 shrink-0 hover:scale-105"
+              className="z-10 py-3.5 px-5 min-h-[44px] w-full md:w-auto bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs sm:text-sm uppercase tracking-wider rounded-xl cursor-pointer transition-all shadow-md flex items-center justify-center gap-2.5 text-center shrink-0 hover:scale-[1.02]"
             >
               <span>ACESSAR PLATAFORMA DE RETORNO DE ROTA</span>
-              <ExternalLink className="w-5 h-5" />
+              <ExternalLink className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
             </a>
           </div>
         </div>

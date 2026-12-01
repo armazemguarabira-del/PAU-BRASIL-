@@ -189,21 +189,21 @@ const EmpilhadorPreOperationChecklist = React.memo(function EmpilhadorPreOperati
   };
 
   return (
-    <div className="g-card p-6 md:p-8 flex flex-col gap-5 border border-slate-200 dark:border-[#f5a623]/20 bg-white dark:bg-[#11151c]/90 shadow-lg max-w-2xl mx-auto w-full rounded-2xl">
-      <div className="w-12 h-12 mx-auto rounded-lg bg-emerald-600 flex items-center justify-center text-white shadow-sm mb-1">
-        <Check className="w-7 h-7 stroke-[3]" />
+    <div className="g-card p-4 sm:p-6 md:p-8 flex flex-col gap-4 sm:gap-5 border border-slate-200 dark:border-[#f5a623]/20 bg-white dark:bg-[#11151c]/90 shadow-lg max-w-2xl mx-auto w-full rounded-2xl">
+      <div className="w-12 h-12 mx-auto rounded-xl bg-emerald-600 flex items-center justify-center text-white shadow-sm mb-1 shrink-0">
+        <Check className="w-6 h-6 stroke-[3]" />
       </div>
 
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 dark:border-[#222d3a] pb-3">
-        <h3 className="font-sans font-black text-sm tracking-wide text-blue-600 dark:text-[#f5a623] uppercase flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4 text-blue-600 dark:text-amber-400" /> CHECKLIST PRÉ-OPERAÇÃO EMPILHADEIRA
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 border-b border-slate-200 dark:border-[#222d3a] pb-3">
+        <h3 className="font-sans font-black text-xs sm:text-sm tracking-wide text-blue-600 dark:text-[#f5a623] uppercase flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 shrink-0 text-blue-600 dark:text-amber-400" /> CHECKLIST PRÉ-OPERAÇÃO EMPILHADEIRA
         </h3>
         <div className="flex items-center gap-1.5 text-[10px] text-emerald-700 dark:text-[#22c55e] font-bold uppercase tracking-wider bg-emerald-50 dark:bg-[#22c55e]/5 px-3 py-1 rounded-full border border-emerald-200 dark:border-[#22c55e]/15 self-start sm:self-auto">
-          <span className="relative flex h-2 w-2">
+          <span className="relative flex h-2 w-2 shrink-0">
             <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
             <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
           </span>
-          OPERADOR: {operatorName}
+          <span className="truncate">OPERADOR: {operatorName}</span>
         </div>
       </div>
 
@@ -211,25 +211,25 @@ const EmpilhadorPreOperationChecklist = React.memo(function EmpilhadorPreOperati
         Por normas de segurança DPO Ambev, confirme cada item do checklist antes de liberar o quadro de tarefas de EFC, EFD e TMR.
       </p>
 
-      <div className="flex flex-col gap-3 w-full mt-2">
+      <div className="flex flex-col gap-2.5 sm:gap-3 w-full mt-1 sm:mt-2">
         {items.map(item => (
           <div 
             key={item.id}
             onClick={() => handleToggle(item.id)}
-            className={`p-3.5 rounded-xl border flex items-start gap-4 cursor-pointer transition-all ${
+            className={`p-3 sm:p-3.5 rounded-xl border flex items-start gap-3 sm:gap-4 min-h-[52px] cursor-pointer transition-all ${
               item.checked 
                 ? 'bg-emerald-50/70 border-emerald-300 dark:bg-[#22c55e]/5 dark:border-[#22c55e]/30' 
                 : 'bg-slate-50/70 border-slate-200 hover:bg-slate-100/80 dark:bg-[#151b23] dark:border-[#222d3a] dark:hover:bg-[#1a2030]'
             }`}
           >
-            <div className={`w-5 h-5 rounded-full border-2 flex items-center justify-center font-bold text-xs mt-0.5 transition-colors ${
+            <div className={`w-6 h-6 shrink-0 rounded-full border-2 flex items-center justify-center font-bold text-xs mt-0.5 transition-colors ${
               item.checked 
                 ? 'bg-emerald-500 border-emerald-500 text-white' 
                 : 'border-slate-300 text-transparent dark:border-[#243040]'
             }`}>
               {item.checked ? '✓' : ''}
             </div>
-            <div>
+            <div className="min-w-0 flex-1">
               <h4 className="text-xs font-bold text-slate-900 dark:text-white leading-tight">{item.label}</h4>
               <p className="text-[11px] text-slate-500 dark:text-[#6a7d92] mt-1 leading-relaxed">{item.desc}</p>
             </div>
@@ -1443,99 +1443,115 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
           <OperationalCollaboratorPnpBanner user={user} theme={theme} />
 
           {/* ACTIVE OPERATOR USER BADGE & PRODUCTIVITY KPI HEADER */}
-          <div className="g-card p-5 border-l-4 border-l-amber-500 bg-[#11151c]">
-            <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 border-b border-[#222d3a] pb-4">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-400 font-bold text-lg">
+          <div className="g-card p-4 sm:p-5 border-l-4 border-l-amber-500 bg-[#11151c]">
+            <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-3.5 border-b border-[#222d3a] pb-4">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-11 h-11 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-400 font-bold text-lg shrink-0">
                   🚜
                 </div>
-                <div>
+                <div className="min-w-0">
                   <span className="text-[10px] font-bold text-amber-400 uppercase tracking-widest block">OPERADOR LOGADO NA PLATAFORMA</span>
-                  <h3 className="text-base font-black text-white flex items-center gap-2">
-                    {user.nome || operatorName}
-                    <span className="text-[9px] bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 px-2 py-0.5 rounded-full font-mono">
+                  <h3 className="text-sm sm:text-base font-black text-white flex items-center gap-2 flex-wrap">
+                    <span className="truncate">{user.nome || operatorName}</span>
+                    <span className="text-[9px] bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 px-2 py-0.5 rounded-full font-mono shrink-0">
                       ● Ativo
                     </span>
                   </h3>
                 </div>
               </div>
 
-              <div className="flex flex-col items-start md:items-end gap-1">
-                <div className="flex items-center gap-2">
+              <div className="flex flex-col items-start md:items-end gap-1.5 w-full md:w-auto">
+                <div className="flex items-center gap-2 flex-wrap">
                   <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Atribuição Automática</span>
                   <button
                     type="button"
                     onClick={handleRedoChecklist}
-                    className="text-[10px] text-slate-400 hover:text-amber-300 font-bold bg-[#151b23] border border-[#222d3a] hover:border-amber-500/40 px-2 py-0.5 rounded cursor-pointer transition-all"
+                    className="text-[10px] text-slate-300 hover:text-amber-300 font-bold bg-[#151b23] border border-[#222d3a] hover:border-amber-500/40 px-2.5 py-1 rounded-lg cursor-pointer transition-all"
                     title="Refazer checagem do checklist pré-operação"
                   >
                     ✓ Checklist Ativo (Refazer)
                   </button>
                 </div>
-                <span className="text-xs font-semibold text-slate-300">
+                <span className="text-[11px] sm:text-xs font-semibold text-slate-300">
                   Todas as inicializações e conclusões serão registradas em seu nome.
                 </span>
               </div>
             </div>
 
             {/* PRODUCTIVITY CARDS */}
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mt-4">
-              <div className="p-3 bg-[#151b23] border border-[#222d3a] rounded-xl">
-                <div className="flex items-center justify-between text-slate-400 mb-1">
-                  <span className="text-[9px] font-bold uppercase tracking-wider">Tempo Médio / Op</span>
-                  <Clock className="w-3.5 h-3.5 text-amber-400" />
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5 sm:gap-3 mt-4">
+              <div className="p-3 bg-[#151b23] border border-[#222d3a] rounded-xl flex flex-col justify-between">
+                <div className="flex items-center justify-between gap-2 text-slate-400 mb-1.5">
+                  <span className="text-[9px] font-bold uppercase tracking-wider leading-tight">Tempo Médio / Op</span>
+                  <span className="w-7 h-7 rounded-lg bg-amber-500/10 flex items-center justify-center shrink-0">
+                    <Clock className="w-3.5 h-3.5 text-amber-400" />
+                  </span>
                 </div>
-                <span className="text-xl font-black text-amber-400 block">{avgOperationDuration} min</span>
-                <span className="text-[9px] text-slate-400">Duração média por demanda</span>
+                <div>
+                  <span className="text-lg sm:text-xl font-black text-amber-400 block">{avgOperationDuration} min</span>
+                  <span className="text-[9px] text-slate-400">Duração média por demanda</span>
+                </div>
               </div>
 
-              <div className="p-3 bg-[#151b23] border border-[#222d3a] rounded-xl">
-                <div className="flex items-center justify-between text-slate-400 mb-1">
-                  <span className="text-[9px] font-bold uppercase tracking-wider">Ressuprimento Picking</span>
-                  <Package className="w-3.5 h-3.5 text-emerald-400" />
+              <div className="p-3 bg-[#151b23] border border-[#222d3a] rounded-xl flex flex-col justify-between">
+                <div className="flex items-center justify-between gap-2 text-slate-400 mb-1.5">
+                  <span className="text-[9px] font-bold uppercase tracking-wider leading-tight">Ressuprimento Picking</span>
+                  <span className="w-7 h-7 rounded-lg bg-emerald-500/10 flex items-center justify-center shrink-0">
+                    <Package className="w-3.5 h-3.5 text-emerald-400" />
+                  </span>
                 </div>
-                <span className="text-xl font-black text-emerald-400 block">{totalHectolitersPicking} HL</span>
-                <span className="text-[9px] text-slate-400">{totalPalletsPicking} paletes no picking</span>
+                <div>
+                  <span className="text-lg sm:text-xl font-black text-emerald-400 block">{totalHectolitersPicking} HL</span>
+                  <span className="text-[9px] text-slate-400">{totalPalletsPicking} paletes no picking</span>
+                </div>
               </div>
 
-              <div className="p-3 bg-[#151b23] border border-[#222d3a] rounded-xl">
-                <div className="flex items-center justify-between text-slate-400 mb-1">
-                  <span className="text-[9px] font-bold uppercase tracking-wider">Realocações FEFO</span>
-                  <AlertTriangle className="w-3.5 h-3.5 text-red-400" />
+              <div className="p-3 bg-[#151b23] border border-[#222d3a] rounded-xl flex flex-col justify-between">
+                <div className="flex items-center justify-between gap-2 text-slate-400 mb-1.5">
+                  <span className="text-[9px] font-bold uppercase tracking-wider leading-tight">Realocações FEFO</span>
+                  <span className="w-7 h-7 rounded-lg bg-red-500/10 flex items-center justify-center shrink-0">
+                    <AlertTriangle className="w-3.5 h-3.5 text-red-400" />
+                  </span>
                 </div>
-                <span className="text-xl font-black text-red-400 block">{myCompletedFefo.length} concluídas</span>
-                <span className="text-[9px] text-slate-400">{myAssignedFefo.filter(t => t.status !== 'done').length} pendentes</span>
+                <div>
+                  <span className="text-lg sm:text-xl font-black text-red-400 block">{myCompletedFefo.length} concluídas</span>
+                  <span className="text-[9px] text-slate-400">{myAssignedFefo.filter(t => t.status !== 'done').length} pendentes</span>
+                </div>
               </div>
 
-              <div className="p-3 bg-[#151b23] border border-[#222d3a] rounded-xl">
-                <div className="flex items-center justify-between text-slate-400 mb-1">
-                  <span className="text-[9px] font-bold uppercase tracking-wider">Demanda TMR</span>
-                  <Layers className="w-3.5 h-3.5 text-purple-400" />
+              <div className="p-3 bg-[#151b23] border border-[#222d3a] rounded-xl flex flex-col justify-between">
+                <div className="flex items-center justify-between gap-2 text-slate-400 mb-1.5">
+                  <span className="text-[9px] font-bold uppercase tracking-wider leading-tight">Demanda TMR</span>
+                  <span className="w-7 h-7 rounded-lg bg-purple-500/10 flex items-center justify-center shrink-0">
+                    <Layers className="w-3.5 h-3.5 text-purple-400" />
+                  </span>
                 </div>
-                <span className="text-xl font-black text-purple-400 block">{myCompletedTmr.length} concluídas</span>
-                <span className="text-[9px] text-slate-400">
-                  {myAssignedTmr.filter(t => t.status !== 'done').length} pendentes · Carretas & Recargas
-                </span>
+                <div>
+                  <span className="text-lg sm:text-xl font-black text-purple-400 block">{myCompletedTmr.length} concluídas</span>
+                  <span className="text-[9px] text-slate-400">
+                    {myAssignedTmr.filter(t => t.status !== 'done').length} pendentes · Carretas & Recargas
+                  </span>
+                </div>
               </div>
             </div>
           </div>
 
           {/* QUADRO DE DEMANDAS TABS */}
-          <div className="g-card p-6 flex flex-col gap-5">
+          <div className="g-card p-3.5 sm:p-6 flex flex-col gap-4 sm:gap-5">
             <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-3 border-b border-[#222d3a] pb-4">
               <div>
                 <h4 className="font-sans font-bold text-xs uppercase tracking-wider text-[#f5a623] flex items-center gap-2">
-                  <Activity className="w-4 h-4 text-amber-400" /> QUADRO DE DEMANDAS DO DIA DOS EMPILHADORES
+                  <Activity className="w-4 h-4 text-amber-400 shrink-0" /> QUADRO DE DEMANDAS DO DIA DOS EMPILHADORES
                 </h4>
-                <p className="text-[10px] text-slate-400 font-medium">
+                <p className="text-[10px] text-slate-400 font-medium mt-1">
                   Ciclo Operacional Ativo: TMR (Carretas & Recargas) ➔ Ressuprimento (R&R) ➔ Realocação FEFO ➔ Histórico Consolidado
                 </p>
               </div>
 
               {/* TMR PRODUTIVIDADE OPERADORES HEADER BADGE (SUBSTITUI INICIAR/ENCERRAR JORNADA) */}
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="px-3 py-1.5 rounded-lg bg-[#151b23] border border-purple-500/30 text-[11px] font-bold text-slate-300 flex items-center gap-2">
-                  <Clock className="w-3.5 h-3.5 text-purple-400" />
+              <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
+                <div className="px-3 py-2 rounded-xl bg-[#151b23] border border-purple-500/30 text-[11px] font-bold text-slate-300 flex items-center gap-2 w-full md:w-auto justify-center md:justify-start">
+                  <Clock className="w-3.5 h-3.5 text-purple-400 shrink-0" />
                   <span>
                     TMR Produtividade Operadores · Meta Média:{' '}
                     <strong className="text-amber-400 font-mono">≤ {TMR_CARRETA_META_LABEL} / carreta</strong>
@@ -1548,7 +1564,7 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 bg-[#151b23] border border-[#222d3a] p-2 rounded-xl w-full">
               <button
                 onClick={() => setDemandTab('tmr')}
-                className={`px-3 py-2.5 rounded-lg font-sans font-bold text-xs uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                className={`px-2.5 sm:px-3 py-2.5 min-h-[44px] rounded-lg font-sans font-bold text-[11px] sm:text-xs uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
                   demandTab === 'tmr'
                     ? 'bg-purple-600 text-white font-black shadow'
                     : 'text-slate-400 hover:text-white bg-transparent'
@@ -1563,7 +1579,7 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
 
               <button
                 onClick={() => setDemandTab('rr')}
-                className={`px-3 py-2.5 rounded-lg font-sans font-bold text-xs uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                className={`px-2.5 sm:px-3 py-2.5 min-h-[44px] rounded-lg font-sans font-bold text-[11px] sm:text-xs uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
                   demandTab === 'rr'
                     ? 'bg-emerald-600 text-white font-black shadow'
                     : 'text-slate-400 hover:text-white bg-transparent'
@@ -1578,7 +1594,7 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
 
               <button
                 onClick={() => setDemandTab('realocacao_dedo')}
-                className={`px-3 py-2.5 rounded-lg font-sans font-bold text-xs uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                className={`px-2.5 sm:px-3 py-2.5 min-h-[44px] rounded-lg font-sans font-bold text-[11px] sm:text-xs uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
                   demandTab === 'realocacao_dedo'
                     ? 'bg-red-600 text-white font-black shadow'
                     : 'text-slate-400 hover:text-white bg-transparent'
@@ -1593,7 +1609,7 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
 
               <button
                 onClick={() => setDemandTab('historico')}
-                className={`px-3 py-2.5 rounded-lg font-sans font-bold text-xs uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                className={`px-2.5 sm:px-3 py-2.5 min-h-[44px] rounded-lg font-sans font-bold text-[11px] sm:text-xs uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
                   demandTab === 'historico'
                     ? 'bg-cyan-600 text-white font-black shadow'
                     : 'text-slate-400 hover:text-white bg-transparent'
@@ -1645,28 +1661,28 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
                           type="button"
                           disabled={activeTmrTimer.status !== 'idle'}
                           onClick={() => setSelectedTipoProcesso('Carregamento')}
-                          className={`px-3 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 border transition-all ${
+                          className={`px-2 sm:px-3 py-2.5 min-h-[44px] rounded-xl text-[11px] sm:text-xs font-black uppercase tracking-wider flex items-center justify-center gap-1.5 sm:gap-2 border transition-all ${
                             (activeTmrTimer.status === 'idle' ? selectedTipoProcesso : activeTmrTimer.tipoProcesso) === 'Carregamento'
                               ? 'bg-amber-500 text-slate-950 border-amber-300 shadow'
                               : 'bg-[#151b23] text-slate-300 border-[#222d3a] hover:border-amber-500/40'
                           } ${activeTmrTimer.status !== 'idle' ? 'opacity-80 cursor-not-allowed' : 'cursor-pointer'}`}
                         >
-                          <Truck className="w-4 h-4" />
-                          <span>Carregamento</span>
+                          <Truck className="w-4 h-4 shrink-0" />
+                          <span className="truncate">Carregamento</span>
                         </button>
 
                         <button
                           type="button"
                           disabled={activeTmrTimer.status !== 'idle'}
                           onClick={() => setSelectedTipoProcesso('Descarregamento')}
-                          className={`px-3 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 border transition-all ${
+                          className={`px-2 sm:px-3 py-2.5 min-h-[44px] rounded-xl text-[11px] sm:text-xs font-black uppercase tracking-wider flex items-center justify-center gap-1.5 sm:gap-2 border transition-all ${
                             (activeTmrTimer.status === 'idle' ? selectedTipoProcesso : activeTmrTimer.tipoProcesso) === 'Descarregamento'
                               ? 'bg-sky-500 text-slate-950 border-sky-300 shadow'
                               : 'bg-[#151b23] text-slate-300 border-[#222d3a] hover:border-sky-500/40'
                           } ${activeTmrTimer.status !== 'idle' ? 'opacity-80 cursor-not-allowed' : 'cursor-pointer'}`}
                         >
-                          <Truck className="w-4 h-4" />
-                          <span>Descarregamento</span>
+                          <Truck className="w-4 h-4 shrink-0" />
+                          <span className="truncate">Descarregamento</span>
                         </button>
                       </div>
                     </div>
@@ -1681,16 +1697,16 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
                         value={activeTmrTimer.status === 'idle' ? carretaPlacaInput : activeTmrTimer.carreta}
                         onChange={e => setCarretaPlacaInput(e.target.value.toUpperCase())}
                         placeholder="Ex: RLT5J54 ou CARRETA 01"
-                        className="w-full px-3 py-2.5 rounded-xl bg-[#151b23] border border-[#222d3a] focus:border-amber-500 text-xs font-mono font-bold text-white uppercase outline-none disabled:opacity-75"
+                        className="w-full px-3 py-2.5 min-h-[44px] rounded-xl bg-[#151b23] border border-[#222d3a] focus:border-amber-500 text-xs font-mono font-bold text-white uppercase outline-none disabled:opacity-75"
                       />
                     </div>
                   </div>
 
                   {/* Relógios e Botões */}
                   <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pt-3 border-t border-[#222d3a]">
-                    <div className="flex items-start sm:items-center gap-3">
+                    <div className="flex items-start sm:items-center gap-3 min-w-0">
                       <div
-                        className={`p-3 rounded-xl border shrink-0 ${
+                        className={`w-11 h-11 rounded-xl border shrink-0 flex items-center justify-center ${
                           activeTmrTimer.status === 'running'
                             ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-400'
                             : activeTmrTimer.status === 'paused'
@@ -1698,10 +1714,10 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
                             : 'bg-[#151b23] border-[#222d3a] text-slate-400'
                         }`}
                       >
-                        <Clock className="w-6 h-6" />
+                        <Clock className="w-5 h-5" />
                       </div>
 
-                      <div>
+                      <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="text-[10px] font-black uppercase tracking-widest text-slate-400">
                             Cronômetro TMR Carretas
@@ -1727,12 +1743,12 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
                           )}
                         </div>
 
-                        <div className="flex items-baseline gap-4 mt-1 flex-wrap">
+                        <div className="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-baseline gap-2.5 sm:gap-4 mt-2">
                           <div className="flex items-baseline gap-1.5">
                             <span className="text-[10px] font-bold uppercase text-slate-400">Sessão:</span>
                             <span
                               data-testid="tmr-session-clock"
-                              className={`font-mono text-2xl sm:text-3xl font-black tracking-wider ${
+                              className={`font-mono text-xl sm:text-3xl font-black tracking-wider ${
                                 activeTmrTimer.status === 'running'
                                   ? 'text-emerald-400'
                                   : activeTmrTimer.status === 'paused'
@@ -1744,10 +1760,10 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
                             </span>
                           </div>
 
-                          <div className="flex items-baseline gap-1.5 pl-3 border-l border-[#222d3a]">
-                            <span className="text-[10px] font-bold uppercase text-slate-400">Média Hoje:</span>
+                          <div className="flex items-baseline gap-1.5 sm:pl-3 sm:border-l sm:border-[#222d3a] flex-wrap">
+                            <span className="text-[10px] font-bold uppercase text-slate-400">Média:</span>
                             <span
-                              className={`font-mono text-base font-black ${
+                              className={`font-mono text-sm sm:text-base font-black ${
                                 todayTmrGoalEval.carretasCount === 0
                                   ? 'text-slate-400'
                                   : todayTmrGoalEval.atingiuMeta
@@ -1758,11 +1774,11 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
                               {todayTmrGoalEval.carretasCount > 0 ? todayTmrGoalEval.avgFormattedHHMM : '--:--'} / {TMR_CARRETA_META_LABEL}
                             </span>
                             <span className="text-[10px] font-mono text-slate-400">
-                              ({todayTmrGoalEval.carretasCount} {todayTmrGoalEval.carretasCount === 1 ? 'carreta' : 'carretas'})
+                              ({todayTmrGoalEval.carretasCount})
                             </span>
                           </div>
 
-                          <div className="flex items-baseline gap-2 pl-3 border-l border-[#222d3a] text-[10px] font-mono text-slate-300">
+                          <div className="col-span-2 sm:col-span-1 flex items-baseline gap-2 sm:pl-3 sm:border-l sm:border-[#222d3a] text-[10px] font-mono text-slate-300 flex-wrap">
                             <span>
                               Carreg.: <strong className="text-amber-400">{todayTmrGoalEval.carregamentoCount}</strong>
                               {todayTmrGoalEval.carregamentoCount > 0 && ` (${todayTmrGoalEval.carregamentoAvgFormattedHHMM})`}
@@ -1775,7 +1791,7 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
                           </div>
 
                           {((todayTmrDayStats?.totalPausedSeconds || 0) > 0 || currentTmrPausedSec > 0) && (
-                            <div className="flex items-baseline gap-1.5 pl-3 border-l border-[#222d3a]">
+                            <div className="flex items-baseline gap-1.5 sm:pl-3 sm:border-l sm:border-[#222d3a]">
                               <span className="text-[10px] font-bold uppercase text-slate-400">Pausa:</span>
                               <span className="font-mono text-xs font-bold text-amber-400">
                                 {formatSecondsToClock(
@@ -1789,7 +1805,7 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
                         </div>
 
                         {activeTmrTimer.status !== 'idle' && (
-                          <p className="text-[11px] text-slate-400 mt-1">
+                          <p className="text-[11px] text-slate-400 mt-1.5">
                             Início: <strong className="font-mono text-slate-200">{activeTmrTimer.sessionStartTimeStr}</strong>
                             {activeTmrTimer.carreta && (
                               <>
@@ -1802,13 +1818,13 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
                     </div>
 
                     {/* Botões: Iniciar/Finalizar Processo e Pausa/Retomar Processo */}
-                    <div className="flex flex-wrap items-center gap-3 shrink-0">
+                    <div className="grid grid-cols-2 sm:flex sm:items-center gap-2.5 sm:gap-3 w-full lg:w-auto shrink-0">
                       <button
                         type="button"
                         onClick={() =>
                           setPendingTmrConfirm(activeTmrTimer.status === 'idle' ? 'start' : 'finish')
                         }
-                        className={`px-5 py-3 rounded-xl font-black text-xs uppercase tracking-wider flex items-center gap-2 cursor-pointer transition-all shadow-md ${
+                        className={`px-3 sm:px-5 py-3 min-h-[44px] rounded-xl font-black text-[11px] sm:text-xs uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer transition-all shadow-md ${
                           activeTmrTimer.status === 'idle'
                             ? 'bg-emerald-600 hover:bg-emerald-500 text-white border border-emerald-400/50'
                             : 'bg-rose-600 hover:bg-rose-500 text-white border border-rose-400/50'
@@ -1816,12 +1832,12 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
                       >
                         {activeTmrTimer.status === 'idle' ? (
                           <>
-                            <Play className="w-4 h-4 fill-current" />
+                            <Play className="w-4 h-4 fill-current shrink-0" />
                             <span>Iniciar Processo</span>
                           </>
                         ) : (
                           <>
-                            <Square className="w-4 h-4 fill-current" />
+                            <Square className="w-4 h-4 fill-current shrink-0" />
                             <span>Finalizar Processo</span>
                           </>
                         )}
@@ -1835,12 +1851,12 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
                         }
                         title={
                           activeTmrTimer.status === 'idle'
-                            ? 'Inicie o processo primeiro para utilizar a pausa'
+                            ? 'Inicie a processo primeiro para utilizar a pausa'
                             : activeTmrTimer.status === 'paused'
                             ? 'Retomar cronômetro TMR do processo atual'
                             : 'Pausar cronômetro TMR para cumprir outras demandas sem afetar a média'
                         }
-                        className={`px-5 py-3 rounded-xl font-black text-xs uppercase tracking-wider flex items-center gap-2 transition-all shadow-md ${
+                        className={`px-3 sm:px-5 py-3 min-h-[44px] rounded-xl font-black text-[11px] sm:text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition-all shadow-md ${
                           activeTmrTimer.status === 'idle'
                             ? 'bg-[#151b23] text-slate-500 border border-[#222d3a] opacity-60 cursor-not-allowed shadow-none'
                             : activeTmrTimer.status === 'paused'
@@ -1850,12 +1866,12 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
                       >
                         {activeTmrTimer.status === 'paused' ? (
                           <>
-                            <Play className="w-4 h-4 fill-current" />
+                            <Play className="w-4 h-4 fill-current shrink-0" />
                             <span>Retomar Processo</span>
                           </>
                         ) : (
                           <>
-                            <Pause className="w-4 h-4 fill-current" />
+                            <Pause className="w-4 h-4 fill-current shrink-0" />
                             <span>Pausa</span>
                           </>
                         )}
@@ -1871,26 +1887,26 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
                   )}
                 </div>
 
-                <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-3 bg-[#0d1218] p-3 rounded-xl border border-purple-500/30">
-                  <div className="flex items-center gap-2 flex-wrap">
+                <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-2.5 bg-[#0d1218] p-2.5 sm:p-3 rounded-xl border border-purple-500/30">
+                  <div className="grid grid-cols-2 sm:flex items-center gap-2 w-full md:w-auto">
                     <button
                       onClick={() => setTmrHistoryView(false)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-bold uppercase transition-all cursor-pointer flex items-center gap-1.5 ${
+                      className={`px-2.5 sm:px-3 py-2 min-h-[40px] rounded-lg text-[11px] sm:text-xs font-bold uppercase transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
                         !tmrHistoryView ? 'bg-purple-600 text-white font-black shadow-md' : 'text-slate-400 hover:text-white bg-slate-900/60'
                       }`}
                     >
-                      <Layers className="w-3.5 h-3.5" />
-                      <span>Demandas Ativas ({myAssignedTmr.filter(t => t.status !== 'done').length})</span>
+                      <Layers className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">Ativas ({myAssignedTmr.filter(t => t.status !== 'done').length})</span>
                     </button>
 
                     <button
                       onClick={() => setTmrHistoryView(true)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-bold uppercase transition-all cursor-pointer flex items-center gap-1.5 ${
+                      className={`px-2.5 sm:px-3 py-2 min-h-[40px] rounded-lg text-[11px] sm:text-xs font-bold uppercase transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
                         tmrHistoryView ? 'bg-cyan-600 text-white font-black shadow-md' : 'text-slate-400 hover:text-white bg-slate-900/60'
                       }`}
                     >
-                      <History className="w-3.5 h-3.5" />
-                      <span>Histórico Concluído ({myCompletedTmr.length})</span>
+                      <History className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">Histórico ({myCompletedTmr.length})</span>
                     </button>
                   </div>
 
@@ -1903,10 +1919,10 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
                     <button
                       type="button"
                       onClick={() => setShowImportTmrModal(true)}
-                      className="px-3.5 py-1.5 rounded-lg text-xs font-black uppercase transition-all cursor-pointer flex items-center gap-1.5 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white shadow-md active:scale-95"
+                      className="w-full sm:w-auto px-3.5 py-2 min-h-[40px] rounded-lg text-xs font-black uppercase transition-all cursor-pointer flex items-center justify-center gap-1.5 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white shadow-md active:scale-95"
                       title="Importar arquivo JSON de Histórico TMR Concluídos"
                     >
-                      <FileCode className="w-3.5 h-3.5" />
+                      <FileCode className="w-3.5 h-3.5 shrink-0" />
                       <span>Importar JSON</span>
                     </button>
                   </div>
@@ -2150,26 +2166,26 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
             )}
             {demandTab === 'rr' && (
               <div className="flex flex-col gap-4">
-                <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 bg-[#0d1218] p-2.5 rounded-xl border border-emerald-500/30">
-                  <div className="flex items-center gap-2 flex-wrap">
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 bg-[#0d1218] p-2.5 sm:p-3 rounded-xl border border-emerald-500/30">
+                  <div className="grid grid-cols-2 sm:flex items-center gap-2 w-full sm:w-auto">
                     <button
                       onClick={() => setRrHistoryView(false)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-bold uppercase transition-all cursor-pointer flex items-center gap-1.5 ${
+                      className={`px-2.5 sm:px-3 py-2 min-h-[40px] rounded-lg text-[11px] sm:text-xs font-bold uppercase transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
                         !rrHistoryView ? 'bg-emerald-600 text-white font-black' : 'text-slate-400 hover:text-white bg-slate-900/60'
                       }`}
                     >
-                      <Package className="w-3.5 h-3.5" />
-                      <span>Ordens de Ressuprimento Ativas ({myAssignedTasks.filter(t => t.status !== 'done').length})</span>
+                      <Package className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">Ativas ({myAssignedTasks.filter(t => t.status !== 'done').length})</span>
                     </button>
 
                     <button
                       onClick={() => setRrHistoryView(true)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-bold uppercase transition-all cursor-pointer flex items-center gap-1.5 ${
+                      className={`px-2.5 sm:px-3 py-2 min-h-[40px] rounded-lg text-[11px] sm:text-xs font-bold uppercase transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
                         rrHistoryView ? 'bg-cyan-600 text-white font-black' : 'text-slate-400 hover:text-white bg-slate-900/60'
                       }`}
                     >
-                      <History className="w-3.5 h-3.5" />
-                      <span>Histórico Ressuprimento ({myCompletedPicking.length})</span>
+                      <History className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">Histórico ({myCompletedPicking.length})</span>
                     </button>
                   </div>
 
@@ -2177,14 +2193,14 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
                     {/* BOTAO IMPORTAR JSON R/R */}
                     <button
                       onClick={() => setShowImportRrModal(true)}
-                      className="flex items-center gap-1.5 px-3 py-1.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white rounded-xl text-xs font-black transition-all cursor-pointer shadow-md uppercase tracking-wider"
+                      className="flex items-center justify-center gap-1.5 px-3 py-2 min-h-[40px] bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white rounded-xl text-xs font-black transition-all cursor-pointer shadow-md uppercase tracking-wider"
                       title="Importar arquivo JSON para alimentar o histórico de Ressuprimento R&R Concluído"
                     >
-                      <FileCode className="w-3.5 h-3.5" />
+                      <FileCode className="w-3.5 h-3.5 shrink-0" />
                       <span>Importar JSON R/R</span>
                     </button>
 
-                    <span className="text-[10px] text-emerald-400 font-mono font-bold">
+                    <span className="text-[10px] text-emerald-400 font-mono font-bold shrink-0">
                       Meta SLA: ≤ 5 min/pl
                     </span>
                   </div>
@@ -2200,21 +2216,21 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
                       myAssignedTasks.filter(t => t.status !== 'done').map(t => (
                         <div 
                           key={`rr_${t.id}`} 
-                          className={`p-4 bg-[#11151c] border rounded-xl flex flex-col gap-3 transition-all ${
+                          className={`p-3.5 sm:p-4 bg-[#11151c] border rounded-xl flex flex-col gap-3 transition-all ${
                             t.status === 'in_progress'
                               ? 'border-blue-500/50 bg-blue-950/20 shadow-md'
                               : 'border-[#1c2530]'
                           }`}
                         >
-                          <div className="flex items-center justify-between gap-4">
-                            <div>
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                            <div className="min-w-0">
                               <span className="text-[10px] font-mono text-amber-400 font-bold block mb-1">SKU: {t.codigo}</span>
                               <h5 className="text-xs font-bold text-white leading-tight">{t.descricao}</h5>
                               <span className="text-[10px] text-slate-400 block mt-1">Despachado por: {t.conferente}</span>
                             </div>
 
-                            <div className="flex items-center gap-4">
-                              <div className="text-right">
+                            <div className="flex items-center justify-between sm:justify-end gap-4 pt-2 sm:pt-0 border-t sm:border-t-0 border-[#1c2530] shrink-0">
+                              <div className="text-left sm:text-right">
                                 <span className="text-xl font-black text-amber-400">{t.quantidade}</span>
                                 <span className="block text-[8px] uppercase font-bold text-slate-400">Palete</span>
                               </div>
@@ -2222,18 +2238,18 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
                               {t.status === 'pending' && (
                                 <button
                                   onClick={() => handleStartPickingTask(t)}
-                                  className="py-2 px-3.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs uppercase tracking-wider rounded-lg cursor-pointer shadow"
+                                  className="py-2 px-4 min-h-[40px] bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs uppercase tracking-wider rounded-lg cursor-pointer shadow flex items-center justify-center gap-1.5"
                                 >
-                                  <Play className="w-3.5 h-3.5 inline mr-1" /> Iniciar
+                                  <Play className="w-3.5 h-3.5 shrink-0" /> Iniciar
                                 </button>
                               )}
 
                               {t.status === 'in_progress' && (
                                 <button
                                   onClick={() => handleFinishPickingTask(t)}
-                                  className="py-2 px-3.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs uppercase tracking-wider rounded-lg cursor-pointer shadow"
+                                  className="py-2 px-4 min-h-[40px] bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs uppercase tracking-wider rounded-lg cursor-pointer shadow flex items-center justify-center gap-1.5"
                                 >
-                                  <CheckCircle2 className="w-3.5 h-3.5 inline mr-1" /> Concluir
+                                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" /> Concluir
                                 </button>
                               )}
                             </div>
@@ -2332,38 +2348,38 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
             {/* ABA 4: REALOCAÇÃO DE DEDO (FEFO) */}
             {demandTab === 'realocacao_dedo' && (
               <div className="flex flex-col gap-4">
-                <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-3 bg-[#0d1218] p-3 rounded-xl border border-red-500/30">
-                  <div className="flex items-center gap-2 flex-wrap">
+                <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-2.5 bg-[#0d1218] p-2.5 sm:p-3 rounded-xl border border-red-500/30">
+                  <div className="grid grid-cols-2 sm:flex items-center gap-2 w-full md:w-auto">
                     <button
                       onClick={() => setFefoHistoryView(false)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-bold uppercase transition-all cursor-pointer flex items-center gap-1.5 ${
+                      className={`px-2.5 sm:px-3 py-2 min-h-[40px] rounded-lg text-[11px] sm:text-xs font-bold uppercase transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
                         !fefoHistoryView ? 'bg-red-600 text-white font-black' : 'text-slate-400 hover:text-white bg-slate-900/60'
                       }`}
                     >
-                      <AlertTriangle className="w-3.5 h-3.5 text-amber-300" />
-                      <span>Realocações Ativas ({myAssignedFefo.filter(t => t.status !== 'done').length})</span>
+                      <AlertTriangle className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                      <span className="truncate">Ativas ({myAssignedFefo.filter(t => t.status !== 'done').length})</span>
                     </button>
 
                     <button
                       onClick={() => setFefoHistoryView(true)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-bold uppercase transition-all cursor-pointer flex items-center gap-1.5 ${
+                      className={`px-2.5 sm:px-3 py-2 min-h-[40px] rounded-lg text-[11px] sm:text-xs font-bold uppercase transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
                         fefoHistoryView ? 'bg-cyan-600 text-white font-black' : 'text-slate-400 hover:text-white bg-slate-900/60'
                       }`}
                     >
-                      <History className="w-3.5 h-3.5" />
-                      <span>Histórico Realocação Dedo ({myCompletedFefo.length})</span>
+                      <History className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">Histórico ({myCompletedFefo.length})</span>
                     </button>
                   </div>
 
-                  <div className="flex items-center gap-2 flex-wrap">
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-2 w-full md:w-auto">
                     <button
                       onClick={handleConcluirTodosFefoRonildoMarivaldo}
-                      className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black uppercase rounded-lg shadow cursor-pointer transition-all flex items-center gap-1.5 border border-emerald-400/40"
+                      className="w-full sm:w-auto px-3 py-2 min-h-[40px] bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] sm:text-xs font-black uppercase rounded-lg shadow cursor-pointer transition-all flex items-center justify-center gap-1.5 border border-emerald-400/40"
                       title="Concluir todos os giros de FEFO pendentes gerados por quebras e registrar histórico para Ronildo e Marivaldo"
                     >
                       <span>🚜 Concluir Todos os Giros (Ronildo &amp; Marivaldo)</span>
                     </button>
-                    <span className="text-red-400 font-bold text-[10px] bg-red-500/10 px-2 py-0.5 rounded border border-red-500/20">
+                    <span className="text-red-400 font-bold text-[10px] bg-red-500/10 px-2.5 py-1 rounded border border-red-500/20 text-center shrink-0">
                       SLA: ≤ 15 min
                     </span>
                   </div>
@@ -2443,19 +2459,19 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
                           </div>
 
                           {/* RUA ONDE ESTÁ -> RUA ONDE PRECISA ESTAR */}
-                          <div className="p-3 bg-[#0a0d12] border border-[#1c2530] rounded-xl flex flex-col md:flex-row items-center justify-between gap-3 text-xs">
-                            <div className="flex items-center gap-3 w-full md:w-auto">
-                              <div className="p-2.5 bg-red-950/30 border border-red-500/30 rounded-lg text-center min-w-[140px]">
+                          <div className="p-3 bg-[#0a0d12] border border-[#1c2530] rounded-xl flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3 text-xs">
+                            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 sm:gap-3 w-full md:w-auto">
+                              <div className="p-2.5 bg-red-950/30 border border-red-500/30 rounded-lg text-center w-full sm:w-auto sm:min-w-[140px]">
                                 <span className="text-[9px] font-extrabold text-red-400 uppercase tracking-wider block">📍 Rua onde está</span>
                                 <span className="font-mono font-black text-white text-sm block mt-0.5">{t.ruaOndeEsta}</span>
                                 <span className="text-[9px] text-slate-400 font-mono">Validade: {t.validadeLoteInconforme}</span>
                               </div>
 
-                              <div className="text-amber-400 font-black text-lg px-2">
+                              <div className="text-amber-400 font-black text-base sm:text-lg text-center py-0.5 sm:px-2">
                                 ➔
                               </div>
 
-                              <div className="p-2.5 bg-emerald-950/30 border border-emerald-500/30 rounded-lg text-center min-w-[140px]">
+                              <div className="p-2.5 bg-emerald-950/30 border border-emerald-500/30 rounded-lg text-center w-full sm:w-auto sm:min-w-[140px]">
                                 <span className="text-[9px] font-extrabold text-emerald-400 uppercase tracking-wider block">🎯 Rua onde precisa estar</span>
                                 <span className="font-mono font-black text-white text-sm block mt-0.5">{t.ruaOndePrecisaEstar}</span>
                                 {t.validadeLoteComparado && (
@@ -2464,7 +2480,7 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
                               </div>
                             </div>
 
-                            <div className="flex-1 text-right md:text-left bg-[#151b23] p-2.5 rounded-lg border border-[#222d3a]">
+                            <div className="flex-1 text-left bg-[#151b23] p-2.5 rounded-lg border border-[#222d3a]">
                               <span className="text-[9px] font-bold text-amber-400 uppercase block mb-0.5">Ação Recomendada:</span>
                               <p className="text-[11px] text-slate-300 leading-snug">{t.sugestaoAcao || t.mensagem}</p>
                             </div>
@@ -2555,11 +2571,11 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
                     </span>
                   </div>
 
-                  <div className="flex items-center gap-1.5 bg-[#151b23] p-1 rounded-xl border border-[#222d3a] self-start md:self-auto shrink-0">
+                  <div className="grid grid-cols-2 md:flex items-center gap-1.5 bg-[#151b23] p-1 rounded-xl border border-[#222d3a] w-full md:w-auto shrink-0">
                     <button
                       type="button"
                       onClick={() => setHistoryScope('mine')}
-                      className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase cursor-pointer transition-all ${
+                      className={`px-3 py-2 min-h-[38px] rounded-lg text-[10px] font-black uppercase cursor-pointer transition-all text-center ${
                         historyScope === 'mine' ? 'bg-amber-500 text-slate-950 shadow' : 'text-slate-400 hover:text-white'
                       }`}
                     >
@@ -2568,7 +2584,7 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
                     <button
                       type="button"
                       onClick={() => setHistoryScope('all')}
-                      className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase cursor-pointer transition-all ${
+                      className={`px-3 py-2 min-h-[38px] rounded-lg text-[10px] font-black uppercase cursor-pointer transition-all text-center ${
                         historyScope === 'all' ? 'bg-cyan-600 text-white shadow' : 'text-slate-400 hover:text-white'
                       }`}
                     >
@@ -2578,7 +2594,7 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
                 </div>
 
                 {/* CATEGORY FILTER CHIPS */}
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
                   {[
                     { id: 'all' as const, label: 'Todos', count: totalOpsCompleted, activeClass: 'bg-cyan-600 text-white border-cyan-400/50' },
                     { id: 'tmr' as const, label: 'TMR / Carretas', count: myCompletedTmr.length, activeClass: 'bg-purple-600 text-white border-purple-400/50' },
@@ -2591,14 +2607,14 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
                       key={chip.id}
                       type="button"
                       onClick={() => setHistoryCatFilter(chip.id)}
-                      className={`px-3 py-1.5 rounded-lg text-[11px] font-black uppercase tracking-wider border cursor-pointer transition-all flex items-center gap-1.5 ${
+                      className={`px-3 py-2 min-h-[38px] rounded-lg text-[11px] font-black uppercase tracking-wider border cursor-pointer transition-all flex items-center justify-center gap-1.5 ${
                         historyCatFilter === chip.id
                           ? `${chip.activeClass} shadow`
                           : 'bg-[#151b23] text-slate-400 hover:text-white border-[#222d3a]'
                       }`}
                     >
-                      <span>{chip.label}</span>
-                      <span className="font-mono text-[10px] opacity-90">({chip.count})</span>
+                      <span className="truncate">{chip.label}</span>
+                      <span className="font-mono text-[10px] opacity-90 shrink-0">({chip.count})</span>
                     </button>
                   ))}
                 </div>
@@ -2826,18 +2842,18 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
                   )}
                 </div>
 
-                <div className="flex items-center justify-end gap-3 border-t border-[#222d3a] pt-3">
+                <div className="grid grid-cols-2 sm:flex items-center justify-end gap-2.5 sm:gap-3 border-t border-[#222d3a] pt-3">
                   <button
                     type="button"
                     onClick={() => setPendingTmrConfirm(null)}
-                    className="px-4 py-2 rounded-xl border border-[#222d3a] hover:bg-[#151b23] text-slate-400 hover:text-white text-xs font-bold uppercase cursor-pointer"
+                    className="px-4 py-2.5 min-h-[42px] rounded-xl border border-[#222d3a] hover:bg-[#151b23] text-slate-400 hover:text-white text-xs font-bold uppercase cursor-pointer text-center"
                   >
                     Cancelar
                   </button>
                   <button
                     type="button"
                     onClick={handleConfirmTmrAction}
-                    className={`px-5 py-2 rounded-xl font-black text-xs uppercase cursor-pointer shadow-lg text-white ${
+                    className={`px-5 py-2.5 min-h-[42px] rounded-xl font-black text-xs uppercase cursor-pointer shadow-lg text-white text-center ${
                       pendingTmrConfirm === 'start'
                         ? 'bg-emerald-600 hover:bg-emerald-500'
                         : pendingTmrConfirm === 'finish'

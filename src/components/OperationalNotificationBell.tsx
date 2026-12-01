@@ -275,7 +275,7 @@ export const OperationalNotificationBell: React.FC<OperationalNotificationBellPr
       <button
         type="button"
         onClick={() => setIsOpen(!isOpen)}
-        className="relative p-2 rounded-xl bg-[#151b23] border border-[#222d3a] hover:border-amber-500/50 text-slate-200 hover:text-white transition-all cursor-pointer shadow-md flex items-center justify-center"
+        className="relative w-9 h-9 rounded-xl bg-[#151b23] border border-[#222d3a] hover:border-amber-500/50 text-slate-200 hover:text-white transition-all cursor-pointer shadow-xs flex items-center justify-center shrink-0"
         title="Central de Notificações e Alertas Operacionais"
       >
         <Bell className={`w-4 h-4 text-amber-400 ${unreadCount > 0 ? 'animate-bounce' : ''}`} />
@@ -324,11 +324,11 @@ export const OperationalNotificationBell: React.FC<OperationalNotificationBellPr
           </div>
 
           {/* TAB FILTERS */}
-          <div className="flex items-center justify-between p-1.5 bg-[#080d1a] border-b border-slate-800 text-[10px] font-bold uppercase tracking-wider">
-            <div className="flex items-center gap-1">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 p-2 bg-[#080d1a] border-b border-slate-800 text-[10px] font-bold uppercase tracking-wider">
+            <div className="grid grid-cols-4 sm:flex items-center gap-1 w-full sm:w-auto">
               <button
                 onClick={() => setFilter('todas')}
-                className={`px-2.5 py-1 rounded-lg cursor-pointer transition-all ${
+                className={`px-2 py-1.5 sm:py-1 rounded-lg cursor-pointer transition-all text-center ${
                   filter === 'todas' ? 'bg-amber-500 text-slate-950 font-black' : 'text-slate-400 hover:text-white'
                 }`}
               >
@@ -336,7 +336,7 @@ export const OperationalNotificationBell: React.FC<OperationalNotificationBellPr
               </button>
               <button
                 onClick={() => setFilter('horarios')}
-                className={`px-2.5 py-1 rounded-lg cursor-pointer transition-all ${
+                className={`px-2 py-1.5 sm:py-1 rounded-lg cursor-pointer transition-all text-center ${
                   filter === 'horarios' ? 'bg-amber-500 text-slate-950 font-black' : 'text-slate-400 hover:text-white'
                 }`}
               >
@@ -344,7 +344,7 @@ export const OperationalNotificationBell: React.FC<OperationalNotificationBellPr
               </button>
               <button
                 onClick={() => setFilter('demandas')}
-                className={`px-2.5 py-1 rounded-lg cursor-pointer transition-all ${
+                className={`px-2 py-1.5 sm:py-1 rounded-lg cursor-pointer transition-all text-center ${
                   filter === 'demandas' ? 'bg-amber-500 text-slate-950 font-black' : 'text-slate-400 hover:text-white'
                 }`}
               >
@@ -352,7 +352,7 @@ export const OperationalNotificationBell: React.FC<OperationalNotificationBellPr
               </button>
               <button
                 onClick={() => setFilter('concluidas')}
-                className={`px-2.5 py-1 rounded-lg cursor-pointer transition-all ${
+                className={`px-2 py-1.5 sm:py-1 rounded-lg cursor-pointer transition-all text-center ${
                   filter === 'concluidas' ? 'bg-amber-500 text-slate-950 font-black' : 'text-slate-400 hover:text-white'
                 }`}
               >
@@ -363,7 +363,7 @@ export const OperationalNotificationBell: React.FC<OperationalNotificationBellPr
             {unreadCount > 0 && (
               <button
                 onClick={markAllAsRead}
-                className="text-[9px] text-emerald-400 hover:underline font-mono cursor-pointer pr-1"
+                className="text-[10px] sm:text-[9px] text-emerald-400 hover:underline font-mono cursor-pointer self-end sm:self-auto px-1"
               >
                 Ler todas
               </button>
@@ -480,7 +480,7 @@ export const OperationalNotificationBell: React.FC<OperationalNotificationBellPr
               </div>
             </div>
 
-            <div className="flex items-center gap-3 pt-2">
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 pt-2">
               {popupOverlayNotif.actionLabel && (
                 <button
                   type="button"
@@ -491,15 +491,15 @@ export const OperationalNotificationBell: React.FC<OperationalNotificationBellPr
                       onNavigate(popupOverlayNotif.actionPanel, popupOverlayNotif.actionTab);
                     }
                   }}
-                  className="flex-1 py-3 px-4 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-black text-xs uppercase tracking-wider rounded-xl shadow-lg transition-all cursor-pointer flex items-center justify-center gap-2"
+                  className="flex-1 min-h-[42px] py-3 px-4 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-black text-xs uppercase tracking-wider rounded-xl shadow-lg transition-all cursor-pointer flex items-center justify-center gap-2"
                 >
-                  {popupOverlayNotif.actionLabel} <ChevronRight className="w-4 h-4" />
+                  {popupOverlayNotif.actionLabel} <ChevronRight className="w-4 h-4 shrink-0" />
                 </button>
               )}
               <button
                 type="button"
                 onClick={() => dismissPopupOverlay(popupOverlayNotif.id)}
-                className="px-4 py-3 bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-xs uppercase tracking-wider rounded-xl transition-all cursor-pointer"
+                className="min-h-[42px] px-4 py-3 bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-xs uppercase tracking-wider rounded-xl transition-all cursor-pointer flex items-center justify-center"
               >
                 Ciente
               </button>

@@ -847,9 +847,9 @@ export default function RepackPanel({ user, empresa, shiftStarted, onRequireShif
     <div className="flex flex-col gap-6">
       
       {/* Top Header bar with Metadata */}
-      <div className="flex items-center justify-between p-4 bg-white dark:bg-[#11151c] border border-slate-200 dark:border-[#222d3a] rounded-xl w-full shadow-xs">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3.5 sm:p-4 bg-white dark:bg-[#11151c] border border-slate-200 dark:border-[#222d3a] rounded-xl w-full shadow-xs">
         <div className="flex items-center gap-2">
-          <span className="font-sans font-black text-sm tracking-widest text-blue-600 dark:text-[#f5a623] uppercase flex items-center gap-2">
+          <span className="font-sans font-black text-xs sm:text-sm tracking-widest text-blue-600 dark:text-[#f5a623] uppercase flex items-center gap-2">
             ♻️ REPACK TIMER — PRODUTIVIDADE
           </span>
         </div>
@@ -868,18 +868,18 @@ export default function RepackPanel({ user, empresa, shiftStarted, onRequireShif
       }`}>
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           {/* Status + Relógios */}
-          <div className="flex flex-col sm:flex-row sm:items-center gap-4">
-            <div className="flex items-center gap-3">
-              <div className={`p-3 rounded-xl border shrink-0 ${
+          <div className="flex flex-col sm:flex-row sm:items-center gap-4 min-w-0">
+            <div className="flex items-start sm:items-center gap-3 min-w-0">
+              <div className={`w-11 h-11 rounded-xl border shrink-0 flex items-center justify-center ${
                 activeTimerState.status === 'running'
                   ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-400'
                   : activeTimerState.status === 'paused'
                   ? 'bg-amber-500/15 border-amber-500/40 text-amber-400'
                   : 'bg-slate-100 dark:bg-[#151b23] border-slate-200 dark:border-[#222d3a] text-slate-500 dark:text-[#6a7d92]'
               }`}>
-                <Clock className="w-6 h-6" />
+                <Clock className="w-5 h-5 sm:w-6 sm:h-6" />
               </div>
-              <div>
+              <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-[#6a7d92]">
                     Cronômetro de Produção Repack
@@ -905,12 +905,12 @@ export default function RepackPanel({ user, empresa, shiftStarted, onRequireShif
                   )}
                 </div>
 
-                <div className="flex items-baseline gap-4 mt-1 flex-wrap">
+                <div className="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-baseline gap-2.5 sm:gap-4 mt-2">
                   <div className="flex items-baseline gap-1.5">
                     <span className="text-[10px] font-bold uppercase text-slate-400 dark:text-[#6a7d92]">Sessão:</span>
                     <span
                       data-testid="repack-session-clock"
-                      className={`font-mono text-2xl sm:text-3xl font-black tracking-wider ${
+                      className={`font-mono text-xl sm:text-3xl font-black tracking-wider ${
                         activeTimerState.status === 'running'
                           ? 'text-emerald-500 dark:text-emerald-400'
                           : activeTimerState.status === 'paused'
@@ -922,15 +922,15 @@ export default function RepackPanel({ user, empresa, shiftStarted, onRequireShif
                     </span>
                   </div>
 
-                  <div className="flex items-baseline gap-1.5 pl-3 border-l border-slate-200 dark:border-[#222d3a]">
-                    <span className="text-[10px] font-bold uppercase text-slate-400 dark:text-[#6a7d92]">Consolidado Hoje:</span>
-                    <span className="font-mono text-base font-black text-blue-600 dark:text-[#f5a623]">
+                  <div className="flex items-baseline gap-1.5 sm:pl-3 sm:border-l sm:border-slate-200 dark:sm:border-[#222d3a] flex-wrap">
+                    <span className="text-[10px] font-bold uppercase text-slate-400 dark:text-[#6a7d92]">Consolidado:</span>
+                    <span className="font-mono text-sm sm:text-base font-black text-blue-600 dark:text-[#f5a623]">
                       {formatSecondsToClock(consolidatedTodayNetSec)}
                     </span>
                   </div>
 
                   {(consolidatedTodayPausedSec > 0 || currentSessionPausedSec > 0) && (
-                    <div className="flex items-baseline gap-1.5 pl-3 border-l border-slate-200 dark:border-[#222d3a]">
+                    <div className="flex items-baseline gap-1.5 sm:pl-3 sm:border-l sm:border-slate-200 dark:sm:border-[#222d3a]">
                       <span className="text-[10px] font-bold uppercase text-slate-400 dark:text-[#6a7d92]">Pausa Hoje:</span>
                       <span className="font-mono text-xs font-bold text-amber-500">
                         {formatSecondsToClock(consolidatedTodayPausedSec)}
@@ -938,7 +938,7 @@ export default function RepackPanel({ user, empresa, shiftStarted, onRequireShif
                     </div>
                   )}
 
-                  <div className="flex items-baseline gap-1.5 pl-3 border-l border-slate-200 dark:border-[#222d3a]">
+                  <div className="col-span-2 sm:col-span-1 flex items-baseline gap-1.5 sm:pl-3 sm:border-l sm:border-slate-200 dark:sm:border-[#222d3a] flex-wrap">
                     <span className="text-[10px] font-bold uppercase text-slate-400 dark:text-[#6a7d92]">Ritmo Hoje:</span>
                     <span
                       className={`font-mono text-sm font-black ${
@@ -958,7 +958,7 @@ export default function RepackPanel({ user, empresa, shiftStarted, onRequireShif
                 </div>
 
                 {activeTimerState.status !== 'idle' && (
-                  <p className="text-[11px] text-slate-500 dark:text-[#6a7d92] mt-1">
+                  <p className="text-[11px] text-slate-500 dark:text-[#6a7d92] mt-1.5">
                     Início da sessão atual: <strong className="font-mono text-slate-700 dark:text-slate-300">{activeTimerState.sessionStartTimeStr}</strong>
                     {activeTimerState.dataISO !== todayISO && (
                       <span className="ml-2 text-amber-400 font-bold">
@@ -972,14 +972,14 @@ export default function RepackPanel({ user, empresa, shiftStarted, onRequireShif
           </div>
 
           {/* OS 2 BOTÕES EXIGIDOS: INICIAR/FINALIZAR PRODUÇÃO e PAUSA/RETOMAR PRODUÇÃO */}
-          <div className="flex flex-wrap items-center gap-3 shrink-0">
+          <div className="grid grid-cols-2 sm:flex sm:items-center gap-2.5 sm:gap-3 w-full lg:w-auto shrink-0">
             {/* BOTÃO 1: Iniciar Produção <-> Finalizar Produção */}
             <button
               type="button"
               onClick={() =>
                 setPendingTimerConfirm(activeTimerState.status === 'idle' ? 'start' : 'finish')
               }
-              className={`px-5 py-3 rounded-xl font-black text-xs uppercase tracking-wider flex items-center gap-2 cursor-pointer transition-all shadow-md ${
+              className={`px-3 sm:px-5 py-3 min-h-[44px] rounded-xl font-black text-[11px] sm:text-xs uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer transition-all shadow-md ${
                 activeTimerState.status === 'idle'
                   ? 'bg-emerald-600 hover:bg-emerald-500 text-white border border-emerald-400/50'
                   : 'bg-rose-600 hover:bg-rose-500 text-white border border-rose-400/50'
@@ -987,12 +987,12 @@ export default function RepackPanel({ user, empresa, shiftStarted, onRequireShif
             >
               {activeTimerState.status === 'idle' ? (
                 <>
-                  <Play className="w-4 h-4 fill-current" />
+                  <Play className="w-4 h-4 fill-current shrink-0" />
                   <span>Iniciar Produção</span>
                 </>
               ) : (
                 <>
-                  <Square className="w-4 h-4 fill-current" />
+                  <Square className="w-4 h-4 fill-current shrink-0" />
                   <span>Finalizar Produção</span>
                 </>
               )}
@@ -1012,7 +1012,7 @@ export default function RepackPanel({ user, empresa, shiftStarted, onRequireShif
                   ? 'Retomar contagem de produção de Repack'
                   : 'Pausar cronômetro para cumprir outras demandas sem afetar cx/h'
               }
-              className={`px-5 py-3 rounded-xl font-black text-xs uppercase tracking-wider flex items-center gap-2 transition-all shadow-md ${
+              className={`px-3 sm:px-5 py-3 min-h-[44px] rounded-xl font-black text-[11px] sm:text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition-all shadow-md ${
                 activeTimerState.status === 'idle'
                   ? 'bg-slate-200 dark:bg-[#151b23] text-slate-400 dark:text-[#6a7d92] border border-slate-300 dark:border-[#222d3a] opacity-60 cursor-not-allowed shadow-none'
                   : activeTimerState.status === 'paused'
@@ -1022,12 +1022,12 @@ export default function RepackPanel({ user, empresa, shiftStarted, onRequireShif
             >
               {activeTimerState.status === 'paused' ? (
                 <>
-                  <Play className="w-4 h-4 fill-current" />
+                  <Play className="w-4 h-4 fill-current shrink-0" />
                   <span>Retomar Produção</span>
                 </>
               ) : (
                 <>
-                  <Pause className="w-4 h-4 fill-current" />
+                  <Pause className="w-4 h-4 fill-current shrink-0" />
                   <span>Pausa</span>
                 </>
               )}
@@ -1046,39 +1046,41 @@ export default function RepackPanel({ user, empresa, shiftStarted, onRequireShif
       {/* Standard Operating Procedure (POP / SOP) Banner for Operator */}
       <SopBannerViewer operation="repack" operationName="Repack" />
 
-      <div className="ptabs border-b border-[#222d3a] flex items-center justify-between gap-2 flex-wrap pb-1">
-        <div className="flex gap-2 flex-wrap">
+      <div className="ptabs border-b border-[#222d3a] flex flex-col lg:flex-row lg:items-center justify-between gap-2 pb-2">
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-1.5 sm:gap-2 w-full lg:w-auto">
           <button 
             onClick={() => setActiveTab('form')}
-            className={`ptab py-2 px-6 font-sans font-bold text-xs uppercase cursor-pointer relative ${activeTab === 'form' ? 'text-[#f5a623] border-b-2 border-b-[#f5a623]' : 'text-[#6a7d92] hover:text-[#e8eef5]'}`}
+            className={`ptab py-2 px-3 sm:px-5 min-h-[40px] rounded-lg sm:rounded-none font-sans font-bold text-[11px] sm:text-xs uppercase cursor-pointer relative flex items-center justify-center ${activeTab === 'form' ? 'text-[#f5a623] bg-[#f5a623]/10 sm:bg-transparent border-b-2 border-b-[#f5a623]' : 'text-[#6a7d92] hover:text-[#e8eef5] bg-[#151b23]/40 sm:bg-transparent'}`}
           >
             ⚙ Registrar
           </button>
           <button 
             onClick={() => setActiveTab('stats')}
-            className={`ptab py-2 px-6 font-sans font-bold text-xs uppercase cursor-pointer relative ${activeTab === 'stats' ? 'text-[#f5a623] border-b-2 border-b-[#f5a623]' : 'text-[#6a7d92] hover:text-[#e8eef5]'}`}
+            className={`ptab py-2 px-3 sm:px-5 min-h-[40px] rounded-lg sm:rounded-none font-sans font-bold text-[11px] sm:text-xs uppercase cursor-pointer relative flex items-center justify-center ${activeTab === 'stats' ? 'text-[#f5a623] bg-[#f5a623]/10 sm:bg-transparent border-b-2 border-b-[#f5a623]' : 'text-[#6a7d92] hover:text-[#e8eef5] bg-[#151b23]/40 sm:bg-transparent'}`}
           >
-            📊 Produtividade do Dia
+            📊 Produtividade
           </button>
           <button 
             onClick={() => setActiveTab('hist')}
-            className={`ptab py-2 px-6 font-sans font-bold text-xs uppercase cursor-pointer relative ${activeTab === 'hist' ? 'text-[#f5a623] border-b-2 border-b-[#f5a623]' : 'text-[#6a7d92] hover:text-[#e8eef5]'}`}
+            className={`ptab py-2 px-3 sm:px-5 min-h-[40px] rounded-lg sm:rounded-none font-sans font-bold text-[11px] sm:text-xs uppercase cursor-pointer relative flex items-center justify-center gap-1.5 ${activeTab === 'hist' ? 'text-[#f5a623] bg-[#f5a623]/10 sm:bg-transparent border-b-2 border-b-[#f5a623]' : 'text-[#6a7d92] hover:text-[#e8eef5] bg-[#151b23]/40 sm:bg-transparent'}`}
           >
-            📋 Histórico <span className="ml-1.5 px-2 py-0.5 rounded-full bg-[#151b23] border border-[#222d3a] text-[10px] text-snow">
+            <span>📋 Histórico</span>
+            <span className="px-2 py-0.5 rounded-full bg-[#151b23] border border-[#222d3a] text-[10px] text-snow shrink-0">
               {isDataLoading && dateFilteredRepackRows.length === 0 ? '...' : dateFilteredRepackRows.length}
             </span>
           </button>
           <button 
             onClick={() => setActiveTab('validade')}
-            className={`ptab py-2 px-6 font-sans font-bold text-xs uppercase cursor-pointer relative ${activeTab === 'validade' ? 'text-[#f5a623] border-b-2 border-b-[#f5a623]' : 'text-[#6a7d92] hover:text-[#e8eef5]'}`}
+            className={`ptab py-2 px-3 sm:px-5 min-h-[40px] rounded-lg sm:rounded-none font-sans font-bold text-[11px] sm:text-xs uppercase cursor-pointer relative flex items-center justify-center gap-1.5 ${activeTab === 'validade' ? 'text-[#f5a623] bg-[#f5a623]/10 sm:bg-transparent border-b-2 border-b-[#f5a623]' : 'text-[#6a7d92] hover:text-[#e8eef5] bg-[#151b23]/40 sm:bg-transparent'}`}
           >
-            📅 Validade do Repack <span className="ml-1.5 px-2 py-0.5 rounded-full bg-[#151b23] border border-[#222d3a] text-[10px] text-snow">{repackValidades.length}</span>
+            <span className="truncate">📅 Validade</span>
+            <span className="px-2 py-0.5 rounded-full bg-[#151b23] border border-[#222d3a] text-[10px] text-snow shrink-0">{repackValidades.length}</span>
           </button>
 
           {activeTab === 'raci' && (
             <button 
               type="button"
-              className="ptab py-2 px-6 font-sans font-bold text-xs uppercase cursor-pointer relative text-[#f5a623] border-b-2 border-b-[#f5a623]"
+              className="ptab py-2 px-3 sm:px-5 min-h-[40px] font-sans font-bold text-xs uppercase cursor-pointer relative text-[#f5a623] border-b-2 border-b-[#f5a623]"
             >
               👥 Matriz RACI
             </button>
@@ -1086,7 +1088,7 @@ export default function RepackPanel({ user, empresa, shiftStarted, onRequireShif
           {activeTab === 'pop' && (
             <button 
               type="button"
-              className="ptab py-2 px-6 font-sans font-bold text-xs uppercase cursor-pointer relative text-[#f5a623] border-b-2 border-b-[#f5a623]"
+              className="ptab py-2 px-3 sm:px-5 min-h-[40px] font-sans font-bold text-xs uppercase cursor-pointer relative text-[#f5a623] border-b-2 border-b-[#f5a623]"
             >
               📄 Procedimento POP
             </button>
@@ -1094,7 +1096,7 @@ export default function RepackPanel({ user, empresa, shiftStarted, onRequireShif
           {activeTab === 'lup' && (
             <button 
               type="button"
-              className="ptab py-2 px-6 font-sans font-bold text-xs uppercase cursor-pointer relative text-[#f5a623] border-b-2 border-b-[#f5a623]"
+              className="ptab py-2 px-3 sm:px-5 min-h-[40px] font-sans font-bold text-xs uppercase cursor-pointer relative text-[#f5a623] border-b-2 border-b-[#f5a623]"
             >
               ⚠️ Lição LUP
             </button>
@@ -1105,10 +1107,10 @@ export default function RepackPanel({ user, empresa, shiftStarted, onRequireShif
         <button
           type="button"
           onClick={() => setShowExportModal(true)}
-          className="px-3.5 py-1.5 rounded-lg bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-slate-950 font-black text-xs uppercase tracking-wider flex items-center gap-2 shadow-sm transition-all cursor-pointer border border-amber-400 shrink-0 ml-auto my-1"
+          className="w-full sm:w-auto px-3.5 py-2 min-h-[40px] rounded-lg bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-slate-950 font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-sm transition-all cursor-pointer border border-amber-400 shrink-0 lg:ml-auto"
           title="Exportar dados de Repack escolhendo datas personalizadas"
         >
-          <FileSpreadsheet className="w-3.5 h-3.5" />
+          <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" />
           <span>Exportar por Período</span>
         </button>
       </div>
@@ -1269,10 +1271,10 @@ export default function RepackPanel({ user, empresa, shiftStarted, onRequireShif
       )}
 
       {activeTab === 'form' && (
-        <div className="g-card p-6 flex flex-col gap-5">
+        <div className="g-card p-4 sm:p-6 flex flex-col gap-5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#222d3a] pb-3">
             <h3 className="font-sans font-bold text-sm tracking-wider uppercase text-[#f5a623]">Configurar Lançamento</h3>
-            <div className="flex items-center gap-1.5 text-[9px] text-[#22c55e] font-black uppercase tracking-wider bg-[#22c55e]/5 px-2.5 py-1 rounded-lg border border-[#22c55e]/15">
+            <div className="flex items-center gap-1.5 text-[9px] text-[#22c55e] font-black uppercase tracking-wider bg-[#22c55e]/5 px-2.5 py-1 rounded-lg border border-[#22c55e]/15 w-fit">
               <span className="relative flex h-1.5 w-1.5">
                 <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
                 <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-emerald-500"></span>
@@ -1296,7 +1298,7 @@ export default function RepackPanel({ user, empresa, shiftStarted, onRequireShif
                   setDraftRestored(false);
                   localStorage.removeItem(draftKey);
                 }}
-                className="text-[9px] uppercase font-black tracking-wider text-amber-400 hover:text-amber-300 transition-colors cursor-pointer"
+                className="text-[9px] uppercase font-black tracking-wider text-amber-400 hover:text-amber-300 transition-colors cursor-pointer shrink-0"
               >
                 Limpar formulário
               </button>
@@ -1346,7 +1348,7 @@ export default function RepackPanel({ user, empresa, shiftStarted, onRequireShif
                 <button 
                   type="button" 
                   onClick={() => setInicio(nowHHMMSS())}
-                  className="px-3 border border-[#222d3a] hover:border-[#6a7d92] bg-[#151b23] rounded-lg text-xs font-bold text-[#f5a623] cursor-pointer"
+                  className="px-3.5 min-h-[42px] border border-[#222d3a] hover:border-[#6a7d92] bg-[#151b23] rounded-lg text-xs font-bold text-[#f5a623] cursor-pointer shrink-0 flex items-center justify-center"
                 >
                   ⏱ Agora
                 </button>
@@ -1365,7 +1367,7 @@ export default function RepackPanel({ user, empresa, shiftStarted, onRequireShif
                 <button 
                   type="button" 
                   onClick={() => setFim(nowHHMMSS())}
-                  className="px-3 border border-[#222d3a] hover:border-[#6a7d92] bg-[#151b23] rounded-lg text-xs font-bold text-[#f5a623] cursor-pointer"
+                  className="px-3.5 min-h-[42px] border border-[#222d3a] hover:border-[#6a7d92] bg-[#151b23] rounded-lg text-xs font-bold text-[#f5a623] cursor-pointer shrink-0 flex items-center justify-center"
                 >
                   ⏱ Agora
                 </button>
@@ -1373,14 +1375,14 @@ export default function RepackPanel({ user, empresa, shiftStarted, onRequireShif
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-4 p-4 bg-[#151b23]/50 border border-[#222d3a] rounded-xl">
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 p-3.5 sm:p-4 bg-[#151b23]/50 border border-[#222d3a] rounded-xl">
             <div className="flex flex-col justify-center">
               <span className="text-[9px] uppercase font-bold text-[#6a7d92] tracking-wider">Tempo Total Gasto</span>
-              <span className="font-mono text-3xl font-black text-snow mt-1">{duracao}</span>
+              <span className="font-mono text-2xl sm:text-3xl font-black text-snow mt-1">{duracao}</span>
             </div>
             <div className="flex flex-col justify-center text-right">
               <span className="text-[9px] uppercase font-bold text-[#6a7d92] tracking-wider block text-right">Status de Produtividade</span>
-              <span className={`font-sans font-black text-lg tracking-wider mt-1 block ${statusMeta.includes('BATIDA') ? 'text-[#22c55e]' : 'text-[#ef4444]'}`}>
+              <span className={`font-sans font-black text-sm sm:text-lg tracking-wider mt-1 block ${statusMeta.includes('BATIDA') ? 'text-[#22c55e]' : 'text-[#ef4444]'}`}>
                 {statusMeta}
               </span>
             </div>
@@ -2369,18 +2371,18 @@ export default function RepackPanel({ user, empresa, shiftStarted, onRequireShif
               )}
             </div>
 
-            <div className="flex items-center justify-end gap-3 border-t border-[#222d3a] pt-3">
+            <div className="grid grid-cols-2 sm:flex items-center justify-end gap-2.5 sm:gap-3 border-t border-[#222d3a] pt-3">
               <button
                 type="button"
                 onClick={() => setPendingTimerConfirm(null)}
-                className="px-4 py-2 rounded-xl border border-[#222d3a] hover:bg-[#151b23] text-[#6a7d92] hover:text-white text-xs font-bold uppercase cursor-pointer"
+                className="px-4 py-2.5 min-h-[42px] rounded-xl border border-[#222d3a] hover:bg-[#151b23] text-[#6a7d92] hover:text-white text-xs font-bold uppercase cursor-pointer text-center"
               >
                 Cancelar
               </button>
               <button
                 type="button"
                 onClick={handleConfirmTimerAction}
-                className={`px-5 py-2 rounded-xl font-black text-xs uppercase cursor-pointer shadow-lg text-white ${
+                className={`px-5 py-2.5 min-h-[42px] rounded-xl font-black text-xs uppercase cursor-pointer shadow-lg text-white text-center ${
                   pendingTimerConfirm === 'start'
                     ? 'bg-emerald-600 hover:bg-emerald-500'
                     : pendingTimerConfirm === 'finish'

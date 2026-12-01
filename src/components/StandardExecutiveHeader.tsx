@@ -201,30 +201,30 @@ export const StandardExecutiveHeader: React.FC<StandardExecutiveHeaderProps> = (
       <div className="pt-3 grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
         
         {/* (a) SELEÇÃO DE PERÍODO CALENDARIZADO (7 COLS ON MD) */}
-        <div className="md:col-span-7 flex flex-wrap items-center gap-2 bg-[#080d19] p-2 rounded-xl border border-slate-700/70">
-          <div className="flex items-center gap-1.5 text-[#1e56f0] font-black text-[10px] uppercase tracking-wider px-1">
-            <Calendar className="w-3.5 h-3.5 text-amber-400" />
+        <div className="md:col-span-7 flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2 bg-[#080d19] p-2.5 sm:p-2 rounded-xl border border-slate-700/70">
+          <div className="flex items-center gap-1.5 text-[#1e56f0] font-black text-[10px] uppercase tracking-wider px-1 shrink-0">
+            <Calendar className="w-3.5 h-3.5 text-amber-400 shrink-0" />
             <span className="text-slate-300">Período:</span>
           </div>
 
           {/* DATE RANGE INPUTS */}
-          <div className="flex items-center gap-1.5 flex-1 min-w-[200px]">
+          <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-1.5 flex-1 min-w-0">
             <input
               type="date"
               value={startDate}
               onChange={(e) => setDateRange(e.target.value, endDate)}
-              className={`w-1/2 px-2 py-1 rounded-lg font-mono text-[11px] font-bold outline-none border transition-all ${
+              className={`w-full px-2 py-1.5 sm:py-1 rounded-lg font-mono text-[11px] font-bold outline-none border transition-all ${
                 isDark
                   ? 'bg-[#121c33] border-slate-700 text-white focus:border-amber-400'
                   : 'bg-white border-slate-300 text-slate-800'
               }`}
             />
-            <span className="text-slate-500 font-bold text-xs">até</span>
+            <span className="text-slate-500 font-bold text-xs px-0.5 text-center">até</span>
             <input
               type="date"
               value={endDate}
               onChange={(e) => setDateRange(startDate, e.target.value)}
-              className={`w-1/2 px-2 py-1 rounded-lg font-mono text-[11px] font-bold outline-none border transition-all ${
+              className={`w-full px-2 py-1.5 sm:py-1 rounded-lg font-mono text-[11px] font-bold outline-none border transition-all ${
                 isDark
                   ? 'bg-[#121c33] border-slate-700 text-white focus:border-amber-400'
                   : 'bg-white border-slate-300 text-slate-800'
@@ -233,18 +233,18 @@ export const StandardExecutiveHeader: React.FC<StandardExecutiveHeaderProps> = (
           </div>
 
           {/* ATALHOS DE MÊS / ANO DROPDOWN & QUICK PILLS */}
-          <div className="relative">
+          <div className="relative w-full sm:w-auto">
             <button
               onClick={() => setIsMonthDropdownOpen(!isMonthDropdownOpen)}
-              className="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 text-[10px] font-black uppercase tracking-wider flex items-center gap-1 transition-all cursor-pointer"
+              className="w-full sm:w-auto justify-center px-2.5 min-h-[36px] sm:min-h-0 py-1.5 sm:py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 transition-all cursor-pointer"
             >
-              <Clock className="w-3 h-3 text-amber-400" />
+              <Clock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
               <span>{activeShortcut ? activeShortcut.label : 'Atalhos Mês/Ano'}</span>
-              <ChevronDown className="w-3 h-3" />
+              <ChevronDown className="w-3.5 h-3.5 shrink-0" />
             </button>
 
             {isMonthDropdownOpen && (
-              <div className="absolute left-0 mt-1.5 w-64 bg-[#0d1627] border border-slate-700 shadow-xl rounded-xl z-50 p-2 text-white animate-in fade-in duration-150">
+              <div className="absolute left-0 sm:right-0 sm:left-auto mt-1.5 w-full sm:w-64 bg-[#0d1627] border border-slate-700 shadow-xl rounded-xl z-50 p-2 text-white animate-in fade-in duration-150">
                 <div className="text-[9px] font-black uppercase tracking-widest text-slate-400 mb-1.5 px-1.5">
                   Selecione o Mês / Período:
                 </div>
@@ -253,13 +253,13 @@ export const StandardExecutiveHeader: React.FC<StandardExecutiveHeaderProps> = (
                 <div className="grid grid-cols-2 gap-1 mb-2 pb-2 border-b border-slate-800">
                   <button
                     onClick={() => handlePresetDays(7)}
-                    className="text-[10px] font-bold text-left px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 transition-colors"
+                    className="text-[10px] font-bold text-left px-2 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 transition-colors"
                   >
                     ⚡ Últimos 7 dias
                   </button>
                   <button
                     onClick={() => handlePresetDays(30)}
-                    className="text-[10px] font-bold text-left px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 transition-colors"
+                    className="text-[10px] font-bold text-left px-2 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 transition-colors"
                   >
                     📅 Últimos 30 dias
                   </button>
@@ -271,7 +271,7 @@ export const StandardExecutiveHeader: React.FC<StandardExecutiveHeaderProps> = (
                     <button
                       key={m.label}
                       onClick={() => handleApplyShortcut(m.start, m.end)}
-                      className={`text-[10px] font-bold py-1 px-1.5 rounded text-center transition-colors ${
+                      className={`text-[10px] font-bold py-1.5 px-1.5 rounded text-center transition-colors ${
                         startDate === m.start && endDate === m.end
                           ? 'bg-amber-500 text-slate-950 font-black'
                           : 'bg-slate-800/80 hover:bg-slate-700 text-slate-200'
@@ -305,38 +305,40 @@ export const StandardExecutiveHeader: React.FC<StandardExecutiveHeaderProps> = (
         </div>
 
         {/* (b) FILTRO GLOBAL DE UNIDADE DE MEDIDA (5 COLS ON MD) */}
-        <div className="md:col-span-5 flex items-center justify-between md:justify-end gap-2 bg-[#080d19] p-2 rounded-xl border border-slate-700/70">
-          <div className="flex items-center gap-1 text-[10px] font-black uppercase tracking-wider text-slate-300">
-            <Layers className="w-3.5 h-3.5 text-blue-400" />
+        <div className="md:col-span-5 flex flex-col sm:flex-row sm:items-center justify-between md:justify-end gap-2 bg-[#080d19] p-2.5 sm:p-2 rounded-xl border border-slate-700/70">
+          <div className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider text-slate-300 shrink-0">
+            <Layers className="w-3.5 h-3.5 text-blue-400 shrink-0" />
             <span>Unidade de Medida:</span>
           </div>
 
           {/* TOGGLE SEGMENTADO HL x R$ */}
-          <div className="flex items-center bg-[#121c33] p-1 rounded-xl border border-slate-700/90 shadow-inner">
+          <div className="grid grid-cols-2 sm:flex items-center bg-[#121c33] p-1 rounded-xl border border-slate-700/90 shadow-inner w-full sm:w-auto gap-1">
             <button
               type="button"
               onClick={() => setUnidadeMedida('HL')}
-              className={`px-3 py-1 rounded-lg text-[10.5px] font-black uppercase tracking-wider transition-all cursor-pointer flex items-center gap-1.5 ${
+              className={`px-2.5 sm:px-3 min-h-[36px] sm:min-h-0 py-1.5 sm:py-1 rounded-lg text-[10.5px] font-black uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
                 unidadeMedida === 'HL'
-                  ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-md scale-102 border border-blue-400/50'
+                  ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-md border border-blue-400/50'
                   : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
               }`}
             >
-              <Droplet className={`w-3.5 h-3.5 ${unidadeMedida === 'HL' ? 'fill-white text-white' : 'text-slate-400'}`} />
-              <span>Visão em HL (Hectolitros)</span>
+              <Droplet className={`w-3.5 h-3.5 shrink-0 ${unidadeMedida === 'HL' ? 'fill-white text-white' : 'text-slate-400'}`} />
+              <span className="sm:hidden">Visão HL</span>
+              <span className="hidden sm:inline">Visão em HL (Hectolitros)</span>
             </button>
 
             <button
               type="button"
               onClick={() => setUnidadeMedida('RS')}
-              className={`px-3 py-1 rounded-lg text-[10.5px] font-black uppercase tracking-wider transition-all cursor-pointer flex items-center gap-1.5 ${
+              className={`px-2.5 sm:px-3 min-h-[36px] sm:min-h-0 py-1.5 sm:py-1 rounded-lg text-[10.5px] font-black uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
                 unidadeMedida === 'RS'
-                  ? 'bg-gradient-to-r from-emerald-600 to-teal-600 text-white shadow-md scale-102 border border-emerald-400/50'
+                  ? 'bg-gradient-to-r from-emerald-600 to-teal-600 text-white shadow-md border border-emerald-400/50'
                   : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
               }`}
             >
-              <DollarSign className={`w-3.5 h-3.5 ${unidadeMedida === 'RS' ? 'text-white' : 'text-slate-400'}`} />
-              <span>Visão em Reais (R$)</span>
+              <DollarSign className={`w-3.5 h-3.5 shrink-0 ${unidadeMedida === 'RS' ? 'text-white' : 'text-slate-400'}`} />
+              <span className="sm:hidden">Visão R$</span>
+              <span className="hidden sm:inline">Visão em Reais (R$)</span>
             </button>
           </div>
         </div>

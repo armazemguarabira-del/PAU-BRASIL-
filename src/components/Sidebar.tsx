@@ -20,7 +20,8 @@ import {
   Layers,
   LayoutDashboard,
   PanelLeftClose,
-  PanelLeft
+  PanelLeft,
+  X
 } from 'lucide-react';
 
 interface SidebarProps {
@@ -187,17 +188,32 @@ export default function Sidebar({
         ${isCollapsed ? 'md:w-0 md:hidden overflow-hidden' : 'md:w-[280px] lg:w-[290px] xl:w-[305px]'}
       `}>
         
-        {/* Brand Logo Header with Collapse Toggle */}
+        {/* Brand Logo Header with Symmetrical Mobile/Desktop Controls */}
         {!collapsed && (
-          <div className="p-3.5 flex items-center justify-between border-b border-blue-200/60 dark:border-[#1c2530]/40 flex-shrink-0 bg-white/40 dark:bg-transparent backdrop-blur-xs relative z-10">
-            <div className="flex-1 flex justify-center pl-2">
+          <div className="p-3.5 grid grid-cols-[36px_1fr_36px] md:flex items-center justify-between border-b border-blue-200/60 dark:border-[#1c2530]/40 flex-shrink-0 bg-white/40 dark:bg-transparent backdrop-blur-xs relative z-10">
+            <div className="w-9 h-9 md:hidden" aria-hidden="true" />
+            <div className="flex-1 flex justify-center">
               <BrandLogo variant="header" theme={theme} />
             </div>
+            {isMobileDrawerOpen && (
+              <button
+                type="button"
+                onClick={handleCloseMobile}
+                className={`w-9 h-9 rounded-xl flex md:hidden items-center justify-center cursor-pointer transition-colors border shrink-0 ${
+                  theme === 'dark'
+                    ? 'bg-[#151b23] border-[#222d3a] text-[#8a9db2] hover:text-[#ef4444] hover:bg-[#ef4444]/10'
+                    : 'bg-white/95 border-slate-200 text-slate-600 hover:text-red-600 hover:bg-red-50 shadow-sm'
+                }`}
+                title="Fechar Menu"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
             {onToggleCollapse && (
               <button
                 type="button"
                 onClick={onToggleCollapse}
-                className={`p-1.5 rounded-lg border transition-all cursor-pointer hidden md:flex items-center justify-center ${
+                className={`w-9 h-9 rounded-lg border transition-all cursor-pointer hidden md:flex items-center justify-center shrink-0 ${
                   theme === 'dark'
                     ? 'bg-[#151b23] border-[#222d3a] text-slate-400 hover:text-white hover:bg-slate-800'
                     : 'bg-white/80 border-blue-200 text-slate-600 hover:text-slate-900 hover:bg-white shadow-xs'
@@ -207,23 +223,6 @@ export default function Sidebar({
                 <PanelLeftClose className="w-4 h-4 text-amber-500" />
               </button>
             )}
-          </div>
-        )}
-
-        {/* Mobile close button inside drawer */}
-        {isMobileDrawerOpen && (
-          <div className="absolute top-2.5 right-2.5 z-50 md:hidden">
-            <button 
-              onClick={handleCloseMobile}
-              className={`w-8 h-8 rounded-xl flex items-center justify-center cursor-pointer transition-colors border font-bold text-sm ${
-                theme === 'dark'
-                  ? 'bg-[#151b23] border-[#222d3a] text-[#8a9db2] hover:text-[#ef4444] hover:bg-[#ef4444]/10'
-                  : 'bg-white/95 border-slate-200 text-slate-600 hover:text-red-600 hover:bg-red-50 shadow-sm'
-              }`}
-              title="Fechar Menu"
-            >
-              ✕
-            </button>
           </div>
         )}
 
@@ -367,7 +366,7 @@ export default function Sidebar({
               {/* ROOT NAVIGATION TAB: WORKSTATION */}
               <button
                 onClick={() => handleCategoryClick('visao-geral')}
-                className={`w-full text-left p-3 rounded-xl border transition-all duration-200 cursor-pointer flex items-center gap-3 relative overflow-hidden group mb-2 ${
+                className={`w-full text-left p-3 min-h-[52px] rounded-xl border transition-all duration-200 cursor-pointer flex items-center gap-3 relative overflow-hidden group mb-2 ${
                   activeTab === 'visao-geral' || activeTab === 'dashboard'
                     ? theme === 'dark'
                       ? 'bg-gradient-to-r from-[#1e56f0]/30 to-[#1e56f0]/10 border-[#1e56f0] text-white shadow-lg'
@@ -381,7 +380,7 @@ export default function Sidebar({
                   <span className="absolute left-0 top-0 bottom-0 w-1.5 bg-amber-400 rounded-r" />
                 )}
 
-                <div className={`p-2 rounded-lg flex-shrink-0 transition-transform duration-200 group-hover:scale-110 ${
+                <div className={`w-10 h-10 flex items-center justify-center rounded-xl shrink-0 transition-transform duration-200 group-hover:scale-105 ${
                   activeTab === 'visao-geral' || activeTab === 'dashboard'
                     ? 'bg-amber-400 text-slate-950 font-black'
                     : theme === 'dark' ? 'bg-[#0b1222] text-amber-400' : 'bg-blue-50 text-[#1e56f0] shadow-xs'
@@ -416,7 +415,7 @@ export default function Sidebar({
                 <button
                   key={cat.id}
                   onClick={() => handleCategoryClick(cat.id)}
-                  className={`w-full text-left p-3 rounded-xl border transition-all duration-200 cursor-pointer flex items-center gap-3 relative overflow-hidden group ${
+                  className={`w-full text-left p-3 min-h-[52px] rounded-xl border transition-all duration-200 cursor-pointer flex items-center gap-3 relative overflow-hidden group ${
                     active
                       ? theme === 'dark'
                         ? 'bg-sky-500/15 border-sky-500/40 text-white shadow-md'
@@ -430,7 +429,7 @@ export default function Sidebar({
                     <span className="absolute left-0 top-0 bottom-0 w-1.5 bg-[#1e56f0] rounded-r" />
                   )}
 
-                  <div className={`p-2 rounded-lg flex-shrink-0 transition-transform duration-200 group-hover:scale-110 ${
+                  <div className={`w-10 h-10 flex items-center justify-center rounded-xl shrink-0 transition-transform duration-200 group-hover:scale-105 ${
                     active 
                       ? 'bg-[#1e56f0] text-white' 
                       : theme === 'dark' ? 'bg-[#0b1222] text-slate-400' : 'bg-blue-50 text-slate-600 shadow-xs'

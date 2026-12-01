@@ -1510,7 +1510,7 @@ export default function App() {
   // Active view layout branches: DIRECT LOGIN SCREEN (No intermediate landing page)
   if (!user) {
     return (
-      <div className="min-h-screen bg-transparent text-[#1f2937] overflow-x-hidden flex items-center justify-center p-4">
+      <div className="min-h-screen bg-transparent text-[#1f2937] overflow-x-hidden flex items-center justify-center p-2.5 sm:p-4">
         <div className="w-full max-w-lg">
           <LoginAuth 
             onAuthSuccess={handleAuthSuccess} 
@@ -1554,7 +1554,7 @@ export default function App() {
         }`}>
           
           {/* Workspace Top Header (Glassmorphic & Premium) */}
-          <header className={`sticky top-0 z-30 backdrop-blur-md px-2.5 sm:px-4 md:px-5 py-2 min-h-[52px] flex items-center justify-between gap-1.5 sm:gap-2 border-b transition-all shrink-0 ${
+          <header className={`sticky top-0 z-30 backdrop-blur-md px-2.5 sm:px-4 md:px-5 py-2 min-h-[54px] flex items-center justify-between gap-1.5 sm:gap-2 border-b transition-all shrink-0 ${
             theme === 'dark' 
               ? 'bg-[#0b101b]/95 border-[#1c2530]' 
               : 'bg-white/95 md:bg-white/80 border-blue-100/80 shadow-[0_2px_12px_rgba(30,86,240,0.03)]'
@@ -1565,7 +1565,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setMobileSidebarOpen(true)}
-                  className={`p-2 rounded-xl border flex md:hidden items-center justify-center font-black text-xs transition-all cursor-pointer shadow-xs flex-shrink-0 ${
+                  className={`w-9 h-9 rounded-xl border flex md:hidden items-center justify-center font-black text-xs transition-all cursor-pointer shadow-xs shrink-0 ${
                     theme === 'dark'
                       ? 'bg-[#11151c] border-[#222d3a] text-blue-400 hover:bg-[#18202d]'
                       : 'bg-white border-slate-200 text-[#1e56f0] hover:bg-blue-50'
@@ -1583,24 +1583,24 @@ export default function App() {
                   setDashInitialTab(undefined);
                   navigateToPanel('visao-geral');
                 }}
-                className={`p-2 rounded-xl border flex items-center justify-center font-black text-xs transition-all cursor-pointer shadow-xs flex-shrink-0 hover:scale-[1.02] ${
+                className={`w-9 h-9 rounded-xl border flex items-center justify-center font-black text-xs transition-all cursor-pointer shadow-xs shrink-0 hover:scale-[1.02] ${
                   theme === 'dark'
                     ? 'bg-[#11151c] border-[#222d3a] text-blue-400 hover:border-blue-500/50 hover:bg-[#18202d]'
                     : 'bg-blue-50/80 border-blue-200 text-[#1e56f0] hover:bg-blue-100'
                 }`}
                 title="Workstation / Painel Principal da Operação"
               >
-                <LayoutGrid className="w-4 h-4 text-[#1e56f0] flex-shrink-0" />
+                <LayoutGrid className="w-4 h-4 text-[#1e56f0] shrink-0" />
               </button>
 
               {/* Back & Forward History Navigation Buttons */}
               {getUserRoleType(user) === 'admin' && (
-                <div className="flex items-center gap-1 flex-shrink-0">
+                <div className="flex items-center gap-1 shrink-0">
                   <button
                     type="button"
                     onClick={handleGoBack}
                     disabled={!canGoBack}
-                    className={`p-2 rounded-xl border transition-all flex items-center justify-center ${
+                    className={`w-9 h-9 rounded-xl border transition-all flex items-center justify-center shrink-0 ${
                       canGoBack
                         ? theme === 'dark'
                           ? 'bg-[#151b23] border-[#222d3a] text-slate-300 hover:text-white hover:bg-slate-800 cursor-pointer shadow-xs'
@@ -1609,13 +1609,13 @@ export default function App() {
                     }`}
                     title={canGoBack ? "Mudar de guia / Retornar tela anterior" : "Sem histórico anterior"}
                   >
-                    <ArrowLeft className="w-3.5 h-3.5" />
+                    <ArrowLeft className="w-4 h-4" />
                   </button>
                   <button
                     type="button"
                     onClick={handleGoForward}
                     disabled={!canGoForward}
-                    className={`p-2 rounded-xl border transition-all flex items-center justify-center ${
+                    className={`w-9 h-9 rounded-xl border transition-all hidden sm:flex items-center justify-center shrink-0 ${
                       canGoForward
                         ? theme === 'dark'
                           ? 'bg-[#151b23] border-[#222d3a] text-slate-300 hover:text-white hover:bg-slate-800 cursor-pointer shadow-xs'
@@ -1624,7 +1624,7 @@ export default function App() {
                     }`}
                     title={canGoForward ? "Avançar guia / Próxima tela" : "Sem histórico posterior"}
                   >
-                    <ArrowRight className="w-3.5 h-3.5" />
+                    <ArrowRight className="w-4 h-4" />
                   </button>
                 </div>
               )}
@@ -1634,7 +1634,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setIsSidebarCollapsed(prev => !prev)}
-                  className={`hidden md:flex items-center justify-center p-2 rounded-xl border transition-all cursor-pointer ${
+                  className={`hidden md:flex items-center justify-center w-9 h-9 rounded-xl border transition-all cursor-pointer shrink-0 ${
                     theme === 'dark'
                       ? 'bg-[#151b23] border-[#222d3a] text-slate-300 hover:text-white hover:border-slate-600'
                       : 'bg-white border-slate-200 text-slate-700 hover:text-slate-900 hover:bg-slate-50 shadow-xs'
@@ -1646,13 +1646,13 @@ export default function App() {
               )}
 
               {/* Workstation Location / Page Title & Breadcrumbs */}
-              <div className="flex items-center gap-2 min-w-0 flex-shrink truncate ml-1">
-                <h1 className={`font-sans font-black text-xs md:text-[13px] tracking-tight uppercase truncate ${
+              <div className="flex items-center justify-center sm:justify-start gap-2 min-w-0 flex-1 truncate px-1">
+                <h1 className={`font-sans font-black text-xs sm:text-[13px] tracking-tight uppercase truncate ${
                   theme === 'dark' ? 'text-white' : 'text-slate-900'
                 }`}>
                   {headerInfo.title}
                 </h1>
-                <div className={`hidden lg:block w-[1px] h-3.5 ${theme === 'dark' ? 'bg-[#1c2530]' : 'bg-slate-200'}`} />
+                <div className={`hidden lg:block w-[1px] h-3.5 shrink-0 ${theme === 'dark' ? 'bg-[#1c2530]' : 'bg-slate-200'}`} />
                 <div className="hidden lg:flex items-center gap-1.5 text-[9px] uppercase font-black tracking-widest text-[#6a7d92] truncate">
                   <span>{headerInfo.breadcrumbs[0]}</span>
                   {headerInfo.breadcrumbs[1] && (
@@ -1665,18 +1665,18 @@ export default function App() {
               </div>
             </div>
 
-            {/* Right Side Header Controls: 1. Retornar ao Workstation, 2. Sino, 3. Ir Para Operação, 4. Escolher Tema, 5. Logout (Sair) */}
-            <div className="flex items-center gap-1.5 sm:gap-2 flex-shrink-0">
+            {/* Right Side Header Controls: Uniform square icons on mobile, rich labeled controls on desktop */}
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
               
-              {/* 1. BOTAO: RETORNAR AO WORKSTATION */}
+              {/* 1. BOTAO: RETORNAR AO WORKSTATION (Desktop/Tablet - on mobile use left Grid button) */}
               {user && activePanel !== 'visao-geral' && (
                 <button
                   type="button"
                   onClick={() => navigateToPanel('visao-geral')}
-                  className="bg-[#1e56f0] hover:bg-[#1848c8] text-white px-3 py-1.5 rounded-xl font-black text-[10px] md:text-[11px] uppercase tracking-wider shadow-md shadow-blue-500/20 hover:scale-[1.02] active:scale-95 transition-all cursor-pointer flex items-center gap-1.5 border border-blue-400/40 flex-shrink-0"
+                  className="hidden sm:flex bg-[#1e56f0] hover:bg-[#1848c8] text-white h-9 px-3 rounded-xl font-black text-[10px] md:text-[11px] uppercase tracking-wider shadow-md shadow-blue-500/20 hover:scale-[1.02] active:scale-95 transition-all cursor-pointer items-center justify-center gap-1.5 border border-blue-400/40 shrink-0"
                   title="Retornar para o Painel Workstation (Centro de Controle)"
                 >
-                  <LayoutGrid className="w-3.5 h-3.5 text-sky-200 flex-shrink-0" />
+                  <LayoutGrid className="w-3.5 h-3.5 text-sky-200 shrink-0" />
                   <span className="whitespace-nowrap font-black">Retornar ao Workstation</span>
                 </button>
               )}
@@ -1698,44 +1698,44 @@ export default function App() {
                       navigateToPanel(targetOp);
                     }
                   }}
-                  className="bg-[#1e56f0] hover:bg-[#1848c8] text-white px-3.5 py-2 rounded-xl font-black text-[10px] md:text-[11px] uppercase tracking-wider shadow-md shadow-blue-500/25 hover:scale-[1.02] active:scale-95 transition-all cursor-pointer flex items-center gap-1.5 border border-blue-400/30 flex-shrink-0"
+                  className="bg-[#1e56f0] hover:bg-[#1848c8] text-white w-9 h-9 sm:w-auto sm:h-9 sm:px-3.5 rounded-xl font-black text-[10px] md:text-[11px] uppercase tracking-wider shadow-md shadow-blue-500/25 hover:scale-[1.02] active:scale-95 transition-all cursor-pointer flex items-center justify-center gap-1.5 border border-blue-400/30 shrink-0"
                   title="Ir diretamente para a tela da operação vinculada ao seu perfil"
                 >
-                  <Zap className="w-3.5 h-3.5 fill-white text-white flex-shrink-0" />
+                  <Zap className="w-4 h-4 sm:w-3.5 sm:h-3.5 fill-white text-white shrink-0" />
                   <span className="hidden sm:inline whitespace-nowrap font-black">Ir para Operação</span>
                 </button>
               )}
 
-              {/* 5. THEME TOGGLE BUTTON (ESCOLHER O TEMA) */}
+              {/* 4. THEME TOGGLE BUTTON (ESCOLHER O TEMA) */}
               <button
                 type="button"
                 onClick={() => setTheme(prev => prev === 'dark' ? 'light' : 'dark')}
-                className={`px-3 py-2 rounded-xl border transition-all cursor-pointer flex items-center justify-center gap-1.5 flex-shrink-0 ${
+                className={`w-9 h-9 md:w-auto md:h-9 md:px-3 rounded-xl border transition-all cursor-pointer flex items-center justify-center gap-1.5 shrink-0 ${
                   theme === 'dark'
                     ? 'bg-[#151b23] border-[#222d3a] text-amber-400 hover:text-amber-300 hover:border-amber-400/40 shadow-xs'
                     : 'bg-white border-slate-200 text-slate-700 hover:text-[#1e56f0] hover:bg-slate-50 shadow-xs'
                 }`}
                 title={theme === 'dark' ? 'Mudar para Tema Claro' : 'Mudar para Tema Escuro'}
               >
-                {theme === 'dark' ? <Sun className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" /> : <Moon className="w-3.5 h-3.5 text-slate-700 flex-shrink-0" />}
+                {theme === 'dark' ? <Sun className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-amber-400 shrink-0" /> : <Moon className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-slate-700 shrink-0" />}
                 <span className="text-[10px] font-black uppercase tracking-wider hidden md:inline">
                   {theme === 'dark' ? 'Claro' : 'Escuro'}
                 </span>
               </button>
 
-              {/* 4. LOGOUT BUTTON (SAIR / LOGOUT) */}
+              {/* 5. LOGOUT BUTTON (SAIR / LOGOUT) */}
               <button
                 type="button"
                 onClick={handleLogout}
-                className={`px-3 py-2 rounded-xl border transition-all cursor-pointer flex items-center justify-center gap-1.5 flex-shrink-0 ${
+                className={`w-9 h-9 sm:w-auto sm:h-9 sm:px-3 rounded-xl border transition-all cursor-pointer flex items-center justify-center gap-1.5 shrink-0 ${
                   theme === 'dark'
                     ? 'bg-rose-950/40 border-rose-800/50 text-rose-400 hover:bg-rose-900/60 hover:border-rose-600 shadow-xs'
                     : 'bg-white border-red-200 text-red-600 hover:bg-red-50 shadow-xs'
                 }`}
                 title="Sair da Conta / Encerrar Sessão"
               >
-                <LogOut className="w-3.5 h-3.5 text-red-500 flex-shrink-0" />
-                <span className="text-[10px] font-black uppercase tracking-wider">
+                <LogOut className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-red-500 shrink-0" />
+                <span className="hidden sm:inline text-[10px] font-black uppercase tracking-wider">
                   Sair
                 </span>
               </button>
@@ -1743,12 +1743,12 @@ export default function App() {
           </header>
 
           {/* Inner Content Body */}
-          <main className="flex-1 p-2 md:p-3 lg:p-4.5 relative">
+          <main className="flex-1 p-2.5 sm:p-3 lg:p-4.5 pb-20 sm:pb-6 relative">
             
             {/* Subtle decorative glow */}
             <div className={`absolute top-0 left-0 w-96 h-96 bg-gradient-to-br ${headerInfo.color} rounded-full blur-3xl pointer-events-none opacity-40 z-0`} />
 
-            <div className={`relative z-10 ${activePanel.endsWith('-dashboard') ? 'max-w-full px-1' : 'max-w-[1300px]'} mx-auto w-full transition-all duration-300`}>
+            <div className={`relative z-10 ${activePanel.endsWith('-dashboard') ? 'max-w-full px-0.5 sm:px-1' : 'max-w-[1300px]'} mx-auto w-full transition-all duration-300`}>
               <AnimatePresence mode="wait">
                 <motion.div
                   key={activePanel}
@@ -1781,12 +1781,12 @@ export default function App() {
         {/* FLOATING BUTTON FOR DPO AI AGENT */}
         <button
           onClick={() => setIsDpoAgentOpen(true)}
-          className="fixed bottom-3 right-3 sm:bottom-5 sm:right-5 z-40 bg-gradient-to-r from-emerald-600 to-blue-600 hover:from-emerald-500 hover:to-blue-500 text-white p-2.5 sm:p-3.5 rounded-full shadow-2xl flex items-center gap-2 font-black text-xs cursor-pointer border-2 border-white/20 hover:scale-105 transition-all group"
+          className="fixed bottom-3.5 right-3.5 sm:bottom-5 sm:right-5 z-40 w-11 h-11 sm:w-auto sm:h-auto sm:px-4 sm:py-3 bg-gradient-to-r from-emerald-600 to-blue-600 hover:from-emerald-500 hover:to-blue-500 text-white rounded-full shadow-2xl flex items-center justify-center gap-2 font-black text-xs cursor-pointer border-2 border-white/20 hover:scale-105 transition-all group"
           title="Consultar Agente de IA DPO"
         >
           <span className="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full bg-emerald-400 animate-ping absolute -top-0.5 -right-0.5" />
           <span className="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full bg-emerald-400 absolute -top-0.5 -right-0.5" />
-          <svg className="w-4 h-4 sm:w-5 sm:h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <svg className="w-5 h-5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" />
           </svg>
           <span className="hidden sm:inline font-mono tracking-wider uppercase text-[11px]">Agente DPO IA</span>

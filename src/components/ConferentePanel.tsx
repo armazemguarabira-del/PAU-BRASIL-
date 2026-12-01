@@ -1255,13 +1255,13 @@ export default function ConferentePanel({ user, empresa, initialTab, theme = 'da
       </div>
 
       {/* CONTROLE DE JORNADA DO CONFERENTE */}
-      <div className="bg-[#151b23] border border-amber-500/40 rounded-xl p-4 flex flex-wrap items-center justify-between gap-4 shadow-lg">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-400 font-extrabold text-lg">
+      <div className="bg-[#151b23] border border-amber-500/40 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-lg">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-11 h-11 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-400 font-extrabold text-lg shrink-0">
             ⏱️
           </div>
-          <div>
-            <div className="flex items-center gap-2">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
               <h3 className="text-sm font-black text-white uppercase tracking-wider">Jornada do Conferente</h3>
               <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-widest ${
                 shiftStarted 
@@ -1279,75 +1279,83 @@ export default function ConferentePanel({ user, empresa, initialTab, theme = 'da
           </div>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-3 w-full sm:w-auto shrink-0">
           {!shiftStarted ? (
             <button
               type="button"
               onClick={handleStartShift}
-              className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs uppercase tracking-wider rounded-xl cursor-pointer transition-all shadow-md flex items-center gap-2"
+              className="w-full sm:w-auto px-5 py-2.5 min-h-[44px] bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs uppercase tracking-wider rounded-xl cursor-pointer transition-all shadow-md flex items-center justify-center gap-2"
             >
-              <Play className="w-4 h-4 fill-current" /> Iniciar Jornada
+              <Play className="w-4 h-4 fill-current shrink-0" /> Iniciar Jornada
             </button>
           ) : (
             <button
               type="button"
               onClick={handleEndShift}
-              className="px-5 py-2.5 bg-rose-600 hover:bg-rose-500 text-white font-extrabold text-xs uppercase tracking-wider rounded-xl cursor-pointer transition-all shadow-md flex items-center gap-2"
+              className="w-full sm:w-auto px-5 py-2.5 min-h-[44px] bg-rose-600 hover:bg-rose-500 text-white font-extrabold text-xs uppercase tracking-wider rounded-xl cursor-pointer transition-all shadow-md flex items-center justify-center gap-2"
             >
-              <X className="w-4 h-4" /> Encerrar Jornada
+              <X className="w-4 h-4 shrink-0" /> Encerrar Jornada
             </button>
           )}
         </div>
       </div>
 
       {/* QUADRO DE DEMANDAS PENDENTES (RESUMO CONFERENTE) */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        <div className="p-3.5 bg-[#151b23] border border-sky-500/30 rounded-xl flex items-center justify-between">
-          <div>
-            <span className="text-[10px] font-bold text-sky-400 uppercase tracking-wider block">R&R Pendentes</span>
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3">
+        <div className="p-3.5 bg-[#151b23] border border-sky-500/30 rounded-xl flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <span className="text-[10px] font-bold text-sky-400 uppercase tracking-wider block truncate">R&R Pendentes</span>
             <span className="text-xl font-black text-white font-mono mt-0.5 block">
               {openTasksList.length}
             </span>
           </div>
-          <Clock className="w-5 h-5 text-sky-400" />
+          <span className="w-9 h-9 rounded-lg bg-sky-500/10 flex items-center justify-center shrink-0">
+            <Clock className="w-5 h-5 text-sky-400" />
+          </span>
         </div>
 
-        <div className="p-3.5 bg-[#151b23] border border-purple-500/30 rounded-xl flex items-center justify-between">
-          <div>
-            <span className="text-[10px] font-bold text-purple-400 uppercase tracking-wider block">TMR Pendentes</span>
+        <div className="p-3.5 bg-[#151b23] border border-purple-500/30 rounded-xl flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <span className="text-[10px] font-bold text-purple-400 uppercase tracking-wider block truncate">TMR Pendentes</span>
             <span className="text-xl font-black text-white font-mono mt-0.5 block">
               {tmrDemands.filter(t => t.status !== 'done').length}
             </span>
           </div>
-          <FileSpreadsheet className="w-5 h-5 text-purple-400" />
+          <span className="w-9 h-9 rounded-lg bg-purple-500/10 flex items-center justify-center shrink-0">
+            <FileSpreadsheet className="w-5 h-5 text-purple-400" />
+          </span>
         </div>
 
-        <div className="p-3.5 bg-[#151b23] border border-emerald-500/30 rounded-xl flex items-center justify-between">
-          <div>
-            <span className="text-[10px] font-bold text-emerald-400 uppercase tracking-wider block">TMR Concluídas</span>
+        <div className="p-3.5 bg-[#151b23] border border-emerald-500/30 rounded-xl flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <span className="text-[10px] font-bold text-emerald-400 uppercase tracking-wider block truncate">TMR Concluídas</span>
             <span className="text-xl font-black text-white font-mono mt-0.5 block">
               {tmrDemands.filter(t => t.status === 'done').length}
             </span>
           </div>
-          <CheckCircle2 className="w-5 h-5 text-emerald-400" />
+          <span className="w-9 h-9 rounded-lg bg-emerald-500/10 flex items-center justify-center shrink-0">
+            <CheckCircle2 className="w-5 h-5 text-emerald-400" />
+          </span>
         </div>
 
-        <div className="p-3.5 bg-[#151b23] border border-amber-500/30 rounded-xl flex items-center justify-between">
-          <div>
-            <span className="text-[10px] font-bold text-amber-400 uppercase tracking-wider block">Leituras Temp.</span>
+        <div className="p-3.5 bg-[#151b23] border border-amber-500/30 rounded-xl flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <span className="text-[10px] font-bold text-amber-400 uppercase tracking-wider block truncate">Leituras Temp.</span>
             <span className="text-xl font-black text-white font-mono mt-0.5 block">
               {tempLogs.length}
             </span>
           </div>
-          <Thermometer className="w-5 h-5 text-amber-400" />
+          <span className="w-9 h-9 rounded-lg bg-amber-500/10 flex items-center justify-center shrink-0">
+            <Thermometer className="w-5 h-5 text-amber-400" />
+          </span>
         </div>
       </div>
 
       {/* NAV TABS: R&R | TMR | Validades | Temperatura | WLP | 5S | Retorno Rota | Guia Ações */}
-      <div className={`grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2 bg-[#151b23] border border-[#222d3a] p-2 rounded-xl w-full transition-opacity duration-150 ${isPendingTab ? 'opacity-70' : 'opacity-100'}`}>
+      <div className={`grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-1.5 sm:gap-2 bg-[#151b23] border border-[#222d3a] p-2 rounded-xl w-full transition-opacity duration-150 ${isPendingTab ? 'opacity-70' : 'opacity-100'}`}>
         <button
           onClick={() => handleSelectTab('rr')}
-          className={`px-3 py-2.5 rounded-lg font-sans font-bold text-xs uppercase tracking-wider transition-all border-none cursor-pointer flex items-center justify-center gap-1.5 ${
+          className={`px-2 sm:px-3 py-2.5 min-h-[44px] rounded-lg font-sans font-bold text-[11px] sm:text-xs uppercase tracking-wider transition-all border-none cursor-pointer flex items-center justify-center gap-1.5 ${
             panelTab === 'rr'
               ? 'bg-sky-600 text-white font-black shadow-md'
               : 'text-[#6a7d92] hover:text-white bg-transparent'
@@ -1362,7 +1370,7 @@ export default function ConferentePanel({ user, empresa, initialTab, theme = 'da
 
         <button
           onClick={() => handleSelectTab('tmr')}
-          className={`px-3 py-2.5 rounded-lg font-sans font-bold text-xs uppercase tracking-wider transition-all border-none cursor-pointer flex items-center justify-center gap-1.5 ${
+          className={`px-2 sm:px-3 py-2.5 min-h-[44px] rounded-lg font-sans font-bold text-[11px] sm:text-xs uppercase tracking-wider transition-all border-none cursor-pointer flex items-center justify-center gap-1.5 ${
             panelTab === 'tmr'
               ? 'bg-purple-600 text-white font-black shadow-md'
               : 'text-[#6a7d92] hover:text-white bg-transparent'
@@ -1377,7 +1385,7 @@ export default function ConferentePanel({ user, empresa, initialTab, theme = 'da
 
         <button
           onClick={() => handleSelectTab('validade')}
-          className={`px-3 py-2.5 rounded-lg font-sans font-bold text-xs uppercase tracking-wider transition-all border-none cursor-pointer flex items-center justify-center gap-1.5 ${
+          className={`px-2 sm:px-3 py-2.5 min-h-[44px] rounded-lg font-sans font-bold text-[11px] sm:text-xs uppercase tracking-wider transition-all border-none cursor-pointer flex items-center justify-center gap-1.5 ${
             panelTab === 'validade'
               ? 'bg-emerald-600 text-white font-black shadow-md'
               : 'text-[#6a7d92] hover:text-white bg-transparent'
@@ -1389,7 +1397,7 @@ export default function ConferentePanel({ user, empresa, initialTab, theme = 'da
 
         <button
           onClick={() => handleSelectTab('temperatura')}
-          className={`px-3 py-2.5 rounded-lg font-sans font-bold text-xs uppercase tracking-wider transition-all border-none cursor-pointer flex items-center justify-center gap-1.5 ${
+          className={`px-2 sm:px-3 py-2.5 min-h-[44px] rounded-lg font-sans font-bold text-[11px] sm:text-xs uppercase tracking-wider transition-all border-none cursor-pointer flex items-center justify-center gap-1.5 ${
             panelTab === 'temperatura'
               ? 'bg-rose-600 text-white font-black shadow-md'
               : 'text-[#6a7d92] hover:text-white bg-transparent'
@@ -1401,19 +1409,19 @@ export default function ConferentePanel({ user, empresa, initialTab, theme = 'da
 
         <button
           onClick={() => handleSelectTab('wlp')}
-          className={`px-3 py-2.5 rounded-lg font-sans font-bold text-xs uppercase tracking-wider transition-all border-none cursor-pointer flex items-center justify-center gap-1.5 ${
+          className={`px-2 sm:px-3 py-2.5 min-h-[44px] rounded-lg font-sans font-bold text-[11px] sm:text-xs uppercase tracking-wider transition-all border-none cursor-pointer flex items-center justify-center gap-1.5 ${
             panelTab === 'wlp'
               ? 'bg-amber-500 text-slate-950 font-black shadow-md'
               : 'text-[#6a7d92] hover:text-white bg-transparent'
           }`}
         >
-          <Clock className="w-4 h-4 shrink-0 text-slate-900" />
+          <Clock className={`w-4 h-4 shrink-0 ${panelTab === 'wlp' ? 'text-slate-950' : 'text-amber-400'}`} />
           <span className="truncate">5. WLP & Turno</span>
         </button>
 
         <button
           onClick={() => handleSelectTab('5s')}
-          className={`px-3 py-2.5 rounded-lg font-sans font-bold text-xs uppercase tracking-wider transition-all border-none cursor-pointer flex items-center justify-center gap-1.5 ${
+          className={`px-2 sm:px-3 py-2.5 min-h-[44px] rounded-lg font-sans font-bold text-[11px] sm:text-xs uppercase tracking-wider transition-all border-none cursor-pointer flex items-center justify-center gap-1.5 ${
             panelTab === '5s'
               ? 'bg-amber-500 text-slate-950 font-black shadow-md'
               : 'text-[#6a7d92] hover:text-white bg-transparent'
@@ -1425,7 +1433,7 @@ export default function ConferentePanel({ user, empresa, initialTab, theme = 'da
 
         <button
           onClick={() => handleSelectTab('retorno_rota')}
-          className={`px-3 py-2.5 rounded-lg font-sans font-bold text-xs uppercase tracking-wider transition-all border-none cursor-pointer flex items-center justify-center gap-1.5 ${
+          className={`px-2 sm:px-3 py-2.5 min-h-[44px] rounded-lg font-sans font-bold text-[11px] sm:text-xs uppercase tracking-wider transition-all border-none cursor-pointer flex items-center justify-center gap-1.5 ${
             panelTab === 'retorno_rota'
               ? 'bg-indigo-600 text-white font-black shadow-md'
               : 'text-[#6a7d92] hover:text-white bg-transparent'
@@ -1437,7 +1445,7 @@ export default function ConferentePanel({ user, empresa, initialTab, theme = 'da
 
         <button
           onClick={() => handleSelectTab('acoes')}
-          className={`px-3 py-2.5 rounded-lg font-sans font-bold text-xs uppercase tracking-wider transition-all border-none cursor-pointer flex items-center justify-center gap-1.5 ${
+          className={`px-2 sm:px-3 py-2.5 min-h-[44px] rounded-lg font-sans font-bold text-[11px] sm:text-xs uppercase tracking-wider transition-all border-none cursor-pointer flex items-center justify-center gap-1.5 ${
             panelTab === 'acoes'
               ? 'bg-amber-500 text-slate-950 font-black shadow-md'
               : 'text-[#6a7d92] hover:text-white bg-transparent'
@@ -1767,16 +1775,16 @@ export default function ConferentePanel({ user, empresa, initialTab, theme = 'da
 
             <div className="flex flex-col gap-4">
               {/* Seleção de Tipo de Placa: Casa vs Terceiros */}
-              <div className="p-3 bg-[#11161d] border border-[#222d3a] rounded-xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+              <div className="p-3 bg-[#11161d] border border-[#222d3a] rounded-xl flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
                 <span className="text-xs font-bold text-amber-400 uppercase tracking-wider flex items-center gap-2">
-                  <Truck className="w-4 h-4 text-amber-400" />
+                  <Truck className="w-4 h-4 text-amber-400 shrink-0" />
                   Classificação da Carreta TMR:
                 </span>
-                <div className="flex items-center gap-2 bg-[#1b222c] p-1 rounded-lg border border-[#2c3848]">
+                <div className="grid grid-cols-1 sm:grid-cols-2 items-center gap-1.5 bg-[#1b222c] p-1 rounded-lg border border-[#2c3848] w-full sm:w-auto">
                   <button
                     type="button"
                     onClick={() => setTmrTipoPlaca('casa')}
-                    className={`px-3 py-1.5 rounded-md text-xs font-bold uppercase tracking-wider transition-all cursor-pointer ${
+                    className={`px-3 py-2 min-h-[40px] rounded-md text-xs font-bold uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center text-center ${
                       tmrTipoPlaca === 'casa'
                         ? 'bg-amber-500 text-slate-950 font-black shadow-sm'
                         : 'text-slate-400 hover:text-white bg-transparent'
@@ -1787,7 +1795,7 @@ export default function ConferentePanel({ user, empresa, initialTab, theme = 'da
                   <button
                     type="button"
                     onClick={() => setTmrTipoPlaca('terceiros')}
-                    className={`px-3 py-1.5 rounded-md text-xs font-bold uppercase tracking-wider transition-all cursor-pointer ${
+                    className={`px-3 py-2 min-h-[40px] rounded-md text-xs font-bold uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center text-center ${
                       tmrTipoPlaca === 'terceiros'
                         ? 'bg-purple-600 text-white font-black shadow-sm'
                         : 'text-slate-400 hover:text-white bg-transparent'
@@ -2020,18 +2028,18 @@ export default function ConferentePanel({ user, empresa, initialTab, theme = 'da
                 </p>
               </div>
 
-            <div className="flex items-center gap-2 bg-[#151b23] p-1 rounded-xl border border-[#222d3a]">
+            <div className="grid grid-cols-2 sm:flex items-center gap-1.5 sm:gap-2 bg-[#151b23] p-1 rounded-xl border border-[#222d3a] w-full md:w-auto shrink-0">
               <button
                 type="button"
                 onClick={() => setTmrSubTab('ativas')}
-                className={`px-4 py-2 rounded-lg text-xs font-black uppercase tracking-wider transition-all cursor-pointer flex items-center gap-1.5 ${
+                className={`px-3 sm:px-4 py-2 min-h-[40px] rounded-lg text-[11px] sm:text-xs font-black uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
                   tmrSubTab === 'ativas'
                     ? 'bg-purple-600 text-white shadow-xs'
                     : 'text-slate-400 hover:text-white bg-transparent'
                 }`}
               >
-                <span>⚡ Demandas Ativas</span>
-                <span className="bg-purple-950 text-purple-200 text-[10px] px-2 py-0.5 rounded-full font-mono font-bold">
+                <span className="truncate">⚡ Ativas</span>
+                <span className="bg-purple-950 text-purple-200 text-[10px] px-2 py-0.5 rounded-full font-mono font-bold shrink-0">
                   {tmrDemands.filter(t => t.status !== 'done').length}
                 </span>
               </button>
@@ -2039,13 +2047,13 @@ export default function ConferentePanel({ user, empresa, initialTab, theme = 'da
               <button
                 type="button"
                 onClick={() => setTmrSubTab('historico')}
-                className={`px-4 py-2 rounded-lg text-xs font-black uppercase tracking-wider transition-all cursor-pointer flex items-center gap-1.5 ${
+                className={`px-3 sm:px-4 py-2 min-h-[40px] rounded-lg text-[11px] sm:text-xs font-black uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
                   tmrSubTab === 'historico'
                     ? 'bg-amber-500 text-slate-950 font-black shadow-xs'
                     : 'text-slate-400 hover:text-white bg-transparent'
                 }`}
               >
-                <span>📜 Guia de Histórico ({tmrDemands.length})</span>
+                <span className="truncate">📜 Histórico ({tmrDemands.length})</span>
               </button>
             </div>
           </div>

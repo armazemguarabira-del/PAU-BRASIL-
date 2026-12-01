@@ -154,9 +154,9 @@ export const OperationalCollaboratorPnpBanner = React.memo<OperationalCollaborat
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 w-full xl:w-auto min-w-0">
               {/* 1. EFC (CARREGAMENTO) */}
               <div className="bg-[#0b1222]/90 border border-indigo-500/30 rounded-xl p-2.5 px-3 min-w-0">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-1.5">
                   <span className="text-[9px] font-black uppercase text-indigo-300 block truncate">1. EFC (Carregamento)</span>
-                  <Truck className="w-3 h-3 text-indigo-400 shrink-0" />
+                  <Truck className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
                 </div>
                 <div className="flex items-baseline gap-1 mt-0.5 flex-wrap">
                   <strong className="text-base font-black font-mono text-emerald-400">
@@ -263,7 +263,7 @@ export const OperationalCollaboratorPnpBanner = React.memo<OperationalCollaborat
             /* COCKPIT EXCLUSIVO DE PNP (HL/HH) */
             <div className="flex items-center gap-2.5 sm:gap-3 w-full xl:w-auto min-w-0">
               {/* PNP META VS REAL */}
-              <div className="bg-[#0b1222]/90 border border-indigo-500/40 rounded-xl p-2.5 px-4 min-w-[200px] sm:min-w-[220px]">
+              <div className="bg-[#0b1222]/90 border border-indigo-500/40 rounded-xl p-3 px-4 w-full xl:w-auto min-w-0 sm:min-w-[220px]">
                 <span className="text-[9px] font-black uppercase tracking-wider text-indigo-300 block truncate">PNP (HL/HH)</span>
                 <div className="flex items-baseline gap-1.5 mt-0.5 flex-wrap">
                   <strong className="text-lg font-black font-mono text-emerald-400">{realPnp.toFixed(2)}</strong>
@@ -281,7 +281,7 @@ export const OperationalCollaboratorPnpBanner = React.memo<OperationalCollaborat
           {/* BOTÃO DRILLDOWN */}
           <button
             onClick={() => setShowModal(true)}
-            className="w-full xl:w-auto px-4 py-2.5 bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-500 hover:to-blue-500 text-white font-black text-xs uppercase tracking-wider rounded-xl transition-all shadow-lg flex items-center justify-center gap-2 cursor-pointer shrink-0 border border-indigo-400/40"
+            className="w-full xl:w-auto min-h-[42px] px-4 py-2.5 bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-500 hover:to-blue-500 text-white font-black text-xs uppercase tracking-wider rounded-xl transition-all shadow-lg flex items-center justify-center gap-2 cursor-pointer shrink-0 border border-indigo-400/40"
           >
             <span className="truncate">Minhas Atividades (Meta vs Real)</span>
             <ChevronRight className="w-4 h-4 shrink-0" />

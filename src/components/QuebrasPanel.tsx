@@ -945,37 +945,38 @@ export default function QuebrasPanel({ user, empresa, shiftStarted, onRequireShi
   return (
     <div className="flex flex-col gap-6">
       
-      <div className="flex items-center justify-between p-4 bg-white dark:bg-[#11151c] border border-slate-200 dark:border-[#222d3a] rounded-xl w-full shadow-xs flex-wrap gap-2">
-        <span className="font-sans font-black text-sm tracking-widest text-rose-600 dark:text-[#ef4444] uppercase">💥 CONTROLE DE QUEBRAS E AVARIAS</span>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between p-3.5 sm:p-4 bg-white dark:bg-[#11151c] border border-slate-200 dark:border-[#222d3a] rounded-xl w-full shadow-xs gap-2">
+        <span className="font-sans font-black text-xs sm:text-sm tracking-widest text-rose-600 dark:text-[#ef4444] uppercase">💥 CONTROLE DE QUEBRAS E AVARIAS</span>
       </div>
 
       <SopBannerViewer operation="quebras" operationName="Quebras e Avarias" theme="dark" />
 
-      <div className="ptabs border-b border-[#222d3a] flex items-center justify-between gap-2 flex-wrap pb-1">
-        <div className="flex gap-2 flex-wrap">
+      <div className="ptabs border-b border-[#222d3a] flex flex-col lg:flex-row lg:items-center justify-between gap-2 pb-2">
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-1.5 sm:gap-2 w-full lg:w-auto">
           <button 
             onClick={() => setActiveTab('form')}
-            className={`ptab py-2 px-6 font-sans font-bold text-xs uppercase cursor-pointer relative ${activeTab === 'form' ? 'text-[#ef4444] border-b-2 border-b-[#ef4444]' : 'text-[#6a7d92] hover:text-[#e8eef5]'}`}
+            className={`ptab py-2 px-3 sm:px-5 min-h-[40px] rounded-lg sm:rounded-none font-sans font-bold text-[11px] sm:text-xs uppercase cursor-pointer relative flex items-center justify-center ${activeTab === 'form' ? 'text-[#ef4444] bg-[#ef4444]/10 sm:bg-transparent border-b-2 border-b-[#ef4444]' : 'text-[#6a7d92] hover:text-[#e8eef5] bg-[#151b23]/40 sm:bg-transparent'}`}
           >
-            📝 Cadastrar Quebra
+            📝 Cadastrar
           </button>
           <button 
             onClick={() => setActiveTab('import')}
-            className={`ptab py-2 px-6 font-sans font-bold text-xs uppercase cursor-pointer relative ${activeTab === 'import' ? 'text-[#ef4444] border-b-2 border-b-[#ef4444]' : 'text-[#6a7d92] hover:text-[#e8eef5]'}`}
+            className={`ptab py-2 px-3 sm:px-5 min-h-[40px] rounded-lg sm:rounded-none font-sans font-bold text-[11px] sm:text-xs uppercase cursor-pointer relative flex items-center justify-center ${activeTab === 'import' ? 'text-[#ef4444] bg-[#ef4444]/10 sm:bg-transparent border-b-2 border-b-[#ef4444]' : 'text-[#6a7d92] hover:text-[#e8eef5] bg-[#151b23]/40 sm:bg-transparent'}`}
           >
-            📥 Importar Banco / Planilha
+            📥 Importar
           </button>
           <button 
             onClick={() => setActiveTab('stats')}
-            className={`ptab py-2 px-6 font-sans font-bold text-xs uppercase cursor-pointer relative ${activeTab === 'stats' ? 'text-[#ef4444] border-b-2 border-b-[#ef4444]' : 'text-[#6a7d92] hover:text-[#e8eef5]'}`}
+            className={`ptab py-2 px-3 sm:px-5 min-h-[40px] rounded-lg sm:rounded-none font-sans font-bold text-[11px] sm:text-xs uppercase cursor-pointer relative flex items-center justify-center ${activeTab === 'stats' ? 'text-[#ef4444] bg-[#ef4444]/10 sm:bg-transparent border-b-2 border-b-[#ef4444]' : 'text-[#6a7d92] hover:text-[#e8eef5] bg-[#151b23]/40 sm:bg-transparent'}`}
           >
-            📊 Produtividade do Dia
+            📊 Produtividade
           </button>
           <button 
             onClick={() => setActiveTab('hist')}
-            className={`ptab py-2 px-6 font-sans font-bold text-xs uppercase cursor-pointer relative ${activeTab === 'hist' ? 'text-[#ef4444] border-b-2 border-b-[#ef4444]' : 'text-[#6a7d92] hover:text-[#e8eef5]'}`}
+            className={`ptab py-2 px-3 sm:px-5 min-h-[40px] rounded-lg sm:rounded-none font-sans font-bold text-[11px] sm:text-xs uppercase cursor-pointer relative flex items-center justify-center gap-1.5 ${activeTab === 'hist' ? 'text-[#ef4444] bg-[#ef4444]/10 sm:bg-transparent border-b-2 border-b-[#ef4444]' : 'text-[#6a7d92] hover:text-[#e8eef5] bg-[#151b23]/40 sm:bg-transparent'}`}
           >
-            📋 Histórico <span className="ml-1.5 px-2 py-0.5 rounded-full bg-[#151b23] border border-[#222d3a] text-[10px] text-snow">
+            <span>📋 Histórico</span>
+            <span className="px-2 py-0.5 rounded-full bg-[#151b23] border border-[#222d3a] text-[10px] text-snow shrink-0">
               {isDataLoading && dateFilteredQuebras.length === 0 ? '...' : dateFilteredQuebras.length}
             </span>
           </button>
@@ -985,10 +986,10 @@ export default function QuebrasPanel({ user, empresa, shiftStarted, onRequireShi
         <button
           type="button"
           onClick={() => setShowExportModal(true)}
-          className="px-3.5 py-1.5 rounded-lg bg-gradient-to-r from-rose-600 to-red-700 hover:from-rose-700 hover:to-red-800 text-white font-black text-xs uppercase tracking-wider flex items-center gap-2 shadow-sm transition-all cursor-pointer border border-rose-500 shrink-0 ml-auto my-1"
+          className="w-full sm:w-auto px-3.5 py-2 min-h-[40px] rounded-lg bg-gradient-to-r from-rose-600 to-red-700 hover:from-rose-700 hover:to-red-800 text-white font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-sm transition-all cursor-pointer border border-rose-500 shrink-0 lg:ml-auto"
           title="Exportar dados de Quebras escolhendo datas personalizadas"
         >
-          <FileSpreadsheet className="w-3.5 h-3.5" />
+          <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" />
           <span>Exportar por Período</span>
         </button>
       </div>

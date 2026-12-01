@@ -43,11 +43,12 @@ body.light-theme {
   --amber-glow: rgba(30, 86, 240, 0.08);
 }
 
+html,
 body {
   background-color: var(--ink);
   color: var(--snow);
   font-family: 'Plus Jakarta Sans', 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  overflow-x: hidden;
+  overflow-x: clip;
   min-height: 100vh;
   font-size: 13px;
   -webkit-font-smoothing: antialiased;
@@ -573,6 +574,15 @@ body.light-theme .shadow-2xl {
   pointer-events: auto;
   transform: translateY(0);
 }
+@media (max-width: 640px) {
+  .toast {
+    left: 16px;
+    right: 16px;
+    bottom: 72px;
+    text-align: center;
+    max-width: calc(100vw - 32px);
+  }
+}
 
 /* Welcome Greeting Banner theme overrides */
 .welcome-banner {
@@ -881,8 +891,31 @@ table td,
 /* Adaptive sidebar adjustments for tablet and narrow viewports */
 @media (max-width: 1024px) {
   [id$="-dashboard-wrapper"] .grid {
-    gap: 6px !important;
+    gap: 8px !important;
   }
 }
 
+/* Mobile alignment, centering and symmetry refinements (< 640px) */
+@media (max-width: 640px) {
+  [id$="-dashboard-wrapper"] {
+    padding: 10px !important;
+    gap: 10px !important;
+  }
+
+  [id$="-dashboard-wrapper"] .h-\[115px\],
+  [id$="-dashboard-wrapper"] .h-\[110px\] {
+    height: auto !important;
+    min-height: 82px !important;
+  }
+
+  [id$="-dashboard-wrapper"] .grid-cols-4,
+  [id$="-dashboard-wrapper"] .grid-cols-5,
+  [id$="-dashboard-wrapper"] .grid-cols-6 {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+
+  .ptabs {
+    gap: 4px !important;
+  }
+}
 
