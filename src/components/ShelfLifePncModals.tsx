@@ -1,23 +1,20 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
-import * as XLSX from 'xlsx';
-import {
-  ShelfItem,
-  PncItem,
-  getProductConversionData,
-  saveShelfItem,
-  savePncItem,
-  importShelfItemsBulk
-} from '../utils/pncManager';
-import { lookupProductByCode, getUnifiedCatalogList } from '../utils/productCatalogData';
+import React, { useState, useEffect } from 'react';
+import { ShelfItem, PncItem, getProductConversionData, saveShelfItem, savePncItem, enrichPncItem } from '../utils/pncManager';
+import { PRODUCTS } from '../planosData';
+import { PRODUCT_MASTER_DATA } from '../data/productMasterData';
 import { 
   X, 
   Plus, 
   Upload, 
   Check, 
   AlertTriangle, 
+  Layers, 
+  DollarSign, 
+  Box, 
+  Calendar, 
   FileSpreadsheet, 
-  Info,
-  Sparkles
+  Trash2, 
+  Info 
 } from 'lucide-react';
 
 // =========================================================================
@@ -41,16 +38,14 @@ export const NewShelfItemModal: React.FC<NewShelfItemModalProps> = ({
   const [data, setData] = useState<string>(todayISO);
   const [codigo, setCodigo] = useState<string>('');
   const [descricao, setDescricao] = useState<string>('');
-  const [manualDescEdited, setManualDescEdited] = useState<boolean>(false);
-  const [catalogMatched, setCatalogMatched] = useState<boolean>(false);
   const [quantidadeUnidades, setQuantidadeUnidades] = useState<number | ''>('');
   const [lote, setLote] = useState<string>('');
   const [validade, setValidade] = useState<string>(todayISO);
-  const [codigoMotivo] = useState<string>('533');
-  const [departamento] = useState<string>('ARMAZEM');
-  const [motivoDescricao] = useState<string>('PRODUTO VENCIDO - ARMAZEM');
-  const [localizacao] = useState<string>('Armazém Central');
-  const [bloco] = useState<string>('Bloco B');
+  const [codigoMotivo, setCodigoMotivo] = useState<string>('533');
+  const [departamento, setDepartamento] = useState<string>('ARMAZEM');
+  const [motivoDescricao, setMotivoDescricao] = useState<string>('PRODUTO VENCIDO - ARMAZEM');
+  const [localizacao, setLocalizacao] = useState<string>('Armazém Central');
+  const [bloco, setBloco] = useState<string>('Bloco B');
   const [statusDespejo, setStatusDespejo] = useState<'Pendente' | 'Concluído' | 'Em Andamento'>('Pendente');
   const [observacoes, setObservacoes] = useState<string>('');
 
@@ -58,41 +53,15 @@ export const NewShelfItemModal: React.FC<NewShelfItemModalProps> = ({
   const [fatorHectoPorUnidade, setFatorHectoPorUnidade] = useState<number>(0.0035);
   const [precoUnitario, setPrecoUnitario] = useState<number>(2.50);
 
-  const catalogProducts = useMemo(() => getUnifiedCatalogList(empresaId), [empresaId]);
-
-  // Resetar ao abrir modal
+  // Recalcular dados quando o SKU muda
   useEffect(() => {
-    if (isOpen) {
-      setManualDescEdited(false);
-    }
-  }, [isOpen]);
-
-  // Recalcular e preencher descrição automaticamente sempre que o código SKU mudar
-  useEffect(() => {
-    const trimmed = codigo.trim();
-    if (!trimmed) {
-      setCatalogMatched(false);
-      if (!manualDescEdited) setDescricao('');
-      return;
-    }
-
-    const conv = getProductConversionData(trimmed, undefined, empresaId);
-    const lookup = lookupProductByCode(trimmed, empresaId);
-    const matched = Boolean(lookup || conv.foundInCatalog);
-    setCatalogMatched(matched);
-
-    if (matched) {
-      if (!manualDescEdited) {
-        setDescricao(lookup?.descricao || conv.descricao);
-      }
-      setFatorHectoPorUnidade(conv.fatorHectoPorUnidade);
-      setPrecoUnitario(conv.precoUnitario);
-    } else if (!manualDescEdited) {
-      setDescricao('');
+    if (codigo) {
+      const conv = getProductConversionData(codigo, descricao);
+      setDescricao(conv.descricao);
       setFatorHectoPorUnidade(conv.fatorHectoPorUnidade);
       setPrecoUnitario(conv.precoUnitario);
     }
-  }, [codigo, empresaId, manualDescEdited]);
+  }, [codigo]);
 
   if (!isOpen) return null;
 
@@ -102,18 +71,15 @@ export const NewShelfItemModal: React.FC<NewShelfItemModalProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!codigo.trim() || qtdNum <= 0) {
+    if (!codigo || qtdNum <= 0) {
       alert('Por favor, informe o SKU e a quantidade em unidades.');
       return;
     }
 
-    const conv = getProductConversionData(codigo.trim(), descricao || undefined, empresaId);
-    const finalDesc = descricao.trim() || conv.descricao;
-
     const saved = saveShelfItem({
       data,
-      codigo: codigo.trim(),
-      descricao: finalDesc,
+      codigo,
+      descricao: descricao || `Produto ${codigo}`,
       quantidadeUnidades: qtdNum,
       codigoMotivo,
       departamento,
@@ -132,13 +98,6 @@ export const NewShelfItemModal: React.FC<NewShelfItemModalProps> = ({
       observacoes
     }, empresaId);
 
-    setCodigo('');
-    setDescricao('');
-    setManualDescEdited(false);
-    setQuantidadeUnidades('');
-    setLote('');
-    setObservacoes('');
-
     onSuccess(saved);
     onClose();
   };
@@ -156,7 +115,7 @@ export const NewShelfItemModal: React.FC<NewShelfItemModalProps> = ({
                 Novo Item em Shelf Life (Produto Vencido)
               </h3>
               <p className="text-[11px] text-slate-400">
-                Digite o código SKU para preencher a descrição, fator hL e valor automaticamente
+                Cadastro manual com conversão automática de Unidades para Hectolitros e Valor Financeiro
               </p>
             </div>
           </div>
@@ -180,15 +139,12 @@ export const NewShelfItemModal: React.FC<NewShelfItemModalProps> = ({
                 list="shelf-products-list"
                 required
                 value={codigo}
-                onChange={(e) => {
-                  setManualDescEdited(false);
-                  setCodigo(e.target.value);
-                }}
+                onChange={(e) => setCodigo(e.target.value)}
                 placeholder="Ex: 4293, 19321, 29580, 2008..."
                 className="w-full px-3.5 py-2 rounded-xl text-xs bg-slate-50 dark:bg-[#0d1117] border border-slate-200 dark:border-[#222d3a] text-slate-900 dark:text-white font-mono focus:ring-2 focus:ring-red-500 outline-hidden"
               />
               <datalist id="shelf-products-list">
-                {catalogProducts.map((p, idx) => (
+                {PRODUCTS.map((p, idx) => (
                   <option key={`shelf-opt-${p.codigo}-${idx}`} value={p.codigo}>{p.descricao}</option>
                 ))}
               </datalist>
@@ -213,24 +169,14 @@ export const NewShelfItemModal: React.FC<NewShelfItemModalProps> = ({
 
             {/* Descrição do Produto */}
             <div className="md:col-span-2">
-              <div className="flex items-center justify-between mb-1">
-                <label className="block text-[11px] font-black uppercase text-slate-500 dark:text-slate-400">
-                  Descrição do Produto
-                </label>
-                {catalogMatched && (
-                  <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
-                    <Sparkles className="w-3 h-3" /> Preenchido automaticamente pelo catálogo
-                  </span>
-                )}
-              </div>
+              <label className="block text-[11px] font-black uppercase text-slate-500 dark:text-slate-400 mb-1">
+                Descrição do Produto
+              </label>
               <input
                 type="text"
                 value={descricao}
-                onChange={(e) => {
-                  setManualDescEdited(true);
-                  setDescricao(e.target.value);
-                }}
-                placeholder="Preenchimento automático ao informar o SKU..."
+                onChange={(e) => setDescricao(e.target.value)}
+                placeholder="Descrição completa do produto"
                 className="w-full px-3.5 py-2 rounded-xl text-xs bg-slate-50 dark:bg-[#0d1117] border border-slate-200 dark:border-[#222d3a] text-slate-900 dark:text-white focus:ring-2 focus:ring-red-500 outline-hidden"
               />
             </div>
@@ -381,7 +327,7 @@ export const NewShelfItemModal: React.FC<NewShelfItemModalProps> = ({
 };
 
 // =========================================================================
-// MODAL 2: IMPORTAÇÃO EM MASSA DE SHELF LIFE (CSV, EXCEL, JSON, TABELA COLADA)
+// MODAL 2: IMPORTAÇÃO EM MASSA DE SHELF LIFE (CSV, EXCEL, TABELA COLADA)
 // =========================================================================
 interface ImportShelfBulkModalProps {
   isOpen: boolean;
@@ -389,42 +335,6 @@ interface ImportShelfBulkModalProps {
   onSuccess: (count: number) => void;
   empresaId: string;
 }
-
-const normalizeDateToISO = (raw: any, fallbackISO: string): string => {
-  if (!raw) return fallbackISO;
-  if (typeof raw === 'number' && raw > 25000 && raw < 80000) {
-    // Excel serial date
-    const utcDays = Math.floor(raw - 25569);
-    const d = new Date(utcDays * 86400 * 1000);
-    if (!Number.isNaN(d.getTime())) return d.toISOString().substring(0, 10);
-  }
-  const str = String(raw).trim();
-  if (/^\d{4}-\d{2}-\d{2}/.test(str)) return str.substring(0, 10);
-  if (str.includes('/')) {
-    const parts = str.split('/');
-    if (parts.length === 3) {
-      const d = parts[0].padStart(2, '0');
-      const m = parts[1].padStart(2, '0');
-      const y = parts[2].length === 2 ? `20${parts[2]}` : parts[2].substring(0, 4);
-      return `${y}-${m}-${d}`;
-    }
-  }
-  return fallbackISO;
-};
-
-const parseNumericPT = (val: any): number => {
-  if (typeof val === 'number') return Number.isFinite(val) ? val : 0;
-  const s = String(val || '').replace(/R\$|hL|un|cx/gi, '').trim();
-  if (!s) return 0;
-  // Detect PT-BR format like 1.234,56 vs US 149.74
-  if (s.includes(',') && s.includes('.')) {
-    return Number(s.replace(/\./g, '').replace(',', '.')) || 0;
-  }
-  if (s.includes(',')) {
-    return Number(s.replace(',', '.')) || 0;
-  }
-  return Number(s) || 0;
-};
 
 export const ImportShelfBulkModal: React.FC<ImportShelfBulkModalProps> = ({
   isOpen,
@@ -435,258 +345,96 @@ export const ImportShelfBulkModal: React.FC<ImportShelfBulkModalProps> = ({
   const [pasteText, setPasteText] = useState<string>('');
   const [parsedItems, setParsedItems] = useState<Partial<ShelfItem>[]>([]);
   const [errorMsg, setErrorMsg] = useState<string>('');
-  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const sampleFormat = `18/01/2026\t4293\tPEPSI BLACK PET 200ML SH C/12\t144\t533 ARMAZEM PRODUTO VENCIDO - ARMAZEM\t1.04\t149.74\t0.2880\n11/02/2026\t19321\tGUARANA ANTARCTICA ZERO PET 200ML SH C/12\t144\t533 ARMAZEM PRODUTO VENCIDO - ARMAZEM\t1.07\t154.14\t0.2880\n17/02/2026\t29580\tSTELLA ARTOIS PURE GOLD LONG NECK 330ML SP SH C/4\t14\t533 ARMAZEM PRODUTO VENCIDO - ARMAZEM\t4.46\t62.39\t0.0462\n21/02/2026\t2008\tANTARCTICA SUBZERO LATA 350ML SH C/12 NPAL\t12\t533 ARMAZEM PRODUTO VENCIDO - ARMAZEM\t2.25\t27.01\t0.0420\n22/02/2026\t2008\tANTARCTICA SUBZERO LATA 350ML SH C/12 NPAL\t4\t533 ARMAZEM PRODUTO VENCIDO - ARMAZEM\t2.25\t9.00\t0.0140`;
 
-  const buildShelfItemFromFields = (fields: {
-    data?: any;
-    codigo?: any;
-    descricao?: any;
-    quantidade?: any;
-    preco?: any;
-    valor?: any;
-    hectolitros?: any;
-    motivo?: any;
-    lote?: any;
-  }): Partial<ShelfItem> | null => {
-    const todayISO = new Date().toISOString().substring(0, 10);
-    const rawCod = String(fields.codigo ?? '').trim();
-    const qtdUn = Math.round(parseNumericPT(fields.quantidade));
-    if (!rawCod || qtdUn <= 0) return null;
-
-    const dataISO = normalizeDateToISO(fields.data, todayISO);
-    const rawDesc = String(fields.descricao ?? '').trim();
-    const lookup = lookupProductByCode(rawCod, empresaId);
-    const conv = getProductConversionData(rawCod, rawDesc || lookup?.descricao || undefined, empresaId);
-    const resolvedDesc = rawDesc || lookup?.descricao || conv.descricao;
-
-    const cleanPrice = fields.preco !== undefined && String(fields.preco).trim() !== ''
-      ? parseNumericPT(fields.preco)
-      : conv.precoUnitario;
-    const cleanValor = fields.valor !== undefined && String(fields.valor).trim() !== ''
-      ? parseNumericPT(fields.valor)
-      : Number((qtdUn * cleanPrice).toFixed(2));
-    const cleanHecto = fields.hectolitros !== undefined && String(fields.hectolitros).trim() !== ''
-      ? parseNumericPT(fields.hectolitros)
-      : Number((qtdUn * conv.fatorHectoPorUnidade).toFixed(4));
-
-    return {
-      data: dataISO,
-      codigo: rawCod,
-      descricao: resolvedDesc,
-      quantidadeUnidades: qtdUn,
-      codigoMotivo: '533',
-      departamento: 'ARMAZEM',
-      motivoDescricao: String(fields.motivo || 'PRODUTO VENCIDO - ARMAZEM').trim(),
-      precoUnitario: cleanPrice,
-      valorTotal: cleanValor,
-      hectolitros: cleanHecto,
-      fatorHectoPorUnidade: conv.fatorHectoPorUnidade,
-      lote: fields.lote ? String(fields.lote).trim() : undefined,
-      statusDespejo: 'Pendente',
-      validade: dataISO
-    };
-  };
-
-  const parseJsonRecords = (rawJson: any): Partial<ShelfItem>[] => {
-    const arr = Array.isArray(rawJson)
-      ? rawJson
-      : Array.isArray(rawJson?.itens)
-      ? rawJson.itens
-      : Array.isArray(rawJson?.items)
-      ? rawJson.items
-      : Array.isArray(rawJson?.registros)
-      ? rawJson.registros
-      : [];
-
-    return arr
-      .map((obj: any) =>
-        buildShelfItemFromFields({
-          data: obj.data || obj.dataISO || obj.dataRegistro || obj.validade,
-          codigo: obj.codigo || obj.codProduto || obj.sku || obj.SKU,
-          descricao: obj.descricao || obj.produto || obj.nome,
-          quantidade: obj.quantidadeUnidades ?? obj.quantidade ?? obj.qtd ?? obj.unidades,
-          preco: obj.precoUnitario ?? obj.preco,
-          valor: obj.valorTotal ?? obj.valor,
-          hectolitros: obj.hectolitros ?? obj.hlTotal ?? obj.hl,
-          motivo: obj.motivoDescricao || obj.motivo,
-          lote: obj.lote
-        })
-      )
-      .filter((x: Partial<ShelfItem> | null): x is Partial<ShelfItem> => Boolean(x));
-  };
-
-  const parseDelimitedLines = (text: string): Partial<ShelfItem>[] => {
-    const trimmed = text.trim();
-    if (!trimmed) return [];
-
-    // Support direct JSON paste
-    if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
-      try {
-        const parsed = JSON.parse(trimmed);
-        return parseJsonRecords(parsed);
-      } catch {
-        // fallback to line parsing
-      }
-    }
-
-    const lines = trimmed.split(/\r?\n/);
-    const items: Partial<ShelfItem>[] = [];
-
-    lines.forEach((line, idx) => {
-      if (!line.trim()) return;
-      let cols = line.split('\t');
-      if (cols.length < 2) cols = line.split(';');
-      if (cols.length < 2) cols = line.split('|');
-      if (cols.length < 2) cols = line.split(',');
-      cols = cols.map(c => c.trim().replace(/^"|"$/g, ''));
-
-      // Skip header row
-      if (idx === 0) {
-        const headerJoined = cols.join(' ').toLowerCase();
-        if (headerJoined.includes('sku') || headerJoined.includes('código') || headerJoined.includes('codigo')) {
-          return;
-        }
-      }
-
-      const firstCol = cols[0] || '';
-      const looksLikeDate = /^\d{1,2}\/\d{1,2}\/\d{2,4}$/.test(firstCol) || /^\d{4}-\d{2}-\d{2}/.test(firstCol);
-
-      let built: Partial<ShelfItem> | null = null;
-
-      if (!looksLikeDate && cols.length === 2) {
-        // Formato curto: SKU | Qtd (Descrição preenchida pelo código)
-        built = buildShelfItemFromFields({
-          codigo: cols[0],
-          quantidade: cols[1]
-        });
-      } else if (looksLikeDate && cols.length === 3) {
-        // Formato curto: Data | SKU | Qtd (Descrição preenchida pelo código)
-        built = buildShelfItemFromFields({
-          data: cols[0],
-          codigo: cols[1],
-          quantidade: cols[2]
-        });
-      } else if (looksLikeDate) {
-        // Formato completo ou com descrição vazia: Data | SKU | Descrição (opcional) | Qtd | Motivo | Preço | Valor | Hectolitros
-        const col2IsQtyOnly = cols.length >= 3 && /^\d+$/.test(cols[2]) && (!cols[3] || Number(cols[3]) === 0);
-        built = buildShelfItemFromFields({
-          data: cols[0],
-          codigo: cols[1],
-          descricao: col2IsQtyOnly ? '' : cols[2],
-          quantidade: col2IsQtyOnly ? cols[2] : cols[3],
-          motivo: cols[4],
-          preco: cols[5],
-          valor: cols[6],
-          hectolitros: cols[7]
-        });
-      } else {
-        // SKU | Descrição (opcional) | Qtd | Data | Preço
-        const col1IsQtyOnly = /^\d+$/.test(cols[1] || '');
-        built = buildShelfItemFromFields({
-          codigo: cols[0],
-          descricao: col1IsQtyOnly ? '' : cols[1],
-          quantidade: col1IsQtyOnly ? cols[1] : cols[2],
-          data: cols[3]
-        });
-      }
-
-      if (built) items.push(built);
-    });
-
-    return items;
-  };
-
   const handleParse = () => {
     if (!pasteText.trim()) {
-      setErrorMsg('Por favor, cole as linhas da tabela ou carregue um arquivo Excel/CSV/JSON.');
+      setErrorMsg('Por favor, cole as linhas da tabela antes de processar.');
       return;
     }
 
     try {
-      const items = parseDelimitedLines(pasteText);
+      const lines = pasteText.trim().split(/\r?\n/);
+      const items: Partial<ShelfItem>[] = [];
+
+      lines.forEach((line, idx) => {
+        if (!line.trim()) return;
+        // Separator: tab, semicolon, comma or pipe
+        let cols = line.split('\t');
+        if (cols.length < 2) cols = line.split(';');
+        if (cols.length < 2) cols = line.split('|');
+        if (cols.length < 2) cols = line.split(',');
+
+        const rawData = cols[0]?.trim() || '';
+        const rawCod = cols[1]?.trim() || '';
+        const rawDesc = cols[2]?.trim() || '';
+        const rawQtd = cols[3]?.trim() || '';
+        const rawMotivo = cols[4]?.trim() || '533 ARMAZEM PRODUTO VENCIDO - ARMAZEM';
+        const rawPreco = cols[5]?.trim() || '';
+        const rawValor = cols[6]?.trim() || '';
+        const rawHecto = cols[7]?.trim() || '';
+
+        if (!rawCod && !rawQtd) return;
+
+        // Formatar data para YYYY-MM-DD
+        let dataISO = new Date().toISOString().substring(0, 10);
+        if (rawData.includes('/')) {
+          const parts = rawData.split('/');
+          if (parts.length === 3) {
+            const d = parts[0].padStart(2, '0');
+            const m = parts[1].padStart(2, '0');
+            const y = parts[2].length === 2 ? `20${parts[2]}` : parts[2];
+            dataISO = `${y}-${m}-${d}`;
+          }
+        } else if (rawData.includes('-')) {
+          dataISO = rawData;
+        }
+
+        // Limpar números
+        const qtdUn = Number(rawQtd.replace(/[^0-9]/g, '')) || 0;
+        const conv = getProductConversionData(rawCod, rawDesc);
+        
+        const cleanPrice = rawPreco ? Number(rawPreco.replace('R$', '').replace(/\./g, '').replace(',', '.').trim()) : conv.precoUnitario;
+        const cleanValor = rawValor ? Number(rawValor.replace('R$', '').replace(/\./g, '').replace(',', '.').trim()) : Number((qtdUn * cleanPrice).toFixed(2));
+        const cleanHecto = rawHecto ? Number(rawHecto.replace('hL', '').replace(/\./g, '').replace(',', '.').trim()) : Number((qtdUn * conv.fatorHectoPorUnidade).toFixed(4));
+
+        items.push({
+          data: dataISO,
+          codigo: rawCod,
+          descricao: rawDesc || conv.descricao,
+          quantidadeUnidades: qtdUn,
+          codigoMotivo: '533',
+          departamento: 'ARMAZEM',
+          motivoDescricao: 'PRODUTO VENCIDO - ARMAZEM',
+          precoUnitario: cleanPrice,
+          valorTotal: cleanValor,
+          hectolitros: cleanHecto,
+          fatorHectoPorUnidade: conv.fatorHectoPorUnidade,
+          statusDespejo: 'Pendente',
+          validade: dataISO
+        });
+      });
+
       if (items.length === 0) {
-        setErrorMsg('Nenhuma linha válida foi identificada. Verifique se cada linha contém ao menos o Código SKU e a Quantidade.');
+        setErrorMsg('Nenhuma linha válida foi identificada. Verifique o formato colado.');
       } else {
         setErrorMsg('');
         setParsedItems(items);
       }
     } catch (e: any) {
-      setErrorMsg(`Erro ao processar dados: ${e.message}`);
-    }
-  };
-
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setErrorMsg('');
-
-    try {
-      const lowerName = file.name.toLowerCase();
-      if (lowerName.endsWith('.xlsx') || lowerName.endsWith('.xls')) {
-        const buffer = await file.arrayBuffer();
-        const wb = XLSX.read(buffer, { type: 'array' });
-        const sheetName = wb.SheetNames[0];
-        const ws = wb.Sheets[sheetName];
-        const rows = XLSX.utils.sheet_to_json<Record<string, any>>(ws, { defval: '' });
-
-        const mapped = rows
-          .map((row) => {
-            const keys = Object.keys(row);
-            const findVal = (patterns: string[]) => {
-              const k = keys.find(key => patterns.some(p => key.toLowerCase().includes(p)));
-              return k ? row[k] : undefined;
-            };
-            return buildShelfItemFromFields({
-              data: findVal(['data', 'vencimento', 'date']),
-              codigo: findVal(['sku', 'código', 'codigo', 'cod']),
-              descricao: findVal(['descri', 'produto', 'nome']),
-              quantidade: findVal(['quant', 'qtd', 'unid']),
-              preco: findVal(['preço', 'preco', 'unit']),
-              valor: findVal(['valor', 'total', 'perda']),
-              hectolitros: findVal(['hecto', 'hl']),
-              motivo: findVal(['motivo']),
-              lote: findVal(['lote'])
-            });
-          })
-          .filter((x): x is Partial<ShelfItem> => Boolean(x));
-
-        if (mapped.length === 0) {
-          setErrorMsg('Nenhum registro válido encontrado na planilha Excel.');
-        } else {
-          setParsedItems(mapped);
-          setPasteText(
-            mapped
-              .map(i => `${i.data}\t${i.codigo}\t${i.descricao}\t${i.quantidadeUnidades}\t533 ARMAZEM PRODUTO VENCIDO\t${i.precoUnitario}\t${i.valorTotal}\t${i.hectolitros}`)
-              .join('\n')
-          );
-        }
-      } else {
-        const text = await file.text();
-        setPasteText(text);
-        const items = parseDelimitedLines(text);
-        if (items.length === 0) {
-          setErrorMsg('Arquivo lido, mas nenhum SKU/Quantidade válido foi identificado.');
-        } else {
-          setParsedItems(items);
-        }
-      }
-    } catch (err: any) {
-      setErrorMsg(`Erro ao ler arquivo: ${err?.message || 'formato inválido'}`);
-    } finally {
-      if (fileInputRef.current) fileInputRef.current.value = '';
+      setErrorMsg(`Erro ao processar texto: ${e.message}`);
     }
   };
 
   const handleImportAll = () => {
     if (parsedItems.length === 0) return;
+    
+    parsedItems.forEach(item => {
+      saveShelfItem(item, empresaId);
+    });
 
-    const result = importShelfItemsBulk(parsedItems, empresaId);
-    const affectedCount = result.importedCount + result.updatedCount || parsedItems.length;
-    setPasteText('');
-    setParsedItems([]);
-    onSuccess(affectedCount);
+    onSuccess(parsedItems.length);
     onClose();
   };
 
@@ -705,7 +453,7 @@ export const ImportShelfBulkModal: React.FC<ImportShelfBulkModalProps> = ({
                 Importação em Massa - Shelf Life (Itens Vencidos)
               </h3>
               <p className="text-[11px] text-slate-400">
-                Envie Excel/CSV/JSON ou cole linhas (a descrição é preenchida automaticamente pelo código SKU)
+                Cole dados de planilhas Excel, CSV ou tabelas com cálculo automático de Hectolitros e Valores
               </p>
             </div>
           </div>
@@ -718,41 +466,24 @@ export const ImportShelfBulkModal: React.FC<ImportShelfBulkModalProps> = ({
         </div>
 
         <div className="p-6 space-y-4">
-          <div className="flex items-center justify-between flex-wrap gap-2">
+          <div className="flex items-center justify-between">
             <label className="block text-xs font-black uppercase text-slate-700 dark:text-slate-300">
-              Carregar planilha / JSON ou colar linhas abaixo:
+              Cole as linhas da planilha / tabela abaixo:
             </label>
-            <div className="flex items-center gap-3">
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept=".xlsx,.xls,.csv,.json,.txt"
-                onChange={handleFileUpload}
-                className="hidden"
-              />
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="px-3 py-1.5 rounded-xl text-[11px] font-black uppercase bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer flex items-center gap-1.5 shadow-xs"
-              >
-                <FileSpreadsheet className="w-3.5 h-3.5" />
-                <span>Selecionar Excel / CSV / JSON</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setPasteText(sampleFormat)}
-                className="text-[11px] font-bold text-red-600 dark:text-red-400 hover:underline cursor-pointer flex items-center gap-1"
-              >
-                Inserir Exemplo dos 5 Itens Oficiais
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => setPasteText(sampleFormat)}
+              className="text-[11px] font-bold text-red-600 dark:text-red-400 hover:underline cursor-pointer flex items-center gap-1"
+            >
+              Inserir Exemplo dos 5 Itens Oficiais
+            </button>
           </div>
 
           <textarea
             rows={6}
             value={pasteText}
             onChange={(e) => setPasteText(e.target.value)}
-            placeholder="Aceita: Data | SKU | Descrição (opcional) | Qtd ... OU apenas Data | SKU | Qtd ... OU SKU | Qtd"
+            placeholder="Data | SKU | Descrição | Quantidade (un) | Motivo | Preço | Valor | Hectolitros..."
             className="w-full p-3.5 rounded-2xl text-xs bg-slate-50 dark:bg-[#0d1117] border border-slate-200 dark:border-[#222d3a] text-slate-900 dark:text-white font-mono focus:ring-2 focus:ring-red-500 outline-hidden"
           />
 
@@ -867,39 +598,40 @@ export const ImportPncBulkModal: React.FC<ImportPncBulkModalProps> = ({
       const lines = pasteText.trim().split(/\r?\n/);
       const items: Partial<PncItem>[] = [];
 
-      lines.forEach((line, idx) => {
+      lines.forEach((line) => {
         if (!line.trim()) return;
         let cols = line.split('\t');
         if (cols.length < 2) cols = line.split(';');
         if (cols.length < 2) cols = line.split('|');
         if (cols.length < 2) cols = line.split(',');
-        cols = cols.map(c => c.trim().replace(/^"|"$/g, ''));
 
-        if (idx === 0 && cols.join(' ').toLowerCase().includes('sku')) return;
-
-        const rawCod = cols[0] || '';
-        // Permitir formato curto sem descrição: SKU | Lote | Validade | Qtd | Motivo
-        const col2IsDate = /^\d{4}-\d{2}-\d{2}/.test(cols[2] || '') || /^\d{1,2}\/\d{1,2}\/\d{2,4}$/.test(cols[2] || '');
-        const hasOmittedDesc = col2IsDate && cols.length >= 4 && /^\d+$/.test((cols[3] || '').replace(/[^0-9]/g, ''));
-
-        const rawDescInput = hasOmittedDesc ? '' : (cols[1] || '');
-        const rawLote = hasOmittedDesc ? (cols[1] || `LOTE-${Date.now().toString().substring(8)}`) : (cols[2] || `LOTE-${Date.now().toString().substring(8)}`);
-        const rawVal = hasOmittedDesc ? (cols[2] || todayISO) : (cols[3] || todayISO);
-        const rawQtd = hasOmittedDesc ? (cols[3] || '') : (cols[4] || '');
-        const rawMotivo = hasOmittedDesc ? (cols[4] || 'Validade Crítica (≤ 30d)') : (cols[5] || 'Validade Crítica (≤ 30d)');
+        const rawCod = cols[0]?.trim() || '';
+        const rawDesc = cols[1]?.trim() || '';
+        const rawLote = cols[2]?.trim() || `LOTE-${Date.now().toString().substring(8)}`;
+        const rawVal = cols[3]?.trim() || todayISO;
+        const rawQtd = cols[4]?.trim() || '';
+        const rawMotivo = cols[5]?.trim() || 'Validade Crítica (≤ 30d)';
 
         if (!rawCod || !rawQtd) return;
 
-        const lookup = lookupProductByCode(rawCod, empresaId);
-        const resolvedDesc = rawDescInput || lookup?.descricao || `Produto ${rawCod}`;
-        const validadeISO = normalizeDateToISO(rawVal, todayISO);
-        const qtdNum = Number(rawQtd.replace(/[^0-9]/g, '')) || 0;
+        let validadeISO = todayISO;
+        if (rawVal.includes('/')) {
+          const parts = rawVal.split('/');
+          if (parts.length === 3) {
+            const d = parts[0].padStart(2, '0');
+            const m = parts[1].padStart(2, '0');
+            const y = parts[2].length === 2 ? `20${parts[2]}` : parts[2];
+            validadeISO = `${y}-${m}-${d}`;
+          }
+        } else if (rawVal.includes('-')) {
+          validadeISO = rawVal;
+        }
 
-        if (qtdNum <= 0) return;
+        const qtdNum = Number(rawQtd.replace(/[^0-9]/g, '')) || 0;
 
         items.push({
           codigo: rawCod,
-          descricao: resolvedDesc,
+          descricao: rawDesc,
           lote: rawLote,
           validade: validadeISO,
           quantidade: qtdNum,

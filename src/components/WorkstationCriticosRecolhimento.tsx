@@ -46,13 +46,6 @@ import {
 } from '../utils/escoamentoVendaManager';
 import { getSelectedValidadesKeys, filterValidadesByActiveSelection } from '../utils/fefoSelectionManager';
 import { applyDashboardAdjustments } from '../utils/fefoDashboardAdjustments';
-import {
-  getColetaDateKey,
-  mergeValidadesSources,
-  extractAvailableColetaDates,
-  filterValidadesForWorkstation
-} from '../utils/workstationCriticosHelper';
-import { lookupProductByCode } from '../utils/productCatalogData';
 
 interface WorkstationCriticosProps {
   validadesList: ValidadeRow[];
@@ -90,6 +83,37 @@ const FABRICAS_AMBEV = [
   'VIAMAO'
 ];
 
+/**
+ * Normaliza e extrai a data de coleta do registro no formato YYYY-MM-DD
+ */
+function getColetaDateKey(item: ValidadeRow): string {
+  const raw = item.cadastradoEm || (item as any).dataISO || (item as any).dataRegistro || (item as any).criadoEm || (item as any).createdAt || (item as any).data || item.dataColeta;
+  if (raw) {
+    const s = String(raw).trim();
+    if (s.includes('T')) return s.split('T')[0];
+    if (s.includes('-') && s.length >= 10) return s.slice(0, 10);
+    if (s.includes('/')) {
+      const parts = s.split('/');
+      if (parts.length === 3) {
+        const d = parts[0].padStart(2, '0');
+        const m = parts[1].padStart(2, '0');
+        const y = parts[2].length === 2 ? `20${parts[2]}` : parts[2];
+        return `${y}-${m}-${d}`;
+      }
+    }
+  }
+  if (item.dataColeta) {
+    const parts = String(item.dataColeta).split('/');
+    if (parts.length === 3) {
+      const d = parts[0].padStart(2, '0');
+      const m = parts[1].padStart(2, '0');
+      const y = parts[2].length === 2 ? `20${parts[2]}` : parts[2];
+      return `${y}-${m}-${d}`;
+    }
+  }
+  return '2026-08-28';
+}
+
 export const WorkstationCriticosRecolhimento: React.FC<WorkstationCriticosProps> = React.memo(({
   validadesList,
   allValidadesList,
@@ -101,45 +125,35 @@ export const WorkstationCriticosRecolhimento: React.FC<WorkstationCriticosProps>
   totalValidadesCount,
   activeColetaLabel
 }) => {
-  const companyId = empresa?.id || 'demo';
-  const [syncTrigger, setSyncTrigger] = useState(0);
-
-  // Merge props, allValidadesList, and localStorage sources + dashboard adjustments once per update
-  const mergedAdjustedValidades = useMemo(() => {
-    return mergeValidadesSources(validadesList || [], allValidadesList, companyId);
-  }, [validadesList, allValidadesList, companyId, syncTrigger]);
-
-  // Extrai todas as datas de coleta disponíveis ordenadas da mais recente para a mais antiga
-  const availableColetaDates = useMemo(() => {
-    return extractAvailableColetaDates(mergedAdjustedValidades);
-  }, [mergedAdjustedValidades]);
-
-  // Seletor de Coleta: por padrão 'latest' (sincronizado automaticamente com a última validade coletada do conferente)
-  const [selectedColetaFilter, setSelectedColetaFilter] = useState<string>('latest');
-  const [searchTerm, setSearchTerm] = useState<string>('');
+  const [searchTerm, setSearchTerm] = useState('');
   const deferredSearch = useDeferredValue(searchTerm);
   const [localFilter, setLocalFilter] = useState<string>('todos');
   const [statusActionFilter, setStatusActionFilter] = useState<'pendente' | 'vendido' | 'todos'>('pendente');
   const [viewMode, setViewMode] = useState<'cards' | 'table'>('cards');
-  const [tratadosSet, setTratadosSet] = useState<Set<string>>(() => new Set());
-  const [customQuantities, setCustomQuantities] = useState<Record<string, { qty: number; updatedAt: string; conferente: string }>>(() => {
-    try {
-      return JSON.parse(localStorage.getItem(`workstation_custom_quantities_${companyId}`) || '{}');
-    } catch {
-      return {};
-    }
-  });
-  const [editingKey, setEditingKey] = useState<string | null>(null);
-  const [editingQtyVal, setEditingQtyVal] = useState<string>('');
-  const [customNfs, setCustomNfs] = useState<Record<string, { nfEntrada?: string; nfSaida?: string }>>(() => {
-    try {
-      return JSON.parse(localStorage.getItem(`workstation_nfs_${companyId}`) || '{}');
-    } catch {
-      return {};
-    }
-  });
-  const [editingNfKey, setEditingNfKey] = useState<string | null>(null);
-  const [editingNfSaidaVal, setEditingNfSaidaVal] = useState<string>('');
+
+  // Extrai todas as datas de coleta disponíveis na lista ordenadas da mais recente para a mais antiga
+  const availableColetaDates = useMemo(() => {
+    const datesMap = new Map<string, { key: string; label: string; count: number }>();
+    
+    (validadesList || []).forEach(item => {
+      const key = getColetaDateKey(item);
+      let label = key;
+      try {
+        const [y, m, d] = key.split('-');
+        label = `${d}/${m}/${y}`;
+      } catch {}
+
+      if (!datesMap.has(key)) {
+        datesMap.set(key, { key, label, count: 0 });
+      }
+      datesMap.get(key)!.count += 1;
+    });
+
+    return Array.from(datesMap.values()).sort((a, b) => b.key.localeCompare(a.key));
+  }, [validadesList]);
+
+  // Seletor de Coleta: por padrão 'latest' (sincronizado automaticamente com a última validade coletada do conferente)
+  const [selectedColetaFilter, setSelectedColetaFilter] = useState<string>('latest');
 
   // Non-blocking Toast & Mutation locks
   const [toastMessage, setToastMessage] = useState<{ text: string; type: 'success' | 'warning' | 'info' | 'error' } | null>(null);
@@ -191,9 +205,46 @@ export const WorkstationCriticosRecolhimento: React.FC<WorkstationCriticosProps>
     setTimeout(() => setToastMessage(null), 3800);
   };
 
+  const companyId = empresa?.id || 'demo';
+
+  // 1. Unified and Filtered Critical Items (diasParaVencer <= 45) from the last collection
+  const [customQuantities, setCustomQuantities] = useState<Record<string, { qty: number; updatedAt: string; conferente: string }>>(() => {
+    try {
+      return JSON.parse(localStorage.getItem(`workstation_custom_quantities_${companyId}`) || '{}');
+    } catch {
+      return {};
+    }
+  });
+
+  // Custom NF mappings
+  const [customNfs, setCustomNfs] = useState<Record<string, { nfEntrada?: string; nfSaida?: string }>>(() => {
+    try {
+      return JSON.parse(localStorage.getItem(`workstation_nfs_${companyId}`) || '{}');
+    } catch {
+      return {};
+    }
+  });
+
+  const [editingKey, setEditingKey] = useState<string | null>(null);
+  const [editingQtyVal, setEditingQtyVal] = useState<string>('');
+
+  const [editingNfKey, setEditingNfKey] = useState<string | null>(null);
+  const [editingNfSaidaVal, setEditingNfSaidaVal] = useState<string>('');
+
+  const [tratadosSet, setTratadosSet] = useState<Set<string>>(() => {
+    try {
+      const saved = localStorage.getItem(`workstation_tratados_${companyId}`);
+      return saved ? new Set(JSON.parse(saved)) : new Set<string>();
+    } catch {
+      return new Set<string>();
+    }
+  });
+
   const [vendidosMap, setVendidosMap] = useState<Record<string, EscoamentoVendidoItem>>(() => {
     return getStoredEscoamentoVendidos(companyId);
   });
+
+  const [syncTrigger, setSyncTrigger] = useState(0);
 
   // Reativo a vendas, seleção de validades e eventos de ajuste em tempo real
   React.useEffect(() => {
@@ -235,12 +286,23 @@ export const WorkstationCriticosRecolhimento: React.FC<WorkstationCriticosProps>
     const today = new Date();
     today.setHours(0, 0, 0, 0);
 
-    const filteredByColeta = filterValidadesForWorkstation(
-      mergedAdjustedValidades,
-      companyId,
-      selectedColetaFilter,
-      availableColetaDates
-    );
+    // Only real validades from collection, filtering out any legacy seed entries
+    const rawList = removeLegacySeedValidades(validadesList && validadesList.length > 0 ? validadesList : []);
+    
+    // 1. Aplica ajustes definitivos do Dashboard (quantidades corrigidas e validades)
+    const adjustedList = applyDashboardAdjustments(rawList, companyId);
+
+    // 2. Aplica filtro de validades selecionadas (a Workstation agora sincroniza exatamente com a validade selecionada)
+    const sourceList = filterValidadesByActiveSelection(adjustedList, companyId);
+
+    // 3. Sincroniza estritamente com a ÚLTIMA VALIDADE COLETADA DO CONFERENTE (ou filtro escolhido)
+    let filteredByColeta = sourceList;
+    if (selectedColetaFilter === 'latest' && availableColetaDates.length > 0) {
+      const latestKey = availableColetaDates[0].key;
+      filteredByColeta = sourceList.filter(item => getColetaDateKey(item) === latestKey);
+    } else if (selectedColetaFilter !== 'todas') {
+      filteredByColeta = sourceList.filter(item => getColetaDateKey(item) === selectedColetaFilter);
+    }
 
     // Group by codigo + validade
     const map = new Map<string, {
@@ -284,11 +346,10 @@ export const WorkstationCriticosRecolhimento: React.FC<WorkstationCriticosProps>
 
       if (qty <= 0) return; // Se não houver quantidade não precisa estar na lista
 
-      // Product price and hectolitro factor (also resolves custom / master catalog SKUs)
-      const catalogInfo = lookupProductByCode(cod, companyId);
+      // Product price and hectolitro factor
       const pMaster = PRODUCTS.find(pm => String(pm.codigo) === cod);
-      const precoUnitario = Number(catalogInfo?.preco) || Number((pMaster as any)?.preco) || 85.0;
-      const fatorHecto = Number(catalogInfo?.fatorHecto) || Number((pMaster as any)?.fatorHecto) || 0.072;
+      const precoUnitario = Number((pMaster as any)?.preco) || 85.0;
+      const fatorHecto = Number((pMaster as any)?.fatorHecto) || 0.072;
 
       // Expiry date calculation with robust parsing for DD/MM/YYYY, DD-MM-YYYY, YYYY-MM-DD and 2-digit years
       let expDate = new Date(val + 'T00:00:00');
@@ -343,7 +404,7 @@ export const WorkstationCriticosRecolhimento: React.FC<WorkstationCriticosProps>
 
         map.set(key, {
           codigo: cod,
-          descricao: item.descricao || catalogInfo?.descricao || `Produto ${cod}`,
+          descricao: item.descricao || `Produto ${cod}`,
           validade: val,
           quantidade: qty,
           fatorHecto,
@@ -399,23 +460,12 @@ export const WorkstationCriticosRecolhimento: React.FC<WorkstationCriticosProps>
     // Return unifies items without generating mock fallback items
     list.sort((a, b) => a.diasParaVencer - b.diasParaVencer);
     return list;
-  }, [mergedAdjustedValidades, customQuantities, companyId, syncTrigger, selectedColetaFilter, availableColetaDates]);
-
-  const totalCriticosTodasColetas = useMemo(() => {
-    if (selectedColetaFilter === 'todas') return criticosUnificados.length;
-    return mergedAdjustedValidades.filter(item => {
-      const cod = String(item.codigo || '').trim();
-      const val = String(item.validade || '').trim();
-      if (!cod || !val) return false;
-      const calcResult = calculateStockAgeIndex({ codigo: cod, descricao: item.descricao, validade: val });
-      return calcResult.diasRestantes <= 45;
-    }).length;
-  }, [mergedAdjustedValidades, selectedColetaFilter, criticosUnificados.length]);
+  }, [validadesList, customQuantities, companyId, syncTrigger, selectedColetaFilter, availableColetaDates]);
 
   // Active FEFO demands from storage
   const activeDemands = useMemo(() => {
     return getStoredFefoDemands(companyId);
-  }, [companyId, mergedAdjustedValidades]);
+  }, [companyId, validadesList]);
 
   // Filtered rows for UI with deferred search for maximum responsiveness
   const filteredList = useMemo(() => {
@@ -1567,15 +1617,6 @@ export const WorkstationCriticosRecolhimento: React.FC<WorkstationCriticosProps>
               : "Tente limpar os filtros de busca ou alterar a localização."
             }
           </p>
-          {criticosUnificados.length === 0 && selectedColetaFilter !== 'todas' && totalCriticosTodasColetas > 0 && (
-            <button
-              type="button"
-              onClick={() => setSelectedColetaFilter('todas')}
-              className="mt-4 px-4 py-2 rounded-xl text-xs font-black uppercase tracking-wider bg-[#1e56f0] hover:bg-blue-600 text-white shadow-md cursor-pointer transition-all"
-            >
-              Ver Críticos de Todas as Coletas ({totalCriticosTodasColetas} registros)
-            </button>
-          )}
         </div>
       )}
 

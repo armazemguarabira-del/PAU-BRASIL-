@@ -20,11 +20,8 @@ import {
   removerShelfItem,
   updateShelfDespejoStatus,
   resetShelfToOfficialItems,
-  getProductConversionData,
-  syncShelfItemsFromCloud,
-  buildShelfExportPayload
+  getProductConversionData
 } from '../utils/pncManager';
-import { lookupProductByCode, getUnifiedCatalogList } from '../utils/productCatalogData';
 import { PRODUCTS } from '../planosData';
 import { PRODUCT_MASTER_DATA } from '../data/productMasterData';
 import { calcularTotalCaixas } from '../data/coletaPackagingData';
@@ -73,8 +70,7 @@ import {
   BarChart3,
   Table as TableIcon,
   RotateCcw,
-  Upload,
-  FileCode
+  Upload
 } from 'lucide-react';
 
 interface ShelfLifePncTabProps {
@@ -193,46 +189,25 @@ export const ShelfLifePncTab: React.FC<ShelfLifePncTabProps> = ({
       syncPncFromAllYearlyColetas(empresaId);
     } catch (_) {}
     refreshLocalData();
-    // Hidratação cloud do Shelf Life
-    syncShelfItemsFromCloud(empresaId).then((cloudMerged) => {
-      setShelfItems(cloudMerged);
-    }).catch(() => {});
-
     window.addEventListener('pnc_updated', refreshLocalData);
     window.addEventListener('shelf_updated', refreshLocalData);
-    window.addEventListener('despejo-db-updated', refreshLocalData);
-    window.addEventListener('pacote-prejuizo-updated', refreshLocalData);
     window.addEventListener('despejo_tasks_updated', refreshLocalData);
     window.addEventListener('local_data_changed', refreshLocalData);
     return () => {
       window.removeEventListener('pnc_updated', refreshLocalData);
       window.removeEventListener('shelf_updated', refreshLocalData);
-      window.removeEventListener('despejo-db-updated', refreshLocalData);
-      window.removeEventListener('pacote-prejuizo-updated', refreshLocalData);
       window.removeEventListener('despejo_tasks_updated', refreshLocalData);
       window.removeEventListener('local_data_changed', refreshLocalData);
     };
   }, [empresaId]);
 
-  const unifiedCatalog = useMemo(() => getUnifiedCatalogList(empresaId), [empresaId]);
-
   // Handle SKU selection in new PNC modal
   const handleSelectProduct = (cod: string) => {
     setNewSkuCodigo(cod);
-    const trimmed = cod.trim();
-    if (!trimmed) {
-      setNewSkuDescricao('');
-      return;
-    }
-    const lookup = lookupProductByCode(trimmed, empresaId);
-    if (lookup) {
-      setNewSkuDescricao(lookup.descricao);
-    } else {
-      const prod = PRODUCTS.find(p => String(p.codigo) === trimmed) || 
-                   PRODUCT_MASTER_DATA.find(p => String((p as any).sku || (p as any).codigo) === trimmed);
-      if (prod) {
-        setNewSkuDescricao(prod.descricao || '');
-      }
+    const prod = PRODUCTS.find(p => String(p.codigo) === cod) || 
+                 PRODUCT_MASTER_DATA.find(p => String((p as any).sku || (p as any).codigo) === cod);
+    if (prod) {
+      setNewSkuDescricao(prod.descricao || '');
     }
   };
 
@@ -719,31 +694,6 @@ export const ShelfLifePncTab: React.FC<ShelfLifePncTabProps> = ({
     showToast(`Relatório Excel exportado com sucesso!`, 'success');
   };
 
-  const handleExportShelfJsonPortal = async () => {
-    const targetItems = filteredShelfItems.length > 0 ? filteredShelfItems : shelfItems;
-    const payload = buildShelfExportPayload(targetItems, empresaId);
-    const jsonString = JSON.stringify(payload, null, 2);
-
-    try {
-      const blob = new Blob([jsonString], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `shelf_pacote_prejuizo_${todayISO}.json`;
-      link.click();
-      URL.revokeObjectURL(url);
-    } catch (_) {}
-
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(jsonString);
-      }
-      showToast(`✅ JSON gerado (${targetItems.length} itens) e copiado para colar/importar no portal Pacote Prejuízo (GitHub)!`, 'success');
-    } catch {
-      showToast(`✅ Arquivo JSON exportado (${targetItems.length} itens) para importar no portal Pacote Prejuízo!`, 'success');
-    }
-  };
-
   return (
     <div className="w-full flex flex-col gap-5">
       {/* TOAST NOTIFICATION */}
@@ -1155,16 +1105,6 @@ export const ShelfLifePncTab: React.FC<ShelfLifePncTabProps> = ({
 
               <button
                 type="button"
-                onClick={handleExportShelfJsonPortal}
-                className="px-3.5 py-2 rounded-xl text-xs font-bold bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-400/40 cursor-pointer flex items-center gap-1.5 transition-all"
-                title="Baixa o arquivo JSON atualizado e copia para a área de transferência para importar no portal GitHub Pacote Prejuízo"
-              >
-                <FileCode className="w-3.5 h-3.5" />
-                <span>Exportar / Copiar JSON (GitHub)</span>
-              </button>
-
-              <button
-                type="button"
                 onClick={() => {
                   const pendingDespejo = filteredShelfItems.filter(i => i.statusDespejo !== 'Concluído');
                   if (pendingDespejo.length === 0) {
@@ -1176,7 +1116,7 @@ export const ShelfLifePncTab: React.FC<ShelfLifePncTabProps> = ({
 
                   pendingDespejo.forEach(item => {
                     enviarPncParaDespejo(item.id, user?.nome || 'Gestor FEFO', `Despejo em Lote de Shelf Vencido`, empresaId);
-                    updateShelfDespejoStatus(item.id, 'Pendente', user?.nome || 'Gestor FEFO', empresaId);
+                    updateShelfDespejoStatus(item.id, 'Pendente', empresaId);
                   });
                   showToast(`🚨 ${pendingDespejo.length} Ordens de Despejo emitidas para o Ajudante!`, 'success');
                   refreshLocalData();
@@ -1877,58 +1817,30 @@ export const ShelfLifePncTab: React.FC<ShelfLifePncTabProps> = ({
             </div>
 
             <form onSubmit={handleSaveNewPnc} className="flex flex-col gap-3.5">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="text-[11px] font-black uppercase text-slate-400 block mb-1">
-                    Código SKU (Rápido)
-                  </label>
-                  <input
-                    type="text"
-                    list="new-pnc-sku-list"
-                    value={newSkuCodigo}
-                    onChange={e => handleSelectProduct(e.target.value)}
-                    placeholder="Ex: 20815"
-                    required
-                    className="w-full px-3 py-2 text-xs rounded-xl bg-slate-50 dark:bg-[#0d1117] border border-slate-200 dark:border-[#222d3a] text-slate-900 dark:text-white font-mono font-bold"
-                  />
-                  <datalist id="new-pnc-sku-list">
-                    {unifiedCatalog.map((p, idx) => (
-                      <option key={`pnc-sku-${p.codigo}-${idx}`} value={p.codigo}>{p.descricao}</option>
-                    ))}
-                  </datalist>
-                </div>
-
-                <div className="sm:col-span-2">
-                  <label className="text-[11px] font-black uppercase text-slate-400 block mb-1">
-                    Ou Selecione no Catálogo
-                  </label>
-                  <select
-                    value={newSkuCodigo}
-                    onChange={e => handleSelectProduct(e.target.value)}
-                    className="w-full px-3 py-2 text-xs rounded-xl bg-slate-50 dark:bg-[#0d1117] border border-slate-200 dark:border-[#222d3a] text-slate-900 dark:text-white font-bold"
-                  >
-                    <option value="">Selecione um produto do catálogo...</option>
-                    {unifiedCatalog.map((p, idx) => (
-                      <option key={`shelf-cat-${p.codigo}-${idx}`} value={p.codigo}>
-                        {p.codigo} - {p.descricao}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
               <div>
                 <label className="text-[11px] font-black uppercase text-slate-400 block mb-1">
-                  Descrição do Produto
+                  Selecione o Produto / SKU
                 </label>
-                <input
-                  type="text"
-                  value={newSkuDescricao}
-                  onChange={e => setNewSkuDescricao(e.target.value)}
-                  placeholder="Descrição preenchida automaticamente pelo código SKU..."
-                  className="w-full px-3 py-2 text-xs rounded-xl bg-slate-100 dark:bg-[#0d1117] border border-slate-200 dark:border-[#222d3a] text-slate-900 dark:text-white font-bold"
-                />
+                <select
+                  value={newSkuCodigo}
+                  onChange={e => handleSelectProduct(e.target.value)}
+                  required
+                  className="w-full px-3 py-2 text-xs rounded-xl bg-slate-50 dark:bg-[#0d1117] border border-slate-200 dark:border-[#222d3a] text-slate-900 dark:text-white font-bold"
+                >
+                  <option value="">Selecione um produto do catálogo...</option>
+                  {PRODUCTS.map((p, idx) => (
+                    <option key={`shelf-cat-${p.codigo}-${idx}`} value={p.codigo}>
+                      {p.codigo} - {p.descricao}
+                    </option>
+                  ))}
+                </select>
               </div>
+
+              {newSkuDescricao && (
+                <div className="p-2.5 rounded-xl bg-slate-100 dark:bg-[#0d1117] text-xs font-bold text-slate-800 dark:text-slate-200">
+                  {newSkuDescricao}
+                </div>
+              )}
 
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                 <div>

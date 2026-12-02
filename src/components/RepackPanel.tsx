@@ -1,5 +1,4 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { createPortal } from 'react-dom';
 import { isCustomFirebaseConnected } from '../firebase';
 import { RepackRepository, RepackValidadesRepository } from '../db';
 import { Usuario, Empresa, RepackRow, RepackValidadeRow } from '../types';
@@ -33,7 +32,6 @@ import {
   matchesOperadorFilter,
   pauseRepackProduction,
   resumeRepackProduction,
-  sanitizeActiveTimerState,
   saveActiveTimerState,
   saveProductionSession,
   startRepackProduction
@@ -64,9 +62,8 @@ const REPACK_EMBALAGENS = [
 ];
 
 export default function RepackPanel({ user, empresa, shiftStarted, onRequireShiftStart }: RepackPanelProps) {
-  const empresaId = (empresa?.id || user?.empresaId || 'demo').trim() || 'demo';
-  const effectiveOperatorName = (user?.nome || user?.email || 'Operador').trim() || 'Operador';
-  const draftKey = `repack_draft_${empresaId}_${effectiveOperatorName}`;
+  const empresaId = empresa?.id || 'demo';
+  const draftKey = `repack_draft_${empresaId}_${user.nome || 'guest'}`;
 
   // Helper to load safe initial state
   const getDraftValue = (key: string, defaultValue: any) => {
@@ -96,7 +93,7 @@ export default function RepackPanel({ user, empresa, shiftStarted, onRequireShif
 
   // Cronômetro de Produção Real do Repack (Iniciar/Finalizar + Pausa/Retomar)
   const [activeTimerState, setActiveTimerState] = useState<ActiveRepackTimerState>(() =>
-    loadActiveTimerState(empresaId, effectiveOperatorName)
+    loadActiveTimerState(empresaId, user.nome || 'Operador')
   );
   const [productionSessions, setProductionSessions] = useState<RepackProductionSession[]>(() =>
     loadProductionSessionsLocal(empresaId)
@@ -427,9 +424,7 @@ export default function RepackPanel({ user, empresa, shiftStarted, onRequireShif
       // 1. Atualiza estado local imediatamente
       const nextRows = [fullCreatedRow, ...repackRows.filter(r => (r.id || r._docId) !== newDocId)];
       setRepackRows(nextRows);
-      try {
-        localStorage.setItem(`repack_rows_${companyId}`, JSON.stringify(nextRows));
-      } catch (_) {}
+      localStorage.setItem(`repack_rows_${companyId}`, JSON.stringify(nextRows));
 
       // 2. Persiste em repack_manual_entries_ para sincronização em tempo real
       try {
@@ -473,9 +468,7 @@ export default function RepackPanel({ user, empresa, shiftStarted, onRequireShif
     } finally {
       const remaining = repackRows.filter(r => r._docId !== docId && (r as any).id !== docId);
       setRepackRows(remaining);
-      try {
-        localStorage.setItem(`repack_rows_${companyId}`, JSON.stringify(remaining));
-      } catch (_) {}
+      localStorage.setItem(`repack_rows_${companyId}`, JSON.stringify(remaining));
 
       try {
         const savedManual = localStorage.getItem(`repack_manual_entries_${companyId}`);
@@ -527,9 +520,7 @@ export default function RepackPanel({ user, empresa, shiftStarted, onRequireShif
       }
       const nextRows = repackRows.map(r => ((r._docId === idToUpdate || r.id === idToUpdate) ? { ...r, ...updatedFields } : r));
       setRepackRows(nextRows);
-      try {
-        localStorage.setItem(`repack_rows_${companyId}`, JSON.stringify(nextRows));
-      } catch (_) {}
+      localStorage.setItem(`repack_rows_${companyId}`, JSON.stringify(nextRows));
 
       try {
         const savedManual = localStorage.getItem(`repack_manual_entries_${companyId}`);
@@ -650,27 +641,14 @@ export default function RepackPanel({ user, empresa, shiftStarted, onRequireShif
 
   // Sincronização do Cronômetro de Produção Real do Repack
   useEffect(() => {
-    setActiveTimerState(loadActiveTimerState(empresaId, effectiveOperatorName));
+    setActiveTimerState(loadActiveTimerState(empresaId, user.nome || 'Operador'));
     setProductionSessions(loadProductionSessionsLocal(empresaId));
     fetchProductionSessionsSynced(empresaId)
       .then(synced => setProductionSessions(synced))
       .catch(() => {});
 
-    const handleProdSync = (e?: Event) => {
-      const customDetail = (e as CustomEvent)?.detail;
-      if (customDetail?.activeState) {
-        const incoming = sanitizeActiveTimerState(customDetail.activeState, empresaId, effectiveOperatorName);
-        if (
-          (incoming.empresaId || 'demo') === empresaId &&
-          matchesOperadorFilter(incoming.operador, effectiveOperatorName)
-        ) {
-          setActiveTimerState(incoming);
-          setProductionSessions(loadProductionSessionsLocal(empresaId));
-          setTimerNowMs(Date.now());
-          return;
-        }
-      }
-      setActiveTimerState(loadActiveTimerState(empresaId, effectiveOperatorName));
+    const handleProdSync = () => {
+      setActiveTimerState(loadActiveTimerState(empresaId, user.nome || 'Operador'));
       setProductionSessions(loadProductionSessionsLocal(empresaId));
       setTimerNowMs(Date.now());
     };
@@ -681,15 +659,15 @@ export default function RepackPanel({ user, empresa, shiftStarted, onRequireShif
       window.removeEventListener(REPACK_PRODUCTION_UPDATED_EVENT, handleProdSync);
       window.removeEventListener('storage', handleProdSync);
     };
-  }, [empresaId, effectiveOperatorName]);
+  }, [empresaId, user.nome]);
 
-  // Tick ao vivo enquanto o cronômetro estiver ativo ('running' OU 'paused', para contar pausa em tempo real)
+  // Tick de 1 segundo somente quando a produção estiver em andamento
   useEffect(() => {
-    if (activeTimerState.status === 'idle') return;
+    if (activeTimerState.status !== 'running') return;
     setTimerNowMs(Date.now());
     const interval = setInterval(() => {
       setTimerNowMs(Date.now());
-    }, 500);
+    }, 1000);
     return () => clearInterval(interval);
   }, [activeTimerState.status]);
 
@@ -714,19 +692,19 @@ export default function RepackPanel({ user, empresa, shiftStarted, onRequireShif
     const map = consolidateProductionByDay(productionSessions, {
       activeStates: [activeTimerState],
       nowMs: timerNowMs,
-      filterOperador: effectiveOperatorName
+      filterOperador: user.nome
     });
     return map[todayISO] || null;
-  }, [productionSessions, activeTimerState, timerNowMs, effectiveOperatorName, todayISO]);
+  }, [productionSessions, activeTimerState, timerNowMs, user.nome, todayISO]);
 
   const consolidatedTodayNetSec = todayConsolidatedProd?.totalNetSeconds || 0;
   const consolidatedTodayPausedSec = todayConsolidatedProd?.totalPausedSeconds || 0;
   const todayCompletedSessions = useMemo(
     () =>
       productionSessions.filter(
-        s => s.dataISO === todayISO && matchesOperadorFilter(s.operador, effectiveOperatorName)
+        s => s.dataISO === todayISO && matchesOperadorFilter(s.operador, user.nome)
       ),
-    [productionSessions, todayISO, effectiveOperatorName]
+    [productionSessions, todayISO, user.nome]
   );
 
   const liveGoalEval = useMemo(
@@ -742,32 +720,26 @@ export default function RepackPanel({ user, empresa, shiftStarted, onRequireShif
     const clickNow = Date.now();
     setPendingTimerConfirm(null);
 
-    const baseState = sanitizeActiveTimerState(
-      { ...activeTimerState, empresaId, operador: effectiveOperatorName },
-      empresaId,
-      effectiveOperatorName
-    );
-
     if (action === 'start') {
-      const next = startRepackProduction(baseState, clickNow);
+      const next = startRepackProduction(activeTimerState, clickNow);
       setActiveTimerState(next);
       setTimerNowMs(clickNow);
       saveActiveTimerState(next);
       showTimerFeedback('Produção de Repack iniciada! Relógio contando.');
     } else if (action === 'pause') {
-      const next = pauseRepackProduction(baseState, clickNow);
+      const next = pauseRepackProduction(activeTimerState, clickNow);
       setActiveTimerState(next);
       setTimerNowMs(clickNow);
       saveActiveTimerState(next);
       showTimerFeedback('Produção pausada. Tempo em outras demandas não afetará seu SKU/h.');
     } else if (action === 'resume') {
-      const next = resumeRepackProduction(baseState, clickNow);
+      const next = resumeRepackProduction(activeTimerState, clickNow);
       setActiveTimerState(next);
       setTimerNowMs(clickNow);
       saveActiveTimerState(next);
       showTimerFeedback('Produção retomada! Relógio voltou a contar.');
     } else if (action === 'finish') {
-      const { session, nextState } = finishRepackProduction(baseState, clickNow);
+      const { session, nextState } = finishRepackProduction(activeTimerState, clickNow);
       setActiveTimerState(nextState);
       setTimerNowMs(clickNow);
       saveActiveTimerState(nextState);
@@ -778,7 +750,7 @@ export default function RepackPanel({ user, empresa, shiftStarted, onRequireShif
         const dayKey = getLocalDateISO(new Date(clickNow));
         const consolidatedAfter = consolidateProductionByDay(updated, {
           nowMs: clickNow,
-          filterOperador: effectiveOperatorName
+          filterOperador: user.nome
         });
         const dayAfter = consolidatedAfter[dayKey];
         const totalNetSecAfter = dayAfter?.totalNetSeconds ?? session.netSeconds;
@@ -957,20 +929,11 @@ export default function RepackPanel({ user, empresa, shiftStarted, onRequireShif
                     </span>
                   </div>
 
-                  {(activeTimerState.status === 'paused' || consolidatedTodayPausedSec > 0 || currentSessionPausedSec > 0) && (
+                  {(consolidatedTodayPausedSec > 0 || currentSessionPausedSec > 0) && (
                     <div className="flex items-baseline gap-1.5 sm:pl-3 sm:border-l sm:border-slate-200 dark:sm:border-[#222d3a]">
-                      <span className="text-[10px] font-bold uppercase text-slate-400 dark:text-[#6a7d92]">
-                        {activeTimerState.status === 'paused' ? 'Pausa (Ativa):' : 'Pausa Hoje:'}
-                      </span>
-                      <span
-                        data-testid="repack-pause-clock"
-                        className="font-mono text-xs sm:text-sm font-black text-amber-500"
-                      >
-                        {formatSecondsToClock(
-                          activeTimerState.status === 'paused'
-                            ? Math.max(consolidatedTodayPausedSec, currentSessionPausedSec)
-                            : consolidatedTodayPausedSec
-                        )}
+                      <span className="text-[10px] font-bold uppercase text-slate-400 dark:text-[#6a7d92]">Pausa Hoje:</span>
+                      <span className="font-mono text-xs font-bold text-amber-500">
+                        {formatSecondsToClock(consolidatedTodayPausedSec)}
                       </span>
                     </div>
                   )}
@@ -2318,244 +2281,238 @@ export default function RepackPanel({ user, empresa, shiftStarted, onRequireShif
         currentScreenFilter={{ startISO: filterStartDate, endISO: filterEndDate }}
       />
 
-      {/* MODAL DE CONFIRMAÇÃO DO CRONÔMETRO DE PRODUÇÃO REPACK (Portal em document.body) */}
-      {pendingTimerConfirm &&
-        typeof document !== 'undefined' &&
-        createPortal(
-          <div className="fixed inset-0 z-[9999] bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 animate-fadeIn">
-            <div className="bg-[#11151c] border border-[#222d3a] rounded-2xl max-w-md w-full p-6 shadow-2xl flex flex-col gap-4">
-              <div className="flex items-center justify-between border-b border-[#222d3a] pb-3">
-                <h3 className="text-sm font-black uppercase tracking-wider text-snow flex items-center gap-2">
-                  {pendingTimerConfirm === 'start' && (
-                    <>
-                      <Play className="w-4 h-4 text-emerald-400 fill-current" />
-                      <span>Iniciar Produção de Repack</span>
-                    </>
-                  )}
-                  {pendingTimerConfirm === 'finish' && (
-                    <>
-                      <Square className="w-4 h-4 text-rose-400 fill-current" />
-                      <span>Finalizar Produção de Repack</span>
-                    </>
-                  )}
-                  {pendingTimerConfirm === 'pause' && (
-                    <>
-                      <Pause className="w-4 h-4 text-amber-400 fill-current" />
-                      <span>Pausar Produção de Repack</span>
-                    </>
-                  )}
-                  {pendingTimerConfirm === 'resume' && (
-                    <>
-                      <Play className="w-4 h-4 text-blue-400 fill-current" />
-                      <span>Retomar Produção de Repack</span>
-                    </>
-                  )}
-                </h3>
-                <button
-                  type="button"
-                  onClick={() => setPendingTimerConfirm(null)}
-                  className="text-[#6a7d92] hover:text-white cursor-pointer"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-
-              <div className="text-xs text-slate-300 leading-relaxed space-y-2">
+      {/* MODAL DE CONFIRMAÇÃO DO CRONÔMETRO DE PRODUÇÃO REPACK */}
+      {pendingTimerConfirm && (
+        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 animate-fadeIn">
+          <div className="bg-[#11151c] border border-[#222d3a] rounded-2xl max-w-md w-full p-6 shadow-2xl flex flex-col gap-4">
+            <div className="flex items-center justify-between border-b border-[#222d3a] pb-3">
+              <h3 className="text-sm font-black uppercase tracking-wider text-snow flex items-center gap-2">
                 {pendingTimerConfirm === 'start' && (
-                  <p>
-                    Tem certeza que deseja <strong className="text-emerald-400">iniciar a produção</strong> de Repack agora? O relógio começará a contabilizar seu tempo produtivo para o cálculo de caixas por hora (cx/h).
-                  </p>
+                  <>
+                    <Play className="w-4 h-4 text-emerald-400 fill-current" />
+                    <span>Iniciar Produção de Repack</span>
+                  </>
                 )}
                 {pendingTimerConfirm === 'finish' && (
                   <>
-                    <p>
-                      Tem certeza que deseja <strong className="text-rose-400">encerrar a produção</strong> atual? O tempo produtivo desta sessão será consolidado ao total de hoje.
-                    </p>
-                    <div className="p-3 rounded-xl bg-[#151b23] border border-[#222d3a] font-mono text-xs flex flex-col gap-1">
-                      <div className="flex justify-between">
-                        <span className="text-[#6a7d92]">Tempo nesta sessão:</span>
-                        <strong className="text-emerald-400">{formatSecondsToClock(currentSessionSec)}</strong>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="text-[#6a7d92]">Pausa descontada:</span>
-                        <strong className="text-amber-400">{formatSecondsToClock(currentSessionPausedSec)}</strong>
-                      </div>
-                      <div className="flex justify-between border-t border-[#222d3a] pt-1 mt-1">
-                        <span className="text-[#6a7d92]">Total consolidado hoje:</span>
-                        <strong className="text-[#f5a623]">{formatSecondsToClock(consolidatedTodayNetSec)}</strong>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="text-[#6a7d92]">Volume lançado hoje:</span>
-                        <strong className="text-snow">{todayStats.caixas} cx/SKU</strong>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="text-[#6a7d92]">Ritmo vs Meta ({REPACK_DEFAULT_META_SKU_HORA} SKU/h):</span>
-                        <strong className={liveGoalEval.atingiuMeta ? 'text-emerald-400' : 'text-amber-400'}>
-                          {liveGoalEval.ritmoRealSkuHora.toFixed(1)} SKU/h ({liveGoalEval.atingiuMeta ? 'Meta Atingida' : 'Abaixo da Meta'})
-                        </strong>
-                      </div>
-                    </div>
+                    <Square className="w-4 h-4 text-rose-400 fill-current" />
+                    <span>Finalizar Produção de Repack</span>
                   </>
                 )}
                 {pendingTimerConfirm === 'pause' && (
-                  <p>
-                    Tem certeza que deseja <strong className="text-amber-400">pausar a produção</strong>? Enquanto estiver em pausa para cumprir outras demandas, o cronômetro não contará tempo e seu indicador de SKU por hora ({REPACK_DEFAULT_META_SKU_HORA} SKU/h) não será impactado.
-                  </p>
+                  <>
+                    <Pause className="w-4 h-4 text-amber-400 fill-current" />
+                    <span>Pausar Produção de Repack</span>
+                  </>
                 )}
                 {pendingTimerConfirm === 'resume' && (
-                  <p>
-                    Tem certeza que deseja <strong className="text-blue-400">retomar a produção</strong>? O relógio de produção voltará a contar a partir de{' '}
-                    <strong className="font-mono text-white">{formatSecondsToClock(currentSessionSec)}</strong>.
-                  </p>
+                  <>
+                    <Play className="w-4 h-4 text-blue-400 fill-current" />
+                    <span>Retomar Produção de Repack</span>
+                  </>
                 )}
-              </div>
-
-              <div className="grid grid-cols-2 sm:flex items-center justify-end gap-2.5 sm:gap-3 border-t border-[#222d3a] pt-3">
-                <button
-                  type="button"
-                  onClick={() => setPendingTimerConfirm(null)}
-                  className="px-4 py-2.5 min-h-[42px] rounded-xl border border-[#222d3a] hover:bg-[#151b23] text-[#6a7d92] hover:text-white text-xs font-bold uppercase cursor-pointer text-center"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="button"
-                  onClick={handleConfirmTimerAction}
-                  className={`px-5 py-2.5 min-h-[42px] rounded-xl font-black text-xs uppercase cursor-pointer shadow-lg text-white text-center ${
-                    pendingTimerConfirm === 'start'
-                      ? 'bg-emerald-600 hover:bg-emerald-500'
-                      : pendingTimerConfirm === 'finish'
-                      ? 'bg-rose-600 hover:bg-rose-500'
-                      : pendingTimerConfirm === 'pause'
-                      ? 'bg-amber-500 hover:bg-amber-400 text-slate-950'
-                      : 'bg-blue-600 hover:bg-blue-500'
-                  }`}
-                >
-                  Sim, Confirmar
-                </button>
-              </div>
-            </div>
-          </div>,
-          document.body
-        )}
-
-      {/* MODAL DE RESULTADO AO FINALIZAR PRODUÇÃO (META 20 SKU/HORA) */}
-      {finishGoalResult &&
-        typeof document !== 'undefined' &&
-        createPortal(
-          <div className="fixed inset-0 z-[9999] bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4 animate-fadeIn">
-            <div
-              className={`bg-[#11151c] border rounded-2xl max-w-md w-full p-6 shadow-2xl flex flex-col gap-4 ${
-                finishGoalResult.atingiuMeta ? 'border-emerald-500/60' : 'border-amber-500/50'
-              }`}
-            >
-              <div className="flex flex-col items-center text-center gap-3">
-                <div
-                  className={`p-4 rounded-full border ${
-                    finishGoalResult.atingiuMeta
-                      ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-400'
-                      : 'bg-amber-500/15 border-amber-500/40 text-amber-400'
-                  }`}
-                >
-                  {finishGoalResult.atingiuMeta ? (
-                    <Award className="w-10 h-10" />
-                  ) : (
-                    <Clock className="w-10 h-10" />
-                  )}
-                </div>
-
-                <span
-                  className={`px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-widest border ${
-                    finishGoalResult.atingiuMeta
-                      ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
-                      : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
-                  }`}
-                >
-                  {finishGoalResult.atingiuMeta
-                    ? `Meta de ${finishGoalResult.metaSkuHora} SKU/hora atingida`
-                    : `Meta do dia: ${finishGoalResult.metaSkuHora} SKU/hora`}
-                </span>
-
-                <h3 className="text-lg font-black text-white uppercase tracking-wider leading-tight">
-                  {finishGoalResult.atingiuMeta
-                    ? 'PARABÉNS! VOCÊ ATINGIU A META DO DIA!'
-                    : 'PRODUÇÃO FINALIZADA — RESULTADO DO DIA'}
-                </h3>
-
-                <p className="text-xs text-slate-300 leading-relaxed">
-                  {finishGoalResult.atingiuMeta ? (
-                    <>
-                      Excelente desempenho! Você consolidou{' '}
-                      <strong className="text-emerald-400 font-mono">
-                        {finishGoalResult.ritmoRealSkuHora.toFixed(1)} SKU/hora
-                      </strong>{' '}
-                      no dia de hoje e superou a meta de{' '}
-                      <strong className="text-white">{finishGoalResult.metaSkuHora} SKU/hora</strong>.
-                    </>
-                  ) : finishGoalResult.totalCaixas === 0 ? (
-                    <>
-                      Seu tempo produtivo foi salvo, mas ainda não há lançamentos de caixas/SKUs registrados hoje na aba{' '}
-                      <strong className="text-white">Registrar</strong> para contabilizar os{' '}
-                      <strong className="text-amber-300">{finishGoalResult.metaSkuHora} SKU/hora</strong>.
-                    </>
-                  ) : (
-                    <>
-                      Seu ritmo consolidado hoje ficou em{' '}
-                      <strong className="text-amber-400 font-mono">
-                        {finishGoalResult.ritmoRealSkuHora.toFixed(1)} SKU/hora
-                      </strong>{' '}
-                      (faltaram{' '}
-                      <strong className="text-white font-mono">
-                        {finishGoalResult.faltamSkusHora.toFixed(1)} SKU/hora
-                      </strong>{' '}
-                      para a meta de {finishGoalResult.metaSkuHora} SKU/hora). Você pode iniciar uma nova produção hoje a qualquer momento — o tempo será somado ao dia.
-                    </>
-                  )}
-                </p>
-              </div>
-
-              <div className="p-3.5 rounded-xl bg-[#151b23] border border-[#222d3a] font-mono text-xs flex flex-col gap-1.5">
-                <div className="flex justify-between">
-                  <span className="text-[#6a7d92]">Ritmo Consolidado Hoje:</span>
-                  <strong className={finishGoalResult.atingiuMeta ? 'text-emerald-400' : 'text-amber-400'}>
-                    {finishGoalResult.ritmoRealSkuHora.toFixed(1)} / {finishGoalResult.metaSkuHora} SKU/h
-                  </strong>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-[#6a7d92]">Volume Produzido Hoje:</span>
-                  <strong className="text-snow">{finishGoalResult.totalCaixas} cx/SKU</strong>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-[#6a7d92]">Sessão Encerrada Agora:</span>
-                  <strong className="text-emerald-400">+{formatSecondsToClock(finishGoalResult.sessionNetSeconds)}</strong>
-                </div>
-                <div className="flex justify-between border-t border-[#222d3a] pt-1.5 mt-0.5">
-                  <span className="text-[#6a7d92]">Tempo Produtivo Hoje ({finishGoalResult.sessionsCountToday} sessões):</span>
-                  <strong className="text-[#f5a623]">{formatSecondsToClock(finishGoalResult.netSeconds)}</strong>
-                </div>
-                {finishGoalResult.totalPausedSecondsToday > 0 && (
-                  <div className="flex justify-between">
-                    <span className="text-[#6a7d92]">Pausas Descontadas Hoje:</span>
-                    <strong className="text-amber-400">{formatSecondsToClock(finishGoalResult.totalPausedSecondsToday)}</strong>
-                  </div>
-                )}
-              </div>
-
+              </h3>
               <button
                 type="button"
-                onClick={() => setFinishGoalResult(null)}
-                className={`w-full py-3 rounded-xl font-black text-xs uppercase tracking-wider cursor-pointer shadow-lg text-white ${
-                  finishGoalResult.atingiuMeta
+                onClick={() => setPendingTimerConfirm(null)}
+                className="text-[#6a7d92] hover:text-white cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="text-xs text-slate-300 leading-relaxed space-y-2">
+              {pendingTimerConfirm === 'start' && (
+                <p>
+                  Tem certeza que deseja <strong className="text-emerald-400">iniciar a produção</strong> de Repack agora? O relógio começará a contabilizar seu tempo produtivo para o cálculo de caixas por hora (cx/h).
+                </p>
+              )}
+              {pendingTimerConfirm === 'finish' && (
+                <>
+                  <p>
+                    Tem certeza que deseja <strong className="text-rose-400">encerrar a produção</strong> atual? O tempo produtivo desta sessão será consolidado ao total de hoje.
+                  </p>
+                  <div className="p-3 rounded-xl bg-[#151b23] border border-[#222d3a] font-mono text-xs flex flex-col gap-1">
+                    <div className="flex justify-between">
+                      <span className="text-[#6a7d92]">Tempo nesta sessão:</span>
+                      <strong className="text-emerald-400">{formatSecondsToClock(currentSessionSec)}</strong>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-[#6a7d92]">Pausa descontada:</span>
+                      <strong className="text-amber-400">{formatSecondsToClock(currentSessionPausedSec)}</strong>
+                    </div>
+                    <div className="flex justify-between border-t border-[#222d3a] pt-1 mt-1">
+                      <span className="text-[#6a7d92]">Total consolidado hoje:</span>
+                      <strong className="text-[#f5a623]">{formatSecondsToClock(consolidatedTodayNetSec)}</strong>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-[#6a7d92]">Volume lançado hoje:</span>
+                      <strong className="text-snow">{todayStats.caixas} cx/SKU</strong>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-[#6a7d92]">Ritmo vs Meta ({REPACK_DEFAULT_META_SKU_HORA} SKU/h):</span>
+                      <strong className={liveGoalEval.atingiuMeta ? 'text-emerald-400' : 'text-amber-400'}>
+                        {liveGoalEval.ritmoRealSkuHora.toFixed(1)} SKU/h ({liveGoalEval.atingiuMeta ? 'Meta Atingida' : 'Abaixo da Meta'})
+                      </strong>
+                    </div>
+                  </div>
+                </>
+              )}
+              {pendingTimerConfirm === 'pause' && (
+                <p>
+                  Tem certeza que deseja <strong className="text-amber-400">pausar a produção</strong>? Enquanto estiver em pausa para cumprir outras demandas, o cronômetro não contará tempo e seu indicador de SKU por hora ({REPACK_DEFAULT_META_SKU_HORA} SKU/h) não será impactado.
+                </p>
+              )}
+              {pendingTimerConfirm === 'resume' && (
+                <p>
+                  Tem certeza que deseja <strong className="text-blue-400">retomar a produção</strong>? O relógio de produção voltará a contar a partir de{' '}
+                  <strong className="font-mono text-white">{formatSecondsToClock(currentSessionSec)}</strong>.
+                </p>
+              )}
+            </div>
+
+            <div className="grid grid-cols-2 sm:flex items-center justify-end gap-2.5 sm:gap-3 border-t border-[#222d3a] pt-3">
+              <button
+                type="button"
+                onClick={() => setPendingTimerConfirm(null)}
+                className="px-4 py-2.5 min-h-[42px] rounded-xl border border-[#222d3a] hover:bg-[#151b23] text-[#6a7d92] hover:text-white text-xs font-bold uppercase cursor-pointer text-center"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmTimerAction}
+                className={`px-5 py-2.5 min-h-[42px] rounded-xl font-black text-xs uppercase cursor-pointer shadow-lg text-white text-center ${
+                  pendingTimerConfirm === 'start'
                     ? 'bg-emerald-600 hover:bg-emerald-500'
+                    : pendingTimerConfirm === 'finish'
+                    ? 'bg-rose-600 hover:bg-rose-500'
+                    : pendingTimerConfirm === 'pause'
+                    ? 'bg-amber-500 hover:bg-amber-400 text-slate-950'
                     : 'bg-blue-600 hover:bg-blue-500'
                 }`}
               >
-                Entendido
+                Sim, Confirmar
               </button>
             </div>
-          </div>,
-          document.body
-        )}
+          </div>
+        </div>
+      )}
+
+      {/* MODAL DE RESULTADO AO FINALIZAR PRODUÇÃO (META 20 SKU/HORA) */}
+      {finishGoalResult && (
+        <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4 animate-fadeIn">
+          <div
+            className={`bg-[#11151c] border rounded-2xl max-w-md w-full p-6 shadow-2xl flex flex-col gap-4 ${
+              finishGoalResult.atingiuMeta ? 'border-emerald-500/60' : 'border-amber-500/50'
+            }`}
+          >
+            <div className="flex flex-col items-center text-center gap-3">
+              <div
+                className={`p-4 rounded-full border ${
+                  finishGoalResult.atingiuMeta
+                    ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-400'
+                    : 'bg-amber-500/15 border-amber-500/40 text-amber-400'
+                }`}
+              >
+                {finishGoalResult.atingiuMeta ? (
+                  <Award className="w-10 h-10" />
+                ) : (
+                  <Clock className="w-10 h-10" />
+                )}
+              </div>
+
+              <span
+                className={`px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-widest border ${
+                  finishGoalResult.atingiuMeta
+                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                    : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                }`}
+              >
+                {finishGoalResult.atingiuMeta
+                  ? `Meta de ${finishGoalResult.metaSkuHora} SKU/hora atingida`
+                  : `Meta do dia: ${finishGoalResult.metaSkuHora} SKU/hora`}
+              </span>
+
+              <h3 className="text-lg font-black text-white uppercase tracking-wider leading-tight">
+                {finishGoalResult.atingiuMeta
+                  ? 'PARABÉNS! VOCÊ ATINGIU A META DO DIA!'
+                  : 'PRODUÇÃO FINALIZADA — RESULTADO DO DIA'}
+              </h3>
+
+              <p className="text-xs text-slate-300 leading-relaxed">
+                {finishGoalResult.atingiuMeta ? (
+                  <>
+                    Excelente desempenho! Você consolidou{' '}
+                    <strong className="text-emerald-400 font-mono">
+                      {finishGoalResult.ritmoRealSkuHora.toFixed(1)} SKU/hora
+                    </strong>{' '}
+                    no dia de hoje e superou a meta de{' '}
+                    <strong className="text-white">{finishGoalResult.metaSkuHora} SKU/hora</strong>.
+                  </>
+                ) : finishGoalResult.totalCaixas === 0 ? (
+                  <>
+                    Seu tempo produtivo foi salvo, mas ainda não há lançamentos de caixas/SKUs registrados hoje na aba{' '}
+                    <strong className="text-white">Registrar</strong> para contabilizar os{' '}
+                    <strong className="text-amber-300">{finishGoalResult.metaSkuHora} SKU/hora</strong>.
+                  </>
+                ) : (
+                  <>
+                    Seu ritmo consolidado hoje ficou em{' '}
+                    <strong className="text-amber-400 font-mono">
+                      {finishGoalResult.ritmoRealSkuHora.toFixed(1)} SKU/hora
+                    </strong>{' '}
+                    (faltaram{' '}
+                    <strong className="text-white font-mono">
+                      {finishGoalResult.faltamSkusHora.toFixed(1)} SKU/hora
+                    </strong>{' '}
+                    para a meta de {finishGoalResult.metaSkuHora} SKU/hora). Você pode iniciar uma nova produção hoje a qualquer momento — o tempo será somado ao dia.
+                  </>
+                )}
+              </p>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-[#151b23] border border-[#222d3a] font-mono text-xs flex flex-col gap-1.5">
+              <div className="flex justify-between">
+                <span className="text-[#6a7d92]">Ritmo Consolidado Hoje:</span>
+                <strong className={finishGoalResult.atingiuMeta ? 'text-emerald-400' : 'text-amber-400'}>
+                  {finishGoalResult.ritmoRealSkuHora.toFixed(1)} / {finishGoalResult.metaSkuHora} SKU/h
+                </strong>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[#6a7d92]">Volume Produzido Hoje:</span>
+                <strong className="text-snow">{finishGoalResult.totalCaixas} cx/SKU</strong>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[#6a7d92]">Sessão Encerrada Agora:</span>
+                <strong className="text-emerald-400">+{formatSecondsToClock(finishGoalResult.sessionNetSeconds)}</strong>
+              </div>
+              <div className="flex justify-between border-t border-[#222d3a] pt-1.5 mt-0.5">
+                <span className="text-[#6a7d92]">Tempo Produtivo Hoje ({finishGoalResult.sessionsCountToday} sessões):</span>
+                <strong className="text-[#f5a623]">{formatSecondsToClock(finishGoalResult.netSeconds)}</strong>
+              </div>
+              {finishGoalResult.totalPausedSecondsToday > 0 && (
+                <div className="flex justify-between">
+                  <span className="text-[#6a7d92]">Pausas Descontadas Hoje:</span>
+                  <strong className="text-amber-400">{formatSecondsToClock(finishGoalResult.totalPausedSecondsToday)}</strong>
+                </div>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setFinishGoalResult(null)}
+              className={`w-full py-3 rounded-xl font-black text-xs uppercase tracking-wider cursor-pointer shadow-lg text-white ${
+                finishGoalResult.atingiuMeta
+                  ? 'bg-emerald-600 hover:bg-emerald-500'
+                  : 'bg-blue-600 hover:bg-blue-500'
+              }`}
+            >
+              Entendido
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

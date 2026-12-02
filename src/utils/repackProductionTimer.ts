@@ -156,104 +156,17 @@ export function createIdleTimerState(
   };
 }
 
-export function sanitizeActiveTimerState(
-  raw: Partial<ActiveRepackTimerState> | null | undefined,
-  empresaId: string,
-  operador: string
-): ActiveRepackTimerState {
-  const cleanCompany = (empresaId || raw?.empresaId || 'demo').trim() || 'demo';
-  const cleanOp = (operador || raw?.operador || 'Operador').trim() || 'Operador';
-  const base = createIdleTimerState(cleanCompany, cleanOp);
-
-  if (!raw || typeof raw !== 'object') return base;
-  const status = raw.status;
-  if (status !== 'running' && status !== 'paused') {
-    return base;
-  }
-
-  const startMs = Number(raw.sessionStartMs);
-  if (!Number.isFinite(startMs) || startMs <= 0) {
-    return base;
-  }
-
-  const pauses = Array.isArray(raw.pauses)
-    ? raw.pauses.filter(p => p && Number.isFinite(Number(p.startMs)))
-    : [];
-  const accumulatedPausedMs = Math.max(0, Number(raw.accumulatedPausedMs) || 0);
-  const startDt = new Date(startMs);
-  const dataISO = raw.dataISO || getLocalDateISO(startDt);
-  const sessionStartTimeStr = raw.sessionStartTimeStr || formatClockTime(startDt);
-
-  if (status === 'paused') {
-    const pauseMs = Number(raw.pauseStartMs);
-    if (!Number.isFinite(pauseMs) || pauseMs <= 0) {
-      const lastOpenPause = pauses.length > 0 && pauses[pauses.length - 1].endMs === undefined
-        ? Number(pauses[pauses.length - 1].startMs)
-        : NaN;
-      if (Number.isFinite(lastOpenPause) && lastOpenPause > 0) {
-        return {
-          ...base,
-          dataISO,
-          status: 'paused',
-          sessionStartMs: startMs,
-          sessionStartTimeStr,
-          accumulatedPausedMs,
-          pauseStartMs: lastOpenPause,
-          pauseStartTimeStr: raw.pauseStartTimeStr || formatClockTime(new Date(lastOpenPause)),
-          pauses
-        };
-      }
-      // Cannot stay in broken paused state without pauseStartMs -> recover to running
-      return {
-        ...base,
-        dataISO,
-        status: 'running',
-        sessionStartMs: startMs,
-        sessionStartTimeStr,
-        accumulatedPausedMs,
-        pauseStartMs: null,
-        pauseStartTimeStr: '',
-        pauses
-      };
-    }
-    return {
-      ...base,
-      dataISO,
-      status: 'paused',
-      sessionStartMs: startMs,
-      sessionStartTimeStr,
-      accumulatedPausedMs,
-      pauseStartMs: Math.max(startMs, pauseMs),
-      pauseStartTimeStr: raw.pauseStartTimeStr || formatClockTime(new Date(Math.max(startMs, pauseMs))),
-      pauses
-    };
-  }
-
-  return {
-    ...base,
-    dataISO,
-    status: 'running',
-    sessionStartMs: startMs,
-    sessionStartTimeStr,
-    accumulatedPausedMs,
-    pauseStartMs: null,
-    pauseStartTimeStr: '',
-    pauses
-  };
-}
-
 export function startRepackProduction(
   state: ActiveRepackTimerState,
   nowMs: number = Date.now()
 ): ActiveRepackTimerState {
-  const sanitized = sanitizeActiveTimerState(state, state.empresaId, state.operador);
-  if (sanitized.status !== 'idle' && sanitized.sessionStartMs !== null) {
-    return sanitized;
+  if (state.status !== 'idle') {
+    return state;
   }
   const dt = new Date(nowMs);
   return {
-    empresaId: sanitized.empresaId || 'demo',
-    operador: sanitized.operador || 'Operador',
+    empresaId: state.empresaId || 'demo',
+    operador: state.operador || 'Operador',
     dataISO: getLocalDateISO(dt),
     status: 'running',
     sessionStartMs: nowMs,
@@ -269,18 +182,17 @@ export function pauseRepackProduction(
   state: ActiveRepackTimerState,
   nowMs: number = Date.now()
 ): ActiveRepackTimerState {
-  const sanitized = sanitizeActiveTimerState(state, state.empresaId, state.operador);
-  if (sanitized.status !== 'running' || sanitized.sessionStartMs === null) {
-    return sanitized;
+  if (state.status !== 'running' || state.sessionStartMs === null) {
+    return state;
   }
-  const effectiveNow = Math.max(nowMs, sanitized.sessionStartMs);
+  const effectiveNow = Math.max(nowMs, state.sessionStartMs);
   const startTimeStr = formatClockTime(new Date(effectiveNow));
   const nextPauses: RepackPauseInterval[] = [
-    ...(sanitized.pauses || []),
+    ...(state.pauses || []),
     { startMs: effectiveNow, startTimeStr }
   ];
   return {
-    ...sanitized,
+    ...state,
     status: 'paused',
     pauseStartMs: effectiveNow,
     pauseStartTimeStr: startTimeStr,
@@ -292,14 +204,13 @@ export function resumeRepackProduction(
   state: ActiveRepackTimerState,
   nowMs: number = Date.now()
 ): ActiveRepackTimerState {
-  const sanitized = sanitizeActiveTimerState(state, state.empresaId, state.operador);
-  if (sanitized.status !== 'paused' || sanitized.pauseStartMs === null) {
-    return sanitized;
+  if (state.status !== 'paused' || state.pauseStartMs === null) {
+    return state;
   }
-  const effectiveNow = Math.max(nowMs, sanitized.pauseStartMs);
-  const pauseDeltaMs = Math.max(0, effectiveNow - sanitized.pauseStartMs);
+  const effectiveNow = Math.max(nowMs, state.pauseStartMs);
+  const pauseDeltaMs = Math.max(0, effectiveNow - state.pauseStartMs);
   const endTimeStr = formatClockTime(new Date(effectiveNow));
-  const nextPauses = [...(sanitized.pauses || [])];
+  const nextPauses = [...(state.pauses || [])];
   if (nextPauses.length > 0 && nextPauses[nextPauses.length - 1].endMs === undefined) {
     nextPauses[nextPauses.length - 1] = {
       ...nextPauses[nextPauses.length - 1],
@@ -308,9 +219,9 @@ export function resumeRepackProduction(
     };
   }
   return {
-    ...sanitized,
+    ...state,
     status: 'running',
-    accumulatedPausedMs: (sanitized.accumulatedPausedMs || 0) + pauseDeltaMs,
+    accumulatedPausedMs: (state.accumulatedPausedMs || 0) + pauseDeltaMs,
     pauseStartMs: null,
     pauseStartTimeStr: '',
     pauses: nextPauses
@@ -688,10 +599,6 @@ export function computeDailyRepackMetrics(
 
 export const REPACK_PRODUCTION_UPDATED_EVENT = 'repack-production-updated';
 
-// In-memory mirrors protect active timer & sessions even when localStorage throws QuotaExceededError or is restricted
-const inMemoryActiveTimers = new Map<string, ActiveRepackTimerState>();
-const inMemorySessions = new Map<string, RepackProductionSession[]>();
-
 function getActiveTimerKey(empresaId: string, operador: string): string {
   return `repack_active_timer_${empresaId || 'demo'}_${normalizeOperatorName(operador) || 'OPERADOR'}`;
 }
@@ -704,14 +611,6 @@ function getSessionsStorageKey(empresaId: string): string {
   return `repack_prod_sessions_${empresaId || 'demo'}`;
 }
 
-function freeHeavyRedundantCacheIfQuotaExceeded(companyId: string): void {
-  if (typeof window === 'undefined') return;
-  try {
-    // RepackPanel & Validades can rebuild official/remote rows from defaults/Firestore
-    localStorage.removeItem(`repack_rows_${companyId}`);
-  } catch (_) {}
-}
-
 function dispatchProductionUpdated(detail?: any): void {
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent(REPACK_PRODUCTION_UPDATED_EVENT, { detail }));
@@ -719,127 +618,88 @@ function dispatchProductionUpdated(detail?: any): void {
 }
 
 export function loadActiveTimerState(empresaId: string, operador: string): ActiveRepackTimerState {
-  const companyId = (empresaId || 'demo').trim() || 'demo';
-  const opName = (operador || 'Operador').trim() || 'Operador';
-  const key = getActiveTimerKey(companyId, opName);
-  const memState = inMemoryActiveTimers.get(key);
-
   if (typeof window === 'undefined') {
-    return memState ? sanitizeActiveTimerState(memState, companyId, opName) : createIdleTimerState(companyId, opName);
+    return createIdleTimerState(empresaId, operador);
   }
-
-  let lsState: ActiveRepackTimerState | null = null;
+  const key = getActiveTimerKey(empresaId, operador);
   try {
     const raw = localStorage.getItem(key);
     if (raw) {
       const parsed = JSON.parse(raw) as ActiveRepackTimerState;
-      lsState = sanitizeActiveTimerState(parsed, companyId, opName);
-    } else {
-      // Check company map fallback in case individual key was evicted on quota pressure
-      const rawMap = localStorage.getItem(getActiveTimersMapKey(companyId));
-      if (rawMap) {
-        const parsedMap = JSON.parse(rawMap) as Record<string, ActiveRepackTimerState>;
-        const opKey = normalizeOperatorName(opName) || 'OPERADOR';
-        if (parsedMap && parsedMap[opKey]) {
-          lsState = sanitizeActiveTimerState(parsedMap[opKey], companyId, opName);
-        }
+      if (parsed && typeof parsed.status === 'string') {
+        return {
+          ...createIdleTimerState(empresaId, operador),
+          ...parsed,
+          empresaId: empresaId || parsed.empresaId || 'demo',
+          operador: operador || parsed.operador || 'Operador'
+        };
       }
     }
   } catch (e) {}
-
-  if (memState && (!lsState || lsState.status === 'idle')) {
-    return sanitizeActiveTimerState(memState, companyId, opName);
-  }
-  if (lsState) {
-    inMemoryActiveTimers.set(key, lsState);
-    return lsState;
-  }
-  return createIdleTimerState(companyId, opName);
+  return createIdleTimerState(empresaId, operador);
 }
 
 export function saveActiveTimerState(state: ActiveRepackTimerState): void {
-  const companyId = (state.empresaId || 'demo').trim() || 'demo';
-  const opName = (state.operador || 'Operador').trim() || 'Operador';
-  const sanitized = sanitizeActiveTimerState(state, companyId, opName);
-  const key = getActiveTimerKey(companyId, opName);
+  if (typeof window === 'undefined') return;
+  const companyId = state.empresaId || 'demo';
+  const key = getActiveTimerKey(companyId, state.operador);
   const mapKey = getActiveTimersMapKey(companyId);
 
-  if (sanitized.status === 'idle') {
-    inMemoryActiveTimers.set(key, sanitized);
-  } else {
-    inMemoryActiveTimers.set(key, sanitized);
-  }
+  try {
+    localStorage.setItem(key, JSON.stringify(state));
 
-  if (typeof window === 'undefined') return;
-
-  const persistToLocalStorage = () => {
-    localStorage.setItem(key, JSON.stringify(sanitized));
+    // Keep an index of active/paused operator timers per company so dashboards read it cleanly
     const rawMap = localStorage.getItem(mapKey);
     const map: Record<string, ActiveRepackTimerState> = rawMap ? JSON.parse(rawMap) : {};
-    const opKey = normalizeOperatorName(opName) || 'OPERADOR';
-    if (sanitized.status === 'idle') {
+    const opKey = normalizeOperatorName(state.operador) || 'OPERADOR';
+    if (state.status === 'idle') {
       delete map[opKey];
     } else {
-      map[opKey] = sanitized;
+      map[opKey] = state;
     }
     localStorage.setItem(mapKey, JSON.stringify(map));
-  };
+  } catch (e) {}
 
-  try {
-    persistToLocalStorage();
-  } catch (e) {
-    // Retry once after freeing heavy non-essential cache if browser hit localStorage quota
-    freeHeavyRedundantCacheIfQuotaExceeded(companyId);
-    try {
-      persistToLocalStorage();
-    } catch (_) {}
-  }
-
-  dispatchProductionUpdated({ empresaId: companyId, activeState: sanitized });
+  dispatchProductionUpdated({ empresaId: companyId, activeState: state });
 }
 
 export function loadAllActiveTimersForCompany(empresaId: string): ActiveRepackTimerState[] {
-  const companyId = (empresaId || 'demo').trim() || 'demo';
+  if (typeof window === 'undefined') return [];
+  const companyId = empresaId || 'demo';
   const mapKey = getActiveTimersMapKey(companyId);
   const list: ActiveRepackTimerState[] = [];
   const seenOps = new Set<string>();
-
-  const pushIfActive = (rawState: ActiveRepackTimerState) => {
-    if (!rawState) return;
-    const sanitized = sanitizeActiveTimerState(rawState, companyId, rawState.operador);
-    if (sanitized.status === 'idle') return;
-    const opNorm = normalizeOperatorName(sanitized.operador);
-    if (seenOps.has(opNorm)) return;
-    seenOps.add(opNorm);
-    list.push(sanitized);
-  };
-
-  // Prioritize fresh in-memory active timers for this session
-  const memPrefix = `repack_active_timer_${companyId}_`;
-  inMemoryActiveTimers.forEach((st, k) => {
-    if (k.startsWith(memPrefix)) {
-      pushIfActive(st);
-    }
-  });
-
-  if (typeof window === 'undefined') return list;
 
   try {
     const rawMap = localStorage.getItem(mapKey);
     if (rawMap) {
       const parsed = JSON.parse(rawMap) as Record<string, ActiveRepackTimerState>;
-      Object.values(parsed || {}).forEach(pushIfActive);
+      Object.values(parsed || {}).forEach(st => {
+        if (st && st.status !== 'idle') {
+          const opNorm = normalizeOperatorName(st.operador);
+          seenOps.add(opNorm);
+          list.push(st);
+        }
+      });
     }
   } catch (e) {}
 
   // Scan fallback keys in case an active timer was saved directly before map index existed
   try {
+    const prefix = `repack_active_timer_${companyId}_`;
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i);
-      if (k && k.startsWith(memPrefix)) {
+      if (k && k.startsWith(prefix)) {
         const raw = localStorage.getItem(k);
         if (raw) {
-          pushIfActive(JSON.parse(raw) as ActiveRepackTimerState);
+          const parsed = JSON.parse(raw) as ActiveRepackTimerState;
+          if (parsed && parsed.status !== 'idle') {
+            const opNorm = normalizeOperatorName(parsed.operador);
+            if (!seenOps.has(opNorm)) {
+              seenOps.add(opNorm);
+              list.push(parsed);
+            }
+          }
         }
       }
     }
@@ -849,22 +709,16 @@ export function loadAllActiveTimersForCompany(empresaId: string): ActiveRepackTi
 }
 
 export function loadProductionSessionsLocal(empresaId: string): RepackProductionSession[] {
-  const companyId = (empresaId || 'demo').trim() || 'demo';
-  const memList = inMemorySessions.get(companyId) || [];
-  if (typeof window === 'undefined') return memList;
-
+  if (typeof window === 'undefined') return [];
+  const companyId = empresaId || 'demo';
   try {
     const raw = localStorage.getItem(getSessionsStorageKey(companyId));
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) {
-        const merged = mergeSessionsDedup(memList, parsed);
-        inMemorySessions.set(companyId, merged);
-        return merged;
-      }
+      if (Array.isArray(parsed)) return parsed;
     }
   } catch (e) {}
-  return memList;
+  return [];
 }
 
 function mergeSessionsDedup(
@@ -889,20 +743,14 @@ function mergeSessionsDedup(
 export async function saveProductionSession(
   session: RepackProductionSession
 ): Promise<RepackProductionSession[]> {
-  const companyId = (session.empresaId || 'demo').trim() || 'demo';
+  const companyId = session.empresaId || 'demo';
   const existing = loadProductionSessionsLocal(companyId);
   const updated = mergeSessionsDedup([session], existing);
-  inMemorySessions.set(companyId, updated);
 
   if (typeof window !== 'undefined') {
     try {
       localStorage.setItem(getSessionsStorageKey(companyId), JSON.stringify(updated));
-    } catch (e) {
-      freeHeavyRedundantCacheIfQuotaExceeded(companyId);
-      try {
-        localStorage.setItem(getSessionsStorageKey(companyId), JSON.stringify(updated));
-      } catch (_) {}
-    }
+    } catch (e) {}
   }
 
   // Persist to Firestore via Repository (lazy import keeps pure utils test-friendly in Node)
@@ -920,14 +768,13 @@ export async function saveProductionSession(
 export async function fetchProductionSessionsSynced(
   empresaId: string
 ): Promise<RepackProductionSession[]> {
-  const companyId = (empresaId || 'demo').trim() || 'demo';
+  const companyId = empresaId || 'demo';
   const local = loadProductionSessionsLocal(companyId);
 
   try {
     const { RepackProductionSessionsRepository } = await import('../db');
     const remote = await RepackProductionSessionsRepository.getAll(companyId);
     const merged = mergeSessionsDedup(remote || [], local);
-    inMemorySessions.set(companyId, merged);
     if (typeof window !== 'undefined' && merged.length > 0) {
       try {
         localStorage.setItem(getSessionsStorageKey(companyId), JSON.stringify(merged));

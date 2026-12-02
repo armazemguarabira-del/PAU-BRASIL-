@@ -6,7 +6,7 @@ import { ValidadesRepository } from '../db';
 import { Usuario, Empresa, ValidadeRow } from '../types';
 import { useEmpresaData } from '../context/EmpresaDataContext';
 import { PRODUCTS } from '../planosData';
-import { getAvailableProductsForConferente, AvailableProductOption, lookupProductByCode } from '../utils/productCatalogData';
+import { getAvailableProductsForConferente, AvailableProductOption } from '../utils/productCatalogData';
 import { SopBannerViewer } from './SopBannerViewer';
 import { filterHistoryForUser, HistoryRestrictionNotice } from '../utils/historyFilter';
 import { calcularQuebrasFefoEstoqueXEstoque, calcularQuebrasFefoEstoqueXPicking } from '../utils/matrizBlocos';
@@ -33,8 +33,6 @@ import { saveDashboardAdjustment } from '../utils/fefoDashboardAdjustments';
 import { encaminharItemParaPnc } from '../utils/gestaoPncManager';
 import Import030519Modal from './Import030519Modal';
 import { syncEntityToPublic } from '../services/bancoDadosSyncClient';
-import { getSelectedValidadesKeys, saveSelectedValidadesKeys, hasSelectionInitialized } from '../utils/fefoSelectionManager';
-import { getValidadeUniqueId } from './ValidadesRecolhidasModal';
 
 export const getTodayDDMMYYYY = (): string => {
   const now = new Date();
@@ -740,17 +738,7 @@ export default function ValidadesPanel({ user, empresa, hideSugerirMelhoria, the
         updatedListAfterSave = [newRow, ...validadesList];
         setValidadesList(updatedListAfterSave);
         localStorage.setItem(`validades_${empresaId}`, JSON.stringify(updatedListAfterSave));
-        localStorage.setItem(`armazem_validades_${empresaId}`, JSON.stringify(updatedListAfterSave));
         syncValidadesListToMonthlyColetas(updatedListAfterSave, empresaId);
-
-        if (hasSelectionInitialized(empresaId)) {
-          const currentSel = getSelectedValidadesKeys(empresaId);
-          currentSel.add(getValidadeUniqueId(newRow, 0));
-          currentSel.add(localDocId);
-          saveSelectedValidadesKeys(currentSel, empresaId);
-        }
-        window.dispatchEvent(new Event('validades_updated'));
-        window.dispatchEvent(new Event('local_data_changed'));
         toast(`Produto salvo com sucesso! (${semanaColetaInfo.label || `Semana ${semanaNumCalculada}`})`);
 
         // Sincronização direta no Firestore
@@ -896,9 +884,7 @@ export default function ValidadesPanel({ user, empresa, hideSugerirMelhoria, the
 
         data.forEach((row, idx) => {
           const cod = String(row['Código'] || row['codigo'] || row['SKU'] || '0').trim();
-          const catalogMatch = lookupProductByCode(cod, empresaId);
-          const rawDesc = String(row['Descrição'] || row['descricao'] || row['Produto'] || row['produto'] || '').trim();
-          const desc = rawDesc || catalogMatch?.descricao || `Produto ${cod}`;
+          const desc = String(row['Descrição'] || row['descricao'] || row['Produto'] || row['produto'] || `Produto ${cod}`).trim();
           const valRaw = String(row['Validade'] || row['validade'] || row['Vencimento'] || row['dataVencimento'] || '').trim();
           let loc = String(row['Localização'] || row['localizacao'] || row['Local'] || 'central').toLowerCase();
           if (loc.includes('picking')) loc = 'picking';
@@ -917,7 +903,6 @@ export default function ValidadesPanel({ user, empresa, hideSugerirMelhoria, the
             const key = `${cod.toLowerCase()}_${loc}_${rua.toLowerCase()}`;
             importedKeys.add(key);
             const totalImp = (pal > 0 || las > 0) ? calcularTotalCaixas(cod, pal, las, cx, empresaId) : cx;
-            const coletaBr = String(row['Data Coleta'] || row['dataColeta'] || dataColetaInput || getTodayDDMMYYYY()).trim();
 
             newImportedRows.push({
               _docId: `imp_${Date.now()}_${idx}`,
@@ -932,7 +917,6 @@ export default function ValidadesPanel({ user, empresa, hideSugerirMelhoria, the
               totalUnitiesRaw: totalImp,
               totalUnities: totalImp,
               validade: iso,
-              dataColeta: coletaBr,
               localizacao: loc,
               bloco: rua,
               cadastradoEm: new Date().toISOString()
@@ -941,7 +925,7 @@ export default function ValidadesPanel({ user, empresa, hideSugerirMelhoria, the
         });
 
         if (newImportedRows.length === 0) {
-          alert('Nenhum registro válido encontrado. Certifique-se de que a planilha possui as colunas: Código, Descrição (ou SKU cadastrado), Validade, Localização.');
+          alert('Nenhum registro válido encontrado. Certifique-se de que a planilha possui as colunas: Código, Descrição, Validade, Localização, Bloco.');
           return;
         }
 
@@ -968,19 +952,6 @@ export default function ValidadesPanel({ user, empresa, hideSugerirMelhoria, the
         const updated = [...remainingExisting, ...newImportedRows];
         setValidadesList(updated);
         localStorage.setItem(`validades_${empresaId}`, JSON.stringify(updated));
-        localStorage.setItem(`armazem_validades_${empresaId}`, JSON.stringify(updated));
-        syncValidadesListToMonthlyColetas(updated, empresaId);
-
-        if (hasSelectionInitialized(empresaId)) {
-          const nextSel = new Set<string>();
-          newImportedRows.forEach((item, idx) => {
-            nextSel.add(getValidadeUniqueId(item, idx));
-            if (item._docId) nextSel.add(item._docId);
-          });
-          saveSelectedValidadesKeys(nextSel, empresaId);
-        }
-        window.dispatchEvent(new Event('validades_updated'));
-        window.dispatchEvent(new Event('local_data_changed'));
 
         // Avalia quebras de FEFO estritamente dentro do lote de recolha importado
         const impPickingBreaks = calcularQuebrasFefoEstoqueXPicking(newImportedRows);

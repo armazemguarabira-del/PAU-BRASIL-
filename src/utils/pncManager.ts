@@ -3,9 +3,6 @@ import { PRODUCTS } from '../planosData';
 import { PRODUCT_MASTER_DATA } from '../data/productMasterData';
 import { calcularTotalCaixas } from '../data/coletaPackagingData';
 import { ValidadeRow } from '../types';
-import { lookupProductByCode } from './productCatalogData';
-import { firestoreDb } from '../database/firestoreDatabase';
-import { syncEntityToPublic } from '../services/bancoDadosSyncClient';
 
 export interface PncItem {
   id: string;
@@ -883,25 +880,18 @@ export interface ShelfItem {
 /**
  * Retorna dados cadastrais do produto para conversão correta de Unidades -> Hectolitros e Preço
  */
-export function getProductConversionData(
-  codigo: string,
-  descricao?: string,
-  empresaId: string = 'demo'
-): {
+export function getProductConversionData(codigo: string, descricao?: string): {
   descricao: string;
   fatorHectoPorUnidade: number;
   precoUnitario: number;
   caixasPallet: number;
   unidadesPorCaixa: number;
-  foundInCatalog: boolean;
 } {
-  const codStr = String(codigo || '').trim();
-  const catalogMatch = codStr ? lookupProductByCode(codStr, empresaId) : null;
+  const codStr = String(codigo).trim();
   const pPlano = PRODUCTS.find(p => String(p.codigo) === codStr);
   const pMaster = PRODUCT_MASTER_DATA.find(p => String((p as any).sku || (p as any).cod || (p as any).codigo) === codStr);
 
-  const catalogDesc = catalogMatch?.descricao || pPlano?.descricao || (pMaster as any)?.descricao || '';
-  const desc = catalogDesc || (descricao && !descricao.startsWith('Produto ') ? descricao : '') || `Produto ${codStr}`;
+  let desc = descricao || pPlano?.descricao || (pMaster as any)?.descricao || `Produto ${codStr}`;
   let fatorHectoPorUn = (pPlano as any)?.fatorHectoPorUnidade;
 
   // Se não definido no plano, deduz do volume da descrição
@@ -927,39 +917,37 @@ export function getProductConversionData(
     else if (dUpper.includes('50L') || dUpper.includes('BARRIL 50')) fatorHectoPorUn = 0.5;
     else {
       // Fallback baseado no fator de hectolitros da caixa dividido por unidades por caixa
-      const fH = Number(catalogMatch?.fatorHecto) || Number((pMaster as any)?.fatorHecto) || 0.042;
-      const unCx = Number(catalogMatch?.fator) || Number((pPlano as any)?.fator) || 12;
+      const fH = Number((pMaster as any)?.fatorHecto) || 0.042;
+      const unCx = Number((pPlano as any)?.fator) || 12;
       fatorHectoPorUn = Number((fH / unCx).toFixed(6)) || 0.0035;
     }
   }
 
   // Preço Unitário Exato da base ou padrão Ambev
   let precoUnitario = 0;
-  const codNormalized = codStr.replace(/^0+/, '') || codStr;
-  if (codNormalized === '4293') precoUnitario = 1.04;
-  else if (codNormalized === '19321') precoUnitario = 1.07;
-  else if (codNormalized === '29580') precoUnitario = 4.46;
-  else if (codNormalized === '2008') precoUnitario = 2.25;
+  if (codStr === '4293') precoUnitario = 1.04;
+  else if (codStr === '19321') precoUnitario = 1.07;
+  else if (codStr === '29580') precoUnitario = 4.46;
+  else if (codStr === '2008') precoUnitario = 2.25;
   else {
-    const rawPrice = catalogMatch?.preco || (pMaster as any)?.preco || (pMaster as any)?.precoUnitario || (pPlano as any)?.preco;
+    const rawPrice = (pMaster as any)?.preco || (pMaster as any)?.precoUnitario || (pPlano as any)?.preco;
     if (rawPrice && rawPrice > 0) {
-      const unCx = Number(catalogMatch?.fator) || Number((pPlano as any)?.fator) || 12;
+      const unCx = Number((pPlano as any)?.fator) || 12;
       precoUnitario = rawPrice > 12 ? Number((rawPrice / unCx).toFixed(2)) : rawPrice;
     } else {
       precoUnitario = 2.50;
     }
   }
 
-  const caixasPallet = Number(catalogMatch?.caixasPallet) || Number((pPlano as any)?.caixasPallet) || Number((pMaster as any)?.fatorPallet) || 72;
-  const unidadesPorCaixa = Number(catalogMatch?.fator) || Number((pPlano as any)?.fator) || 12;
+  const caixasPallet = Number((pPlano as any)?.caixasPallet) || Number((pMaster as any)?.fatorPallet) || 72;
+  const unidadesPorCaixa = Number((pPlano as any)?.fator) || 12;
 
   return {
     descricao: desc,
     fatorHectoPorUnidade: Number(fatorHectoPorUn),
     precoUnitario: Number(precoUnitario),
     caixasPallet,
-    unidadesPorCaixa,
-    foundInCatalog: Boolean(catalogDesc)
+    unidadesPorCaixa
   };
 }
 
@@ -1169,121 +1157,6 @@ export function getStoredShelfItems(empresaId: string = 'demo'): ShelfItem[] {
   }
 }
 
-function dispatchShelfSyncEvents(): void {
-  if (typeof window === 'undefined') return;
-  window.dispatchEvent(new Event('shelf_updated'));
-  window.dispatchEvent(new Event('despejo-db-updated'));
-  window.dispatchEvent(new Event('pacote-prejuizo-updated'));
-  window.dispatchEvent(new Event('local_data_changed'));
-  window.dispatchEvent(new Event('storage'));
-}
-
-/**
- * Monta payload padronizado de Shelf Life / Despejo compatível com o banco-dados backend e exportação externa (Pacote Prejuízo GitHub)
- */
-export function buildShelfExportPayload(items: ShelfItem[], empresaId: string = 'demo') {
-  const dataRef = new Date().toISOString().split('T')[0];
-  const totalUnidades = items.reduce((s, i) => s + (Number(i.quantidadeUnidades) || 0), 0);
-  const totalHectolitros = Number(items.reduce((s, i) => s + (Number(i.hectolitros) || 0), 0).toFixed(4));
-  const valorTotal = Number(items.reduce((s, i) => s + (Number(i.valorTotal) || 0), 0).toFixed(2));
-
-  return {
-    empresaId,
-    dataReferencia: dataRef,
-    atualizadoEm: new Date().toISOString(),
-    indicador: 'despejo',
-    indicadorNome: 'Shelf Life (Despejo / Vencidos)',
-    totalItens: items.length,
-    totalUnidades,
-    totalHectolitros,
-    valorTotal,
-    itens: items.map(item => ({
-      id: item.id,
-      indicador: 'despejo',
-      data: item.data,
-      codigo: item.codigo,
-      codProduto: item.codigo,
-      descricao: item.descricao,
-      quantidade: item.quantidadeUnidades,
-      quantidadeUnidades: item.quantidadeUnidades,
-      hectolitros: item.hectolitros,
-      hlTotal: item.hectolitros,
-      precoUnitario: item.precoUnitario,
-      valorTotal: item.valorTotal,
-      codigoMotivo: item.codigoMotivo,
-      motivo: item.motivoDescricao,
-      departamento: item.departamento,
-      lote: item.lote,
-      validade: item.validade,
-      localizacao: item.localizacao,
-      bloco: item.bloco,
-      statusDespejo: item.statusDespejo,
-      dataDespejo: item.dataDespejo,
-      executadoPor: item.executadoPor
-    }))
-  };
-}
-
-/**
- * Sincroniza itens de Shelf em segundo plano com o Firestore (`shelf_items`) e backend JSON (`/api/sync/banco-dados/hoje/despejo`).
- */
-export function syncShelfItemsToCloud(items: ShelfItem[], empresaId: string = 'demo'): void {
-  if (typeof window === 'undefined') return;
-  try {
-    firestoreDb.batchUpsert('shelf_items', items.map(it => ({ ...it, _docId: it.id })), empresaId).catch(() => {});
-    syncEntityToPublic('despejo', buildShelfExportPayload(items, empresaId)).catch(() => {});
-  } catch (_) {}
-}
-
-/**
- * Busca itens de Shelf salvos na nuvem (Firestore `shelf_items`) e mescla sem duplicar no armazenamento local.
- */
-export async function syncShelfItemsFromCloud(empresaId: string = 'demo'): Promise<ShelfItem[]> {
-  const localItems = getStoredShelfItems(empresaId);
-  if (typeof window === 'undefined') return localItems;
-  try {
-    const cloudItems = await firestoreDb.getList<any>('shelf_items', empresaId);
-    if (!Array.isArray(cloudItems) || cloudItems.length === 0) {
-      return localItems;
-    }
-
-    const merged = [...localItems];
-    let changed = false;
-
-    cloudItems.forEach(cItem => {
-      const cId = String(cItem._docId || cItem.id || '');
-      const enriched = enrichShelfItem({ ...cItem, id: cId || cItem.id });
-      const idx = merged.findIndex(
-        l =>
-          l.id === enriched.id ||
-          (l.codigo === enriched.codigo &&
-            l.data === enriched.data &&
-            l.quantidadeUnidades === enriched.quantidadeUnidades &&
-            (l.lote || '') === (enriched.lote || ''))
-      );
-      if (idx < 0) {
-        merged.unshift(enriched);
-        changed = true;
-      } else {
-        const localUpdated = merged[idx]._atualizadoEm || '';
-        const cloudUpdated = enriched._atualizadoEm || '';
-        if (cloudUpdated > localUpdated) {
-          merged[idx] = enriched;
-          changed = true;
-        }
-      }
-    });
-
-    if (changed) {
-      localStorage.setItem(getShelfStorageKey(empresaId), JSON.stringify(merged));
-      dispatchShelfSyncEvents();
-    }
-    return merged;
-  } catch {
-    return localItems;
-  }
-}
-
 /**
  * Salva ou atualiza um item de Shelf Life
  */
@@ -1312,56 +1185,33 @@ export function saveShelfItem(itemData: Partial<ShelfItem>, empresaId: string = 
   }
 
   localStorage.setItem(getShelfStorageKey(empresaId), JSON.stringify(currentList));
-  syncShelfItemsToCloud(currentList, empresaId);
-  dispatchShelfSyncEvents();
+  window.dispatchEvent(new Event('shelf_updated'));
+  window.dispatchEvent(new Event('local_data_changed'));
+  window.dispatchEvent(new Event('storage'));
 
   return enriched;
 }
 
 /**
- * Importa múltiplos itens de Shelf Life em lote (manual, Excel/CSV ou colado de tabela),
- * evitando duplicidades e sincronizando com Firestore + Despejo + Pacote Prejuízo.
+ * Importa múltiplos itens de Shelf Life em lote (manual ou colado de tabela)
  */
-export function importShelfItemsBulk(items: Partial<ShelfItem>[], empresaId: string = 'demo'): { importedCount: number; updatedCount: number; totalShelf: number } {
+export function importShelfItemsBulk(items: Partial<ShelfItem>[], empresaId: string = 'demo'): { importedCount: number; totalShelf: number } {
   const currentList = getStoredShelfItems(empresaId);
   let importedCount = 0;
-  let updatedCount = 0;
 
-  items.forEach((it, idx) => {
-    const qty = Number(it.quantidadeUnidades ?? (it as any).quantidade ?? 0);
-    if (!it.codigo || qty <= 0) return;
-
-    const enriched = enrichShelfItem({
-      ...it,
-      id: it.id || `shelf-imp-${Date.now()}-${idx}-${Math.random().toString(36).substring(2, 6)}`
-    });
-
-    const existingIdx = currentList.findIndex(cur =>
-      cur.id === enriched.id ||
-      (cur.codigo === enriched.codigo &&
-        cur.data === enriched.data &&
-        cur.quantidadeUnidades === enriched.quantidadeUnidades)
-    );
-
-    if (existingIdx >= 0) {
-      currentList[existingIdx] = {
-        ...currentList[existingIdx],
-        ...enriched,
-        id: currentList[existingIdx].id,
-        _atualizadoEm: new Date().toISOString()
-      };
-      updatedCount++;
-    } else {
-      currentList.unshift(enriched);
-      importedCount++;
-    }
+  items.forEach(it => {
+    if (!it.codigo || (!it.quantidadeUnidades && !(it as any).quantidade)) return;
+    const enriched = enrichShelfItem(it);
+    currentList.unshift(enriched);
+    importedCount++;
   });
 
   localStorage.setItem(getShelfStorageKey(empresaId), JSON.stringify(currentList));
-  syncShelfItemsToCloud(currentList, empresaId);
-  dispatchShelfSyncEvents();
+  window.dispatchEvent(new Event('shelf_updated'));
+  window.dispatchEvent(new Event('local_data_changed'));
+  window.dispatchEvent(new Event('storage'));
 
-  return { importedCount, updatedCount, totalShelf: currentList.length };
+  return { importedCount, totalShelf: currentList.length };
 }
 
 /**
@@ -1388,8 +1238,9 @@ export function updateShelfDespejoStatus(
 
   currentList[idx] = updated;
   localStorage.setItem(getShelfStorageKey(empresaId), JSON.stringify(currentList));
-  syncShelfItemsToCloud(currentList, empresaId);
-  dispatchShelfSyncEvents();
+  window.dispatchEvent(new Event('shelf_updated'));
+  window.dispatchEvent(new Event('local_data_changed'));
+  window.dispatchEvent(new Event('storage'));
 
   return updated;
 }
@@ -1401,11 +1252,9 @@ export function removerShelfItem(id: string, empresaId: string = 'demo'): void {
   const currentList = getStoredShelfItems(empresaId);
   const updated = currentList.filter(i => i.id !== id);
   localStorage.setItem(getShelfStorageKey(empresaId), JSON.stringify(updated));
-  try {
-    firestoreDb.delete('shelf_items', id, empresaId).catch(() => {});
-    syncShelfItemsToCloud(updated, empresaId);
-  } catch (_) {}
-  dispatchShelfSyncEvents();
+  window.dispatchEvent(new Event('shelf_updated'));
+  window.dispatchEvent(new Event('local_data_changed'));
+  window.dispatchEvent(new Event('storage'));
 }
 
 /**
@@ -1414,8 +1263,9 @@ export function removerShelfItem(id: string, empresaId: string = 'demo'): void {
 export function resetShelfToOfficialItems(empresaId: string = 'demo'): ShelfItem[] {
   const key = getShelfStorageKey(empresaId);
   localStorage.setItem(key, JSON.stringify(SEED_SHELF_ITEMS));
-  syncShelfItemsToCloud(SEED_SHELF_ITEMS, empresaId);
-  dispatchShelfSyncEvents();
+  window.dispatchEvent(new Event('shelf_updated'));
+  window.dispatchEvent(new Event('local_data_changed'));
+  window.dispatchEvent(new Event('storage'));
   return SEED_SHELF_ITEMS.map(enrichShelfItem);
 }
 
