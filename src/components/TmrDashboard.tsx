@@ -23,7 +23,9 @@ import {
   getCurrentTmrElapsedSeconds,
   getLocalDateISO,
   loadAllActiveTmrTimersForCompany,
-  loadTmrProductionSessionsLocal
+  loadTmrCarretaPlates,
+  loadTmrProductionSessionsLocal,
+  summarizeTmrByCarreta
 } from '../utils/tmrProductionTimer';
 import { 
   Clock, 
@@ -72,6 +74,7 @@ export default function TmrDashboard({ user, empresa, theme = 'dark', onBack }: 
   const [efcVehicles, setEfcVehicles] = useState<EfcEfdVehicle[]>(() => getStoredEfcVehicles(empresaId));
   const [tmrSessions, setTmrSessions] = useState<TmrProductionSession[]>(() => loadTmrProductionSessionsLocal(empresaId));
   const [activeTmrTimers, setActiveTmrTimers] = useState<ActiveTmrTimerState[]>(() => loadAllActiveTmrTimersForCompany(empresaId));
+  const [knownCarretaPlates, setKnownCarretaPlates] = useState<string[]>(() => loadTmrCarretaPlates(empresaId));
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [showPopModal, setShowPopModal] = useState(false);
   const [isActionModalOpen, setIsActionModalOpen] = useState(false);
@@ -84,8 +87,10 @@ export default function TmrDashboard({ user, empresa, theme = 'dark', onBack }: 
     const handleTmrProdUpdate = () => {
       setTmrSessions(loadTmrProductionSessionsLocal(empresaId));
       setActiveTmrTimers(loadAllActiveTmrTimersForCompany(empresaId));
+      setKnownCarretaPlates(loadTmrCarretaPlates(empresaId));
     };
 
+    setKnownCarretaPlates(loadTmrCarretaPlates(empresaId));
     fetchTmrProductionSessionsSynced(empresaId).then(synced => {
       setTmrSessions(synced);
     });
@@ -283,6 +288,50 @@ export default function TmrDashboard({ user, empresa, theme = 'dark', onBack }: 
     finishedCarretas.filter(t => (t.duracaoMin || 0) <= META_CARRETA_MIN).length +
     filteredTmrSessions.filter(s => (s.duracaoMin || 0) <= META_CARRETA_MIN).length;
   const pctCarretasAdherence = totalCarretasCount > 0 ? Math.round((compliantCarretasCount / totalCarretasCount) * 100) : 100;
+
+  const carretaDescarregamentoSummaries = useMemo(() => {
+    const fallbackDemandSessions: TmrProductionSession[] = finishedCarretas
+      .filter(t => Boolean(t.carreta))
+      .map(t => {
+        const tAny = t as any;
+        const proc = tAny.tipoProcesso === 'Descarregamento' ? 'Descarregamento' : 'Carregamento';
+        const refEnd = t.finalizadoEm ? new Date(t.finalizadoEm) : new Date(t.criadoEm || Date.now());
+        const refStart = t.iniciadoEm ? new Date(t.iniciadoEm) : refEnd;
+        const durMin = Math.max(1, t.duracaoMin || 0);
+        return {
+          id: `demand_sess_${t.id}`,
+          empresaId,
+          operador: t.operadorExecutor || t.operadorDesignado || 'Empilhador',
+          dataISO: getLocalDateISO(refEnd),
+          dataBR: refEnd.toLocaleDateString('pt-BR'),
+          tipoProcesso: proc,
+          carreta: t.carreta,
+          demandId: t.id,
+          startMs: refStart.getTime(),
+          endMs: refEnd.getTime(),
+          startTimeStr: refStart.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+          endTimeStr: refEnd.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+          netSeconds: durMin * 60,
+          duracaoMin: durMin,
+          pausedTotalMs: 0,
+          pauses: [],
+          status: 'finalizada',
+          criadoEm: t.finalizadoEm || t.criadoEm || refEnd.toISOString()
+        };
+      });
+
+    return summarizeTmrByCarreta(
+      [...filteredTmrSessions, ...fallbackDemandSessions],
+      activeTmrTimers,
+      knownCarretaPlates,
+      META_CARRETA_MIN
+    );
+  }, [filteredTmrSessions, finishedCarretas, activeTmrTimers, knownCarretaPlates, META_CARRETA_MIN, empresaId]);
+
+  const unloadedCarretasCount = useMemo(
+    () => carretaDescarregamentoSummaries.filter(c => c.descarregamentoCount > 0).length,
+    [carretaDescarregamentoSummaries]
+  );
 
   // 2. RECARGAS TMR (from vehicles or tmrDemands)
   const finishedRecargasFromDemands = useMemo(() => {
@@ -955,6 +1004,119 @@ export default function TmrDashboard({ user, empresa, theme = 'dark', onBack }: 
                 ))}
               </div>
             )}
+          </div>
+        </div>
+
+        {/* LEVANTAMENTO DE DESCARREGAMENTO POR CARRETA */}
+        <div className="pt-4 border-t border-[#222d3a] flex flex-col gap-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h4 className="font-sans font-black text-[11px] sm:text-xs uppercase tracking-wider text-sky-400 flex items-center gap-2">
+                <Truck className="w-4 h-4 text-sky-400 shrink-0" />
+                LEVANTAMENTO DE DESCARREGAMENTO POR CARRETA
+              </h4>
+              <p className="text-[10px] text-slate-400">
+                Controle individual por placa: saiba exatamente quando cada carreta foi descarregada, tempo médio e carregamentos realizados.
+              </p>
+            </div>
+            <span className="text-[10px] font-mono font-bold px-2.5 py-1 rounded-lg bg-sky-950/60 border border-sky-700/40 text-sky-300 self-start sm:self-auto shrink-0">
+              {unloadedCarretasCount} de {carretaDescarregamentoSummaries.length} carreta(s) descarregada(s)
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+            {carretaDescarregamentoSummaries.map(item => (
+              <div
+                key={`carreta_desc_${item.carreta}`}
+                className={`p-3.5 rounded-xl border flex flex-col justify-between gap-2.5 transition-all ${
+                  item.unloadingStatus === 'em_descarregamento'
+                    ? 'bg-sky-950/25 border-sky-500/50'
+                    : item.unloadingStatus === 'descarregada'
+                    ? 'bg-[#151b23] border-emerald-500/35'
+                    : 'bg-[#151b23] border-[#222d3a]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Truck className="w-4 h-4 text-amber-400 shrink-0" />
+                    <span className="font-mono font-black text-sm text-white tracking-wider truncate">
+                      {item.carreta}
+                    </span>
+                  </div>
+
+                  {item.unloadingStatus === 'em_descarregamento' ? (
+                    <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-sky-500/20 border border-sky-400/40 text-sky-300 text-[9px] font-black uppercase shrink-0">
+                      <span className="w-1.5 h-1.5 rounded-full bg-sky-400 animate-ping" />
+                      Descarregando
+                    </span>
+                  ) : item.unloadingStatus === 'descarregada' ? (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-emerald-400 text-[9px] font-black uppercase shrink-0">
+                      ✓ Descarregada
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-slate-800/80 border border-slate-700 text-slate-400 text-[9px] font-bold uppercase shrink-0">
+                      Aguardando Desc.
+                    </span>
+                  )}
+                </div>
+
+                <div className="px-2.5 py-2 rounded-lg bg-[#0d1218] border border-[#1e293b] text-[11px] flex flex-col gap-0.5">
+                  {item.activeProcess?.tipoProcesso === 'Descarregamento' ? (
+                    <>
+                      <div className="flex items-center justify-between gap-2 text-sky-300 font-bold">
+                        <span>Em descarregamento agora</span>
+                        <span className="font-mono font-black">
+                          {formatSecondsToClock(getCurrentTmrElapsedSeconds(item.activeProcess, nowMs))}
+                        </span>
+                      </div>
+                      <span className="text-[10px] text-slate-400 truncate">
+                        Início às {item.activeProcess.sessionStartTimeStr} · Op.: {item.activeProcess.operador}
+                      </span>
+                    </>
+                  ) : item.lastDescarregamento ? (
+                    <>
+                      <span className="text-emerald-300 font-bold">
+                        Descarregada em <strong className="font-mono text-white">{item.lastDescarregamento.dataBR}</strong> às{' '}
+                        <strong className="font-mono text-white">{item.lastDescarregamento.endTimeStr}</strong>
+                      </span>
+                      <span className="text-[10px] text-slate-400 truncate">
+                        Duração: {item.lastDescarregamento.duracaoFormattedHHMM} ({item.lastDescarregamento.duracaoMin}m) · Op.:{' '}
+                        {normalizeCollaboratorName(item.lastDescarregamento.operador) || item.lastDescarregamento.operador}
+                      </span>
+                    </>
+                  ) : (
+                    <span className="text-[10px] text-slate-500">
+                      Nenhum descarregamento registrado no período selecionado.
+                    </span>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-3 gap-2 text-center pt-1">
+                  <div className="p-1.5 rounded-lg bg-[#0d1218]">
+                    <span className="text-[8px] text-slate-400 font-bold uppercase block">Descarreg.</span>
+                    <span className="font-mono font-black text-sky-400 text-xs">{item.descarregamentoCount}</span>
+                  </div>
+                  <div className="p-1.5 rounded-lg bg-[#0d1218]">
+                    <span className="text-[8px] text-slate-400 font-bold uppercase block">Média Desc.</span>
+                    <span
+                      className={`font-mono font-black text-xs ${
+                        item.descarregamentoCount === 0
+                          ? 'text-slate-500'
+                          : item.descarregamentoWithinMeta
+                          ? 'text-emerald-400'
+                          : 'text-rose-400'
+                      }`}
+                    >
+                      {item.descarregamentoCount > 0 ? item.descarregamentoAvgFormattedHHMM : '--:--'}
+                    </span>
+                  </div>
+                  <div className="p-1.5 rounded-lg bg-[#0d1218]">
+                    <span className="text-[8px] text-slate-400 font-bold uppercase block">Carregam.</span>
+                    <span className="font-mono font-black text-amber-400 text-xs">{item.carregamentoCount}</span>
+                  </div>
+                </div>
+              </div>
+            ))}
           </div>
         </div>
       </div>

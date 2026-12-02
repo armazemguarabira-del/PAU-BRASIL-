@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { PRODUCTS } from '../planosData';
-import { getAvailableProductsForConferente } from '../utils/productCatalogData';
+import { getAvailableProductsForConferente, lookupProductByCode } from '../utils/productCatalogData';
 import { getPackagingInfo, calcularTotalCaixas } from '../data/coletaPackagingData';
 import { ValidadesRepository } from '../db';
 import { ValidadeRow, Usuario } from '../types';
@@ -774,12 +774,19 @@ export default function ImportItemAvulsoModal({
                       type="text"
                       placeholder="Código SKU..."
                       value={customCodigo}
-                      onChange={e => setCustomCodigo(e.target.value)}
+                      onChange={e => {
+                        const val = e.target.value;
+                        setCustomCodigo(val);
+                        const match = lookupProductByCode(val, companyId);
+                        if (match) {
+                          setCustomDescricao(match.descricao);
+                        }
+                      }}
                       className="h-10 px-3 rounded-xl bg-slate-800 border border-slate-700 text-amber-400 font-mono font-bold"
                     />
                     <input 
                       type="text"
-                      placeholder="Descrição do Produto..."
+                      placeholder="Descrição do Produto (auto ao digitar SKU)..."
                       value={customDescricao}
                       onChange={e => setCustomDescricao(e.target.value)}
                       className="sm:col-span-2 h-10 px-3 rounded-xl bg-slate-800 border border-slate-700 text-white"

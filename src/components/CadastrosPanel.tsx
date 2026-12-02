@@ -51,7 +51,7 @@ import { CadastrosLembretesManager } from './CadastrosLembretesManager';
 import { autoAssignRoleFromCargo, getDefaultModulesForCargo } from '../utils/permissions';
 import { PaginationControls } from './common/PaginationControls';
 import { validateProductRegistration, validateProductCatalogList } from '../utils/productValidation';
-import { PRODUCT_CATALOG_DETAILS, recalculatePosicaoPalletItem, resolvePalletAndLastro, saveCustomSkuOverride, getProductMeta } from '../utils/productCatalogData';
+import { PRODUCT_CATALOG_DETAILS, recalculatePosicaoPalletItem, resolvePalletAndLastro, saveCustomSkuOverride, getProductMeta, lookupProductByCode } from '../utils/productCatalogData';
 import { getPosicaoPallet021101Itens, savePosicaoPallet021101Itens } from '../utils/estoqueStorage';
 
 interface CadastrosPanelProps {
@@ -3386,7 +3386,26 @@ export default function CadastrosPanel({
                   <input
                     type="text"
                     value={prodForm.codigo}
-                    onChange={(e) => setProdForm({ ...prodForm, codigo: e.target.value })}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      const match = !editingProduto ? lookupProductByCode(val, empresaId) : null;
+                      setProdForm((prev) => ({
+                        ...prev,
+                        codigo: val,
+                        ...(match
+                          ? {
+                              descricao: match.descricao,
+                              fator: match.fator || prev.fator,
+                              fatorPallet: match.caixasPallet || prev.fatorPallet,
+                              lastro: match.lastro || prev.lastro,
+                              camadas: match.camadas || prev.camadas,
+                              valor: match.preco || prev.valor,
+                              fatorHecto: match.fatorHecto || prev.fatorHecto,
+                              grupo: match.grupo || prev.grupo
+                            }
+                          : {})
+                      }));
+                    }}
                     placeholder="Ex: 982"
                     className="w-full bg-[#0b1222] border border-slate-800 rounded-xl p-2.5 text-white focus:outline-none focus:border-emerald-500 font-mono"
                   />

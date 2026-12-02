@@ -21,6 +21,7 @@ import {
 } from '../utils/gestaoPncManager';
 import { GestaoPncAnalyticsCharts } from './GestaoPncAnalyticsCharts';
 import { Usuario, Empresa } from '../types';
+import { lookupProductByCode, getUnifiedCatalogList } from '../utils/productCatalogData';
 import * as XLSX from 'xlsx';
 import {
   ShieldAlert,
@@ -2076,11 +2077,25 @@ export const GestaoPncPlatform: React.FC<GestaoPncPlatformProps> = ({
                   </label>
                   <input
                     type="text"
+                    list="gestao-pnc-sku-list"
                     placeholder="Ex: 5174"
                     value={newItemForm.produto}
-                    onChange={e => setNewItemForm(prev => ({ ...prev, produto: e.target.value }))}
+                    onChange={e => {
+                      const val = e.target.value;
+                      const match = lookupProductByCode(val, empresaId);
+                      setNewItemForm(prev => ({
+                        ...prev,
+                        produto: val,
+                        descri_o: match ? match.descricao : prev.descri_o
+                      }));
+                    }}
                     className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#0d1117] border border-slate-200 dark:border-[#222d3a] text-slate-900 dark:text-white font-mono"
                   />
+                  <datalist id="gestao-pnc-sku-list">
+                    {getUnifiedCatalogList(empresaId).map((p, idx) => (
+                      <option key={`gpnc-sku-${p.codigo}-${idx}`} value={p.codigo}>{p.descricao}</option>
+                    ))}
+                  </datalist>
                 </div>
 
                 <div className="sm:col-span-2">
@@ -2090,7 +2105,7 @@ export const GestaoPncPlatform: React.FC<GestaoPncPlatformProps> = ({
                   <input
                     type="text"
                     required
-                    placeholder="Ex: BRAHMA CHOPP 350ML CX 12UN"
+                    placeholder="Preenchido automaticamente ao informar o SKU..."
                     value={newItemForm.descri_o}
                     onChange={e => setNewItemForm(prev => ({ ...prev, descri_o: e.target.value }))}
                     className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#0d1117] border border-slate-200 dark:border-[#222d3a] text-slate-900 dark:text-white font-bold"

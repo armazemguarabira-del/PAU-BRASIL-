@@ -1677,3 +1677,168 @@ export function recalculatePosicaoPalletItem(item: any, companyId?: string): any
   };
 }
 
+export interface ProductLookupResult {
+  found: boolean;
+  codigo: string;
+  descricao: string;
+  fator: number;
+  caixasPallet: number;
+  lastro: number;
+  camadas: number;
+  fatorHecto: number;
+  preco: number;
+  grupo: string;
+  embalagem: string;
+  curva: string;
+}
+
+/**
+ * Busca rápida e unificada de produto por Código SKU (ignorando zeros à esquerda ou prefixos "SKU-").
+ * Consulta overrides permanentes, produtos cadastrados da empresa, PRODUCT_MASTER_MAP e RAW_PRODUCTS.
+ */
+export function lookupProductByCode(
+  codigo: number | string | null | undefined,
+  companyId?: string
+): ProductLookupResult | null {
+  if (codigo === null || codigo === undefined) return null;
+  const raw = String(codigo).trim();
+  if (!raw) return null;
+
+  const cleaned = raw.replace(/^SKU[-_\s]*/i, '').trim();
+  const codeNum = Number(cleaned);
+  if (!cleaned || isNaN(codeNum) || codeNum <= 0) return null;
+
+  const cid =
+    companyId ||
+    (typeof localStorage !== 'undefined'
+      ? localStorage.getItem('empresa_ativa_id') || localStorage.getItem('af_empresa_id') || 'demo'
+      : 'demo');
+
+  let matchedDesc = '';
+
+  // 1. Custom overrides
+  const overrides = getCustomSkuOverrides();
+  if (overrides[codeNum]?.produto && overrides[codeNum].produto!.trim()) {
+    matchedDesc = overrides[codeNum].produto!.trim();
+  }
+
+  // 2. LocalStorage company products
+  if (!matchedDesc && typeof localStorage !== 'undefined') {
+    const keysToCheck = [`produtos_${cid}`, 'produtos_demo', 'produtos_global'];
+    for (const k of keysToCheck) {
+      try {
+        const saved = localStorage.getItem(k);
+        if (saved) {
+          const list = JSON.parse(saved);
+          if (Array.isArray(list)) {
+            const found = list.find(
+              (p: any) =>
+                Number(p.codigo || p.cod || p.codSKU) === codeNum ||
+                String(p.codigo || p.cod || p.codSKU).replace(/^0+/, '').trim() === String(codeNum)
+            );
+            if (found && (found.descricao || found.produto)) {
+              matchedDesc = String(found.descricao || found.produto).trim();
+              break;
+            }
+          }
+        }
+      } catch (_) {}
+    }
+  }
+
+  // 3. PRODUCT_MASTER_MAP
+  if (!matchedDesc) {
+    const pm = PRODUCT_MASTER_MAP.get(codeNum);
+    if (pm && pm.descricao && pm.descricao.trim()) {
+      matchedDesc = pm.descricao.trim();
+    }
+  }
+
+  // 4. RAW_PRODUCTS
+  if (!matchedDesc) {
+    const rp = getRawProduct(codeNum);
+    if (rp && rp.descricao && rp.descricao.trim()) {
+      matchedDesc = rp.descricao.trim();
+    }
+  }
+
+  if (!matchedDesc) return null;
+
+  const meta = getProductMeta(codeNum, cid);
+  return {
+    found: true,
+    codigo: String(codeNum),
+    descricao: matchedDesc,
+    fator: Number(meta.fator) || 12,
+    caixasPallet: Number(meta.caixasPallet || meta.fatorPallet) || 60,
+    lastro: Number(meta.lastro) || 12,
+    camadas: Number(meta.camadas) || 5,
+    fatorHecto: Number(meta.fatorHecto) || 0,
+    preco: Number(meta.preco) || 50,
+    grupo: String(meta.grupo || 'CERVEJA'),
+    embalagem: String(meta.embalagem || ''),
+    curva: String(meta.curva || 'C')
+  };
+}
+
+/**
+ * Lista consolidada de todos os SKUs cadastrados (empresa + master + plano) para datalists e autocompletes.
+ */
+export function getUnifiedCatalogList(companyId?: string): Array<{ codigo: string; descricao: string; isCustom?: boolean }> {
+  const cid =
+    companyId ||
+    (typeof localStorage !== 'undefined'
+      ? localStorage.getItem('empresa_ativa_id') || localStorage.getItem('af_empresa_id') || 'demo'
+      : 'demo');
+
+  const map = new Map<string, { codigo: string; descricao: string; isCustom?: boolean }>();
+
+  // Base RAW_PRODUCTS
+  if (Array.isArray(RAW_PRODUCTS)) {
+    RAW_PRODUCTS.forEach((p: any) => {
+      if (p?.codigo && p?.descricao) {
+        const c = String(Number(p.codigo) || p.codigo).trim();
+        map.set(c, { codigo: c, descricao: String(p.descricao).trim(), isCustom: false });
+      }
+    });
+  }
+
+  // PRODUCT_MASTER_DATA
+  if (Array.isArray(PRODUCT_MASTER_DATA)) {
+    PRODUCT_MASTER_DATA.forEach((p: any) => {
+      const codVal = p?.sku ?? p?.cod ?? p?.codigo;
+      if (codVal && p?.descricao) {
+        const c = String(Number(codVal) || codVal).trim();
+        if (!map.has(c)) {
+          map.set(c, { codigo: c, descricao: String(p.descricao).trim(), isCustom: false });
+        }
+      }
+    });
+  }
+
+  // Custom localStorage products
+  if (typeof localStorage !== 'undefined') {
+    [`produtos_demo`, `produtos_${cid}`].forEach(k => {
+      try {
+        const raw = localStorage.getItem(k);
+        if (raw) {
+          const arr = JSON.parse(raw);
+          if (Array.isArray(arr)) {
+            arr.forEach((p: any) => {
+              const codVal = p?.codigo ?? p?.cod ?? p?.codSKU;
+              const descVal = p?.descricao ?? p?.produto;
+              if (codVal && descVal) {
+                const c = String(Number(codVal) || codVal).trim();
+                map.set(c, { codigo: c, descricao: String(descVal).trim(), isCustom: true });
+              }
+            });
+          }
+        }
+      } catch (_) {}
+    });
+  }
+
+  return Array.from(map.values()).sort((a, b) => Number(a.codigo) - Number(b.codigo));
+}
+
+

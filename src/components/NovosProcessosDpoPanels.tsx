@@ -30,6 +30,7 @@ import { Usuario, Empresa } from '../types';
 import { useEmpresaData } from '../context/EmpresaDataContext';
 import { WlpDashboard } from './WlpDashboard';
 import { GestaoPncPlatform } from './GestaoPncPlatform';
+import { lookupProductByCode, getUnifiedCatalogList } from '../utils/productCatalogData';
 
 const treinamentosRepo = getRepository<any>('treinamentos_qualidade');
 const bloqueioRepo = getRepository<any>('bloqueio_armazem');
@@ -178,9 +179,13 @@ export function BloqueioArmazemPanel({ user, empresa, theme = 'light' }: PanelPr
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!produto) return;
+    const match = lookupProductByCode(produto, empresaId);
+    const produtoFinal = match && !produto.includes(' - ')
+      ? `${match.codigo} - ${match.descricao}`
+      : produto;
     const newItem = {
       empresaId,
-      produto,
+      produto: produtoFinal,
       motivo,
       quantidade: Number(quantidade),
       selo,
@@ -248,7 +253,24 @@ export function BloqueioArmazemPanel({ user, empresa, theme = 'light' }: PanelPr
           </div>
 
           <form onSubmit={handleAdd} className="p-4 bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 grid grid-cols-1 sm:grid-cols-5 gap-3">
-            <input type="text" placeholder="SKU / Descrição do Produto" value={produto} onChange={e => setProduto(e.target.value)} className="px-3 py-2 border rounded-lg text-xs font-bold" required />
+            <input
+              type="text"
+              list="bloqueio-sku-list"
+              placeholder="SKU / Descrição do Produto"
+              value={produto}
+              onChange={e => {
+                const val = e.target.value;
+                const match = lookupProductByCode(val, empresaId);
+                setProduto(match ? `${match.codigo} - ${match.descricao}` : val);
+              }}
+              className="px-3 py-2 border rounded-lg text-xs font-bold"
+              required
+            />
+            <datalist id="bloqueio-sku-list">
+              {getUnifiedCatalogList(empresaId).map((p, idx) => (
+                <option key={`bloq-sku-${p.codigo}-${idx}`} value={p.codigo}>{p.descricao}</option>
+              ))}
+            </datalist>
             <select value={motivo} onChange={e => setMotivo(e.target.value)} className="px-3 py-2 border rounded-lg text-xs font-bold">
               <option value="Qualidade / Avaria">Qualidade / Avaria</option>
               <option value="Validade Vencida">Validade Vencida</option>

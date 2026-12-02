@@ -95,6 +95,7 @@ import { useEmpresaData } from '../context/EmpresaDataContext';
 import { CADASTRO_MESTRE_COLABORADORES, ColaboradorRankingItem } from './RankingModule';
 import { SWOT_FACTORS_2026 } from './DnSwotPanel';
 import { getUserOperationPanel } from '../utils/permissions';
+import { mergeValidadesSources, getColetaDateKey } from '../utils/workstationCriticosHelper';
 
 const getGreeting = () => {
   const hour = new Date().getHours();
@@ -286,6 +287,34 @@ export default function DashboardOverview({
   // Action Plans & Collections Data from Context (SINGLE SOURCE OF TRUTH)
   const empresaData = useEmpresaData();
   const [acoesList, setAcoesList] = useState<any[]>([]);
+  const [validadesSyncTick, setValidadesSyncTick] = useState(0);
+
+  useEffect(() => {
+    const unsubValidades = empresaData?.subscribeCollection?.('validades', 'validades');
+    return () => {
+      if (typeof unsubValidades === 'function') unsubValidades();
+    };
+  }, [empresaData?.subscribeCollection, empresa?.id]);
+
+  useEffect(() => {
+    const bump = () => setValidadesSyncTick(t => t + 1);
+    window.addEventListener('validades_updated', bump);
+    window.addEventListener('fefo_selection_updated', bump);
+    window.addEventListener('fefo_adjustments_updated', bump);
+    window.addEventListener('local_data_changed', bump);
+    window.addEventListener('storage', bump);
+    return () => {
+      window.removeEventListener('validades_updated', bump);
+      window.removeEventListener('fefo_selection_updated', bump);
+      window.removeEventListener('fefo_adjustments_updated', bump);
+      window.removeEventListener('local_data_changed', bump);
+      window.removeEventListener('storage', bump);
+    };
+  }, []);
+
+  const mergedValidades = React.useMemo(() => {
+    return mergeValidadesSources(empresaData.validades || [], empresaData.validades || [], empresa?.id || 'demo');
+  }, [empresaData.validades, empresa?.id, validadesSyncTick]);
 
   useEffect(() => {
     if (empresaData?.acoes) {
@@ -784,37 +813,13 @@ export default function DashboardOverview({
     }
 
     // 4. FEFO / Validades (sincronizado com a última coleta de validades do conferente)
-    const rawValidades = empresaData.validades || [];
+    const rawValidades = mergedValidades || [];
     let validadesRows = rawValidades;
     if (rawValidades.length > 0) {
-      const dateKeys = Array.from(new Set(rawValidades.map(v => {
-        const raw = v.cadastradoEm || (v as any).dataISO || (v as any).dataRegistro || (v as any).criadoEm || v.dataColeta;
-        if (!raw) return '';
-        const s = String(raw).trim();
-        if (s.includes('T')) return s.split('T')[0];
-        if (s.includes('-') && s.length >= 10) return s.slice(0, 10);
-        if (s.includes('/')) {
-          const parts = s.split('/');
-          if (parts.length === 3) return `${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`;
-        }
-        return '';
-      }).filter(Boolean))).sort().reverse();
+      const dateKeys = Array.from(new Set(rawValidades.map(v => getColetaDateKey(v)).filter(Boolean))).sort().reverse();
       if (dateKeys.length > 0) {
         const latestKey = dateKeys[0];
-        const latestItems = rawValidades.filter(v => {
-          const raw = v.cadastradoEm || (v as any).dataISO || (v as any).dataRegistro || (v as any).criadoEm || v.dataColeta;
-          if (!raw) return false;
-          const s = String(raw).trim();
-          if (s.includes(latestKey)) return true;
-          if (s.includes('/')) {
-            const parts = s.split('/');
-            if (parts.length === 3) {
-              const iso = `${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`;
-              return iso === latestKey;
-            }
-          }
-          return false;
-        });
+        const latestItems = rawValidades.filter(v => getColetaDateKey(v) === latestKey);
         if (latestItems.length > 0) {
           validadesRows = latestItems;
         }
@@ -890,7 +895,7 @@ export default function DashboardOverview({
       avgPerf,
       triggersCount
     };
-  }, [empresaData]);
+  }, [empresaData, mergedValidades]);
 
   // Persistent Foco do Dia & Foco da Semana
   const [focoDia, setFocoDia] = useState<string>(() => {
@@ -1422,10 +1427,14 @@ export default function DashboardOverview({
 
           {/* ACOMPANHAMENTO DE ITENS CRÍTICOS DO ÚLTIMO RECOLHIMENTO DE VALIDADE */}
           <WorkstationCriticosRecolhimento
-            validadesList={empresaData.validades || []}
+            validadesList={mergedValidades}
+            allValidadesList={mergedValidades}
             user={user}
             empresa={empresa}
-            onRefresh={() => (empresaData as any)?.refetchValidades?.() || (empresaData as any)?.refreshAllData?.()}
+            onRefresh={() => {
+              setValidadesSyncTick(t => t + 1);
+              (empresaData as any)?.refetchValidades?.() || (empresaData as any)?.refreshAllData?.();
+            }}
           />
 
           {/* ACOMPANHAMENTO DE PNP: INDIVIDUAL PARA O OPERACIONAL / VISÃO EXECUTIVA PARA GESTÃO */}
@@ -1887,10 +1896,14 @@ export default function DashboardOverview({
 
           {/* ACOMPANHAMENTO DE ITENS CRÍTICOS DO ÚLTIMO RECOLHIMENTO DE VALIDADE (VISÃO EXECUTIVA / CCO) */}
           <WorkstationCriticosRecolhimento
-            validadesList={empresaData.validades || []}
+            validadesList={mergedValidades}
+            allValidadesList={mergedValidades}
             user={user}
             empresa={empresa}
-            onRefresh={() => (empresaData as any)?.refetchValidades?.() || (empresaData as any)?.refreshAllData?.()}
+            onRefresh={() => {
+              setValidadesSyncTick(t => t + 1);
+              (empresaData as any)?.refetchValidades?.() || (empresaData as any)?.refreshAllData?.();
+            }}
           />
 
           {/* RANKING DOS PIORES (OPORTUNIDADES DE MELHORIA - EXCLUSIVO DA VISÃO EXECUTIVA) */}

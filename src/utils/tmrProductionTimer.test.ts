@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  FIXED_TMR_CARRETA_PLATES,
   TMR_CARRETA_META_LABEL,
   TMR_CARRETA_META_MINUTES,
   TMR_CARRETA_META_SECONDS,
@@ -15,7 +16,8 @@ import {
   mergeTmrSessionsDedup,
   pauseTmrProcess,
   resumeTmrProcess,
-  startTmrProcess
+  startTmrProcess,
+  summarizeTmrByCarreta
 } from './tmrProductionTimer';
 import { mergeTmrDemandsDedup } from './tmrManager';
 import type { TmrDemand, TmrProductionSession } from '../types';
@@ -219,4 +221,78 @@ test('matchesOperadorFilter handles Ronildo and Romildo alias cleanly', () => {
   assert.equal(matchesOperadorFilter('RONILDO', 'ROMILDO'), true);
   assert.equal(matchesOperadorFilter('MARIVALDO', 'PAULO PEREIRA'), false);
 });
+
+test('carreta plate persists after finishTmrProcess and when switching to Carregamento', () => {
+  let state = createIdleTmrTimerState('emp1', 'Marivaldo', 'Descarregamento', 'RLT5J54', BASE_TIME);
+  state = startTmrProcess(state, { tipoProcesso: 'Descarregamento', carreta: 'RLT5J54' }, BASE_TIME);
+  const { session, nextState } = finishTmrProcess(state, BASE_TIME + 70 * MIN);
+
+  assert.ok(session);
+  assert.equal(session.carreta, 'RLT5J54');
+  assert.equal(nextState.status, 'idle');
+  // Plate stays preserved after finishing so next Carregamento keeps the same plate until cleared
+  assert.equal(nextState.carreta, 'RLT5J54');
+
+  const carregStart = startTmrProcess(nextState, { tipoProcesso: 'Carregamento' }, BASE_TIME + 80 * MIN);
+  assert.equal(carregStart.carreta, 'RLT5J54');
+  assert.equal(carregStart.tipoProcesso, 'Carregamento');
+});
+
+test('summarizeTmrByCarreta tracks fixed plates (RLT5J54, RLT5J44, RLU5F39), custom plates, and unloading timestamps', () => {
+  assert.deepEqual([...FIXED_TMR_CARRETA_PLATES], ['RLT5J54', 'RLT5J44', 'RLU5F39']);
+
+  const descState = startTmrProcess(
+    createIdleTmrTimerState('emp1', 'Paulo', 'Descarregamento', 'RLT5J44', BASE_TIME),
+    { tipoProcesso: 'Descarregamento', carreta: 'rlt5j44' },
+    BASE_TIME
+  );
+  const descDone = finishTmrProcess(descState, BASE_TIME + 95 * MIN);
+
+  const customState = startTmrProcess(
+    createIdleTmrTimerState('emp1', 'Marivaldo', 'Descarregamento', 'ABC1D23', BASE_TIME),
+    { tipoProcesso: 'Descarregamento', carreta: 'abc1d23' },
+    BASE_TIME
+  );
+  const customDone = finishTmrProcess(customState, BASE_TIME + 120 * MIN);
+
+  const activeUnloading = startTmrProcess(
+    createIdleTmrTimerState('emp1', 'Ronildo', 'Descarregamento', 'RLU5F39', BASE_TIME + 130 * MIN),
+    { tipoProcesso: 'Descarregamento', carreta: 'RLU5F39' },
+    BASE_TIME + 130 * MIN
+  );
+
+  const summary = summarizeTmrByCarreta(
+    [descDone.session!, customDone.session!],
+    [activeUnloading],
+    [...FIXED_TMR_CARRETA_PLATES]
+  );
+
+  assert.equal(summary.length, 4);
+  assert.deepEqual(
+    summary.map(s => s.carreta),
+    ['RLT5J54', 'RLT5J44', 'RLU5F39', 'ABC1D23']
+  );
+
+  const rlt5j54 = summary[0];
+  assert.equal(rlt5j54.isFixedPlate, true);
+  assert.equal(rlt5j54.unloadingStatus, 'aguardando');
+  assert.equal(rlt5j54.descarregamentoCount, 0);
+
+  const rlt5j44 = summary[1];
+  assert.equal(rlt5j44.unloadingStatus, 'descarregada');
+  assert.equal(rlt5j44.descarregamentoCount, 1);
+  assert.equal(rlt5j44.descarregamentoWithinMeta, true);
+  assert.equal(rlt5j44.lastDescarregamento?.operador, 'Paulo');
+  assert.equal(rlt5j44.lastDescarregamento?.duracaoMin, 95);
+
+  const rlu5f39 = summary[2];
+  assert.equal(rlu5f39.unloadingStatus, 'em_descarregamento');
+  assert.equal(rlu5f39.activeProcess?.operador, 'Ronildo');
+
+  const abc1d23 = summary[3];
+  assert.equal(abc1d23.isFixedPlate, false);
+  assert.equal(abc1d23.unloadingStatus, 'descarregada');
+  assert.equal(abc1d23.descarregamentoWithinMeta, false);
+});
+
 

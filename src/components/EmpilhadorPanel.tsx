@@ -34,6 +34,7 @@ import {
   TMR_PRODUCTION_UPDATED_EVENT,
   TmrProcessType,
   TmrProductionSession,
+  addCustomTmrCarretaPlate,
   consolidateTmrByDay,
   evaluateDailyTmrCarretaGoal,
   fetchTmrProductionSessionsSynced,
@@ -44,12 +45,18 @@ import {
   getCurrentTmrElapsedSeconds,
   getCurrentTmrPausedSeconds,
   getLocalDateISO,
+  isFixedTmrCarretaPlate,
   loadActiveTmrTimerState,
+  loadStickyTmrCarretaPlate,
+  loadTmrCarretaPlates,
   loadTmrProductionSessionsLocal,
   matchesOperadorFilter,
+  normalizeCarretaPlate,
   pauseTmrProcess,
+  removeCustomTmrCarretaPlate,
   resumeTmrProcess,
   saveActiveTmrTimerState,
+  saveStickyTmrCarretaPlate,
   saveTmrProductionSession,
   startTmrProcess
 } from '../utils/tmrProductionTimer';
@@ -69,6 +76,9 @@ import {
   FileText,
   FileCode,
   X,
+  Plus,
+  ChevronDown,
+  Trash2,
   Award,
   Download,
   SquareCheck
@@ -316,9 +326,15 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
   const [selectedTipoProcesso, setSelectedTipoProcesso] = useState<TmrProcessType>(() =>
     loadActiveTmrTimerState(empresaId, user.nome || 'PAULO PEREIRA').tipoProcesso || 'Carregamento'
   );
-  const [carretaPlacaInput, setCarretaPlacaInput] = useState<string>(() =>
-    loadActiveTmrTimerState(empresaId, user.nome || 'PAULO PEREIRA').carreta || ''
+  const [carretaPlatesList, setCarretaPlatesList] = useState<string[]>(() =>
+    loadTmrCarretaPlates(empresaId)
   );
+  const [carretaPlacaInput, setCarretaPlacaInput] = useState<string>(() => {
+    const opName = user.nome || 'PAULO PEREIRA';
+    return loadActiveTmrTimerState(empresaId, opName).carreta || loadStickyTmrCarretaPlate(empresaId, opName) || '';
+  });
+  const [showAddCarretaInput, setShowAddCarretaInput] = useState<boolean>(false);
+  const [newCarretaPlateDraft, setNewCarretaPlateDraft] = useState<string>('');
   const [tmrClockNowMs, setTmrClockNowMs] = useState<number>(() => Date.now());
   const [pendingTmrConfirm, setPendingTmrConfirm] = useState<'start' | 'finish' | 'pause' | 'resume' | null>(null);
   const [tmrFeedback, setTmrFeedback] = useState<string>('');
@@ -519,10 +535,14 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
   // Sync TMR Produtividade Operadores state, sessions & delegated TMR demands
   useEffect(() => {
     const restored = loadActiveTmrTimerState(empresaId, effectiveOperatorName);
+    const stickyPlate = loadStickyTmrCarretaPlate(empresaId, effectiveOperatorName);
     setActiveTmrTimer(restored);
+    setCarretaPlatesList(loadTmrCarretaPlates(empresaId));
     if (restored.status !== 'idle') {
       setSelectedTipoProcesso(restored.tipoProcesso || 'Carregamento');
-      setCarretaPlacaInput(restored.carreta || '');
+      setCarretaPlacaInput(restored.carreta || stickyPlate || '');
+    } else {
+      setCarretaPlacaInput(restored.carreta || stickyPlate || '');
     }
     setTmrSessions(loadTmrProductionSessionsLocal(empresaId));
     setTmrDemands(getStoredTmrDemands(empresaId));
@@ -535,7 +555,11 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
     });
 
     const handleTmrSync = () => {
-      setActiveTmrTimer(loadActiveTmrTimerState(empresaId, effectiveOperatorName));
+      const nextActive = loadActiveTmrTimerState(empresaId, effectiveOperatorName);
+      const nextSticky = loadStickyTmrCarretaPlate(empresaId, effectiveOperatorName);
+      setActiveTmrTimer(nextActive);
+      setCarretaPlatesList(loadTmrCarretaPlates(empresaId));
+      setCarretaPlacaInput(nextActive.carreta || nextSticky || '');
       setTmrSessions(loadTmrProductionSessionsLocal(empresaId));
       setTmrDemands(getStoredTmrDemands(empresaId));
     };
@@ -588,6 +612,52 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
     [todayTmrDayStats]
   );
 
+  const handleSelectCarretaPlate = (plate: string) => {
+    if (activeTmrTimer.status !== 'idle') return;
+    const norm = normalizeCarretaPlate(plate);
+    setCarretaPlacaInput(norm);
+    saveStickyTmrCarretaPlate(empresaId, effectiveOperatorName, norm);
+    const updatedTimer = { ...activeTmrTimer, empresaId, operador: effectiveOperatorName, carreta: norm };
+    setActiveTmrTimer(updatedTimer);
+    saveActiveTmrTimerState(updatedTimer);
+  };
+
+  const handleClearSelectedCarretaPlate = () => {
+    if (activeTmrTimer.status !== 'idle') return;
+    setCarretaPlacaInput('');
+    saveStickyTmrCarretaPlate(empresaId, effectiveOperatorName, '');
+    const updatedTimer = { ...activeTmrTimer, empresaId, operador: effectiveOperatorName, carreta: '' };
+    setActiveTmrTimer(updatedTimer);
+    saveActiveTmrTimerState(updatedTimer);
+    triggerToast('Placa excluída da seleção. Escolha ou adicione outra carreta.');
+  };
+
+  const handleAddCustomCarretaPlate = () => {
+    if (activeTmrTimer.status !== 'idle') return;
+    const norm = normalizeCarretaPlate(newCarretaPlateDraft);
+    if (!norm || norm.length < 3) {
+      triggerToast('Informe uma placa válida (mínimo 3 caracteres) para adicionar.', true);
+      return;
+    }
+    const updatedList = addCustomTmrCarretaPlate(empresaId, norm);
+    setCarretaPlatesList(updatedList);
+    setNewCarretaPlateDraft('');
+    setShowAddCarretaInput(false);
+    handleSelectCarretaPlate(norm);
+    triggerToast(`Placa ${norm} adicionada à lista e selecionada!`);
+  };
+
+  const handleDeleteCustomCarretaPlate = (plate: string) => {
+    if (activeTmrTimer.status !== 'idle' || isFixedTmrCarretaPlate(plate)) return;
+    const updatedList = removeCustomTmrCarretaPlate(empresaId, plate);
+    setCarretaPlatesList(updatedList);
+    if (normalizeCarretaPlate(carretaPlacaInput) === normalizeCarretaPlate(plate)) {
+      handleClearSelectedCarretaPlate();
+    } else {
+      triggerToast(`Placa ${plate} removida da lista.`);
+    }
+  };
+
   const handleConfirmTmrAction = async () => {
     const action = pendingTmrConfirm;
     setPendingTmrConfirm(null);
@@ -611,6 +681,9 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
       );
       setActiveTmrTimer(next);
       saveActiveTmrTimerState(next);
+      if (next.carreta) {
+        saveStickyTmrCarretaPlate(empresaId, effectiveOperatorName, next.carreta);
+      }
       const placaMsg = next.carreta ? ` (${next.carreta})` : '';
       showTmrTimerFeedback(
         `${next.tipoProcesso} iniciado às ${next.sessionStartTimeStr}${placaMsg}. Meta média por carreta: ≤ ${TMR_CARRETA_META_LABEL} (${TMR_CARRETA_META_MINUTES} min).`
@@ -634,9 +707,11 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
       triggerToast(`TMR ${next.tipoProcesso} retomado!`);
     } else if (action === 'finish') {
       const { session, nextState } = finishTmrProcess(activeTmrTimer, nowMs);
+      const preservedPlate = nextState.carreta || carretaPlacaInput || '';
       setActiveTmrTimer(nextState);
       saveActiveTmrTimerState(nextState);
-      setCarretaPlacaInput('');
+      setCarretaPlacaInput(preservedPlate);
+      saveStickyTmrCarretaPlate(empresaId, effectiveOperatorName, preservedPlate);
 
       if (session) {
         const updatedSessions = await saveTmrProductionSession(session);
@@ -1650,10 +1725,10 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
                     </div>
                   </div>
 
-                  {/* Seleção de Processo (Carregamento vs Descarregamento) & Placa/Carreta */}
-                  <div className="grid grid-cols-1 md:grid-cols-12 gap-3 mb-4">
-                    <div className="md:col-span-7 flex flex-col gap-1.5">
-                      <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+                  {/* Seleção de Processo (Carregamento vs Descarregamento) & Lista Suspensa de Placas */}
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 mb-4 items-start">
+                    <div className="lg:col-span-6 flex flex-col gap-1.5">
+                      <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 text-center lg:text-left">
                         Tipo de Processo na Carreta
                       </span>
                       <div className="grid grid-cols-2 gap-2">
@@ -1687,18 +1762,134 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
                       </div>
                     </div>
 
-                    <div className="md:col-span-5 flex flex-col gap-1.5">
-                      <label className="text-[10px] font-black uppercase tracking-wider text-slate-400">
-                        Identificação da Carreta / Placa (Opcional)
-                      </label>
-                      <input
-                        type="text"
-                        disabled={activeTmrTimer.status !== 'idle'}
-                        value={activeTmrTimer.status === 'idle' ? carretaPlacaInput : activeTmrTimer.carreta}
-                        onChange={e => setCarretaPlacaInput(e.target.value.toUpperCase())}
-                        placeholder="Ex: RLT5J54 ou CARRETA 01"
-                        className="w-full px-3 py-2.5 min-h-[44px] rounded-xl bg-[#151b23] border border-[#222d3a] focus:border-amber-500 text-xs font-mono font-bold text-white uppercase outline-none disabled:opacity-75"
-                      />
+                    <div className="lg:col-span-6 flex flex-col gap-1.5">
+                      <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 text-center lg:text-left">
+                        Carreta / Placa
+                      </span>
+
+                      <div className="flex items-center gap-2">
+                        <div className="relative flex-1 min-w-0">
+                          <select
+                            aria-label="Selecionar placa da carreta"
+                            disabled={activeTmrTimer.status !== 'idle'}
+                            value={normalizeCarretaPlate(
+                              activeTmrTimer.status === 'idle' ? carretaPlacaInput : activeTmrTimer.carreta
+                            )}
+                            onChange={e => {
+                              const val = normalizeCarretaPlate(e.target.value);
+                              if (val) {
+                                handleSelectCarretaPlate(val);
+                              } else {
+                                handleClearSelectedCarretaPlate();
+                              }
+                            }}
+                            className={`w-full min-h-[44px] appearance-none pl-4 pr-10 rounded-xl bg-[#151b23] border text-xs sm:text-sm font-mono font-black text-center tracking-wider uppercase outline-none transition-all ${
+                              (activeTmrTimer.status === 'idle' ? carretaPlacaInput : activeTmrTimer.carreta)
+                                ? 'border-amber-400/60 text-amber-300'
+                                : 'border-[#222d3a] text-slate-300 hover:border-slate-500/60'
+                            } ${activeTmrTimer.status !== 'idle' ? 'opacity-80 cursor-not-allowed' : 'cursor-pointer'}`}
+                          >
+                            <option value="" className="bg-[#11151c] text-slate-400 font-sans font-bold">
+                              Selecionar placa...
+                            </option>
+                            {carretaPlatesList.map(plate => (
+                              <option key={plate} value={plate} className="bg-[#11151c] text-white font-mono font-bold">
+                                {plate}
+                              </option>
+                            ))}
+                          </select>
+                          <ChevronDown className="w-4 h-4 text-amber-400 pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
+                        </div>
+
+                        <button
+                          type="button"
+                          disabled={activeTmrTimer.status !== 'idle'}
+                          onClick={() => setShowAddCarretaInput(prev => !prev)}
+                          title="Adicionar outra placa na lista"
+                          aria-label="Adicionar outra placa na lista"
+                          className={`w-[44px] h-[44px] shrink-0 rounded-xl border flex items-center justify-center transition-all ${
+                            activeTmrTimer.status !== 'idle'
+                              ? 'bg-[#151b23] border-[#222d3a] text-slate-500 opacity-60 cursor-not-allowed'
+                              : showAddCarretaInput
+                              ? 'bg-slate-700 border-slate-500 text-white cursor-pointer'
+                              : 'bg-amber-500/15 hover:bg-amber-500/25 border-amber-500/40 text-amber-300 cursor-pointer'
+                          }`}
+                        >
+                          <Plus className="w-4 h-4 shrink-0" />
+                        </button>
+
+                        {(activeTmrTimer.status === 'idle' && carretaPlacaInput) && (
+                          <button
+                            type="button"
+                            onClick={handleClearSelectedCarretaPlate}
+                            title="Excluir placa selecionada"
+                            aria-label="Excluir placa selecionada"
+                            className="px-3 h-[44px] shrink-0 rounded-xl bg-rose-500/15 hover:bg-rose-500/30 border border-rose-500/35 text-rose-300 text-[10px] font-black uppercase flex items-center justify-center gap-1 cursor-pointer transition-all"
+                          >
+                            <X className="w-3.5 h-3.5 shrink-0" />
+                            <span className="hidden sm:inline">Excluir</span>
+                          </button>
+                        )}
+
+                        {activeTmrTimer.status === 'idle' &&
+                          carretaPlacaInput &&
+                          !isFixedTmrCarretaPlate(carretaPlacaInput) && (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteCustomCarretaPlate(carretaPlacaInput)}
+                              title="Remover placa cadastrada da lista"
+                              aria-label="Remover placa cadastrada da lista"
+                              className="w-[44px] h-[44px] shrink-0 rounded-xl bg-[#151b23] hover:bg-rose-500/20 border border-[#222d3a] hover:border-rose-500/40 text-slate-400 hover:text-rose-300 flex items-center justify-center cursor-pointer transition-all"
+                            >
+                              <Trash2 className="w-4 h-4 shrink-0" />
+                            </button>
+                          )}
+                      </div>
+
+                      {showAddCarretaInput && activeTmrTimer.status === 'idle' && (
+                        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 p-2.5 rounded-xl bg-[#0d1218] border border-amber-500/40 mt-1">
+                          <input
+                            type="text"
+                            value={newCarretaPlateDraft}
+                            onChange={e => setNewCarretaPlateDraft(e.target.value.toUpperCase())}
+                            onKeyDown={e => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                handleAddCustomCarretaPlate();
+                              }
+                            }}
+                            placeholder="Digite a placa (Ex: ABC1D23)"
+                            className="flex-1 px-3 py-2 min-h-[40px] rounded-lg bg-[#151b23] border border-[#222d3a] focus:border-amber-400 text-xs font-mono font-bold text-center sm:text-left text-white uppercase outline-none"
+                          />
+                          <div className="grid grid-cols-2 sm:flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={handleAddCustomCarretaPlate}
+                              className="px-3 py-2 min-h-[40px] rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-black uppercase flex items-center justify-center gap-1 cursor-pointer"
+                            >
+                              <Check className="w-3.5 h-3.5 shrink-0" />
+                              <span>Adicionar</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setShowAddCarretaInput(false);
+                                setNewCarretaPlateDraft('');
+                              }}
+                              className="px-3 py-2 min-h-[40px] rounded-lg bg-[#151b23] hover:bg-slate-800 border border-[#222d3a] text-slate-300 text-[11px] font-bold uppercase flex items-center justify-center gap-1 cursor-pointer"
+                            >
+                              <X className="w-3.5 h-3.5 shrink-0" />
+                              <span>Fechar</span>
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      <p className="text-[10px] text-slate-400 text-center lg:text-left leading-snug">
+                        {carretaPlacaInput
+                          ? `Placa ${carretaPlacaInput} mantida ao alternar processo ou finalizar até ser excluída.`
+                          : 'Selecione uma placa na lista suspensa ou clique em + para cadastrar.'}
+                      </p>
                     </div>
                   </div>
 
