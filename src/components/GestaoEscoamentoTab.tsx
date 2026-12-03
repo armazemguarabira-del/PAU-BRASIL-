@@ -224,17 +224,19 @@ export default function GestaoEscoamentoTab({ validadesList, user, empresa, onRe
   }, [sourceAllValidades, companyId, selectedValidadesKeys]);
 
   const handleToggleValidadeKey = (key: string) => {
-    const next = new Set(selectedValidadesKeys);
-    if (next.has(key)) next.delete(key);
-    else next.add(key);
-    setSelectedValidadesKeys(next);
-    saveSelectedValidadesKeys(next, companyId);
+    setSelectedValidadesKeys(prev => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      saveSelectedValidadesKeys(next, companyId);
+      return next;
+    });
   };
 
   const handleSelectAllValidades = () => {
     const allKeys = new Set<string>();
-    sourceAllValidades.forEach((item, idx) => {
-      allKeys.add(getValidadeUniqueId(item, idx));
+    sourceAllValidades.forEach((item) => {
+      allKeys.add(getValidadeUniqueId(item));
     });
     setSelectedValidadesKeys(allKeys);
     saveSelectedValidadesKeys(allKeys, companyId);
@@ -248,10 +250,10 @@ export default function GestaoEscoamentoTab({ validadesList, user, empresa, onRe
 
   const handleSelectDateValidades = (dateKey: string, select: boolean) => {
     const next = new Set(selectedValidadesKeys);
-    sourceAllValidades.forEach((item, idx) => {
+    sourceAllValidades.forEach((item) => {
       const { isoDate } = getValidadeDateInfo(item);
       if (isoDate === dateKey) {
-        const k = getValidadeUniqueId(item, idx);
+        const k = getValidadeUniqueId(item);
         if (select) next.add(k);
         else next.delete(k);
       }
@@ -260,13 +262,13 @@ export default function GestaoEscoamentoTab({ validadesList, user, empresa, onRe
     saveSelectedValidadesKeys(next, companyId);
   };
 
-  const handleSelectMultipleDates = (dateKeys: string[], select: boolean) => {
+  const handleSelectMultipleDates = (dateKeys: string[], select: boolean, replaceExisting: boolean = false) => {
     const datesSet = new Set(dateKeys);
-    const next = new Set(selectedValidadesKeys);
-    sourceAllValidades.forEach((item, idx) => {
+    const next = replaceExisting ? new Set<string>() : new Set(selectedValidadesKeys);
+    sourceAllValidades.forEach((item) => {
       const { isoDate } = getValidadeDateInfo(item);
       if (datesSet.has(isoDate)) {
-        const k = getValidadeUniqueId(item, idx);
+        const k = getValidadeUniqueId(item);
         if (select) next.add(k);
         else next.delete(k);
       }
@@ -282,10 +284,10 @@ export default function GestaoEscoamentoTab({ validadesList, user, empresa, onRe
 
     const next = new Set<string>();
     if (latestDate) {
-      sourceAllValidades.forEach((item, idx) => {
+      sourceAllValidades.forEach((item) => {
         const { isoDate } = getValidadeDateInfo(item);
         if (isoDate === latestDate) {
-          next.add(getValidadeUniqueId(item, idx));
+          next.add(getValidadeUniqueId(item));
         }
       });
     }
@@ -295,10 +297,10 @@ export default function GestaoEscoamentoTab({ validadesList, user, empresa, onRe
 
   const handleSelectOnlyThisDate = (dateKey: string) => {
     const next = new Set<string>();
-    sourceAllValidades.forEach((item, idx) => {
+    sourceAllValidades.forEach((item) => {
       const { isoDate } = getValidadeDateInfo(item);
       if (isoDate === dateKey) {
-        next.add(getValidadeUniqueId(item, idx));
+        next.add(getValidadeUniqueId(item));
       }
     });
     setSelectedValidadesKeys(next);

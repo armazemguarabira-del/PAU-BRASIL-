@@ -169,17 +169,17 @@ export default function FefoAderenciaHistoricoModal({
     const estoquePicking = itensBase.filter(a => a.tipoQuebra === 'Estoque x Picking').length;
     const estoqueEstoque = itensBase.filter(a => a.tipoQuebra === 'Estoque x Estoque').length;
 
-    // Histórico de Aderência
+    // Histórico de Aderência real (sem inventar 100% quando vazio)
     const sumAderencia = historico.reduce((acc, h) => acc + h.aderenciaPct, 0);
-    const avgAderencia = historico.length > 0 ? sumAderencia / historico.length : 100;
+    const avgAderencia = historico.length > 0 ? sumAderencia / historico.length : 0;
     const ultimoRegistro = historico[historico.length - 1];
 
     const registroMesAtual = mesSelecionado === 'TODOS' 
       ? ultimoRegistro 
       : historico.find(h => h.mesKey === mesSelecionado);
 
-    const aderenciaDesteMes = registroMesAtual ? registroMesAtual.aderenciaPct : 100.0;
-    const atingimentoRealocacaoPct = totalGiros > 0 ? Math.round((concluidos / totalGiros) * 100) : 100;
+    const aderenciaDesteMes = registroMesAtual ? registroMesAtual.aderenciaPct : 0;
+    const atingimentoRealocacaoPct = totalGiros > 0 ? Math.round((concluidos / totalGiros) * 100) : 0;
 
     return {
       totalGiros,

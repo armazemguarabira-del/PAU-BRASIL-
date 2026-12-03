@@ -224,6 +224,8 @@ export default function RepackPanel({ user, empresa, shiftStarted, onRequireShif
     return [n.getHours(), n.getMinutes(), n.getSeconds()].map(pad2).join(':');
   };
 
+  const [confirmDeleteValidadeId, setConfirmDeleteValidadeId] = useState<string | null>(null);
+
   const empresaData = useEmpresaData(['repack', 'repack_validades']);
 
   // Sync with empresaData (scoped to company)
@@ -412,15 +414,6 @@ export default function RepackPanel({ user, empresa, shiftStarted, onRequireShif
     };
 
     try {
-      await RepackRepository.create(fullCreatedRow, companyId, newDocId);
-
-      // Persiste também no banco de dados do servidor
-      fetch('/api/repack', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ row: fullCreatedRow, empresaId: companyId })
-      }).catch(err => console.warn('[Repack API Sync]', err));
-
       // 1. Atualiza estado local imediatamente
       const nextRows = [fullCreatedRow, ...repackRows.filter(r => (r.id || r._docId) !== newDocId)];
       setRepackRows(nextRows);
@@ -450,8 +443,16 @@ export default function RepackPanel({ user, empresa, shiftStarted, onRequireShif
       setActiveTab('hist');
       setDraftRestored(false);
       localStorage.removeItem(draftKey);
-    } catch (e) {
-      alert('Erro ao registrar repack: ' + e);
+
+      // 4. Sincronização não-bloqueante em background
+      RepackRepository.create(fullCreatedRow, companyId, newDocId).catch(err => {
+        console.warn('[RepackPanel] Sincronização em background:', err);
+      });
+      fetch('/api/repack', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ row: fullCreatedRow, empresaId: companyId })
+      }).catch(err => console.warn('[Repack API Sync]', err));
     } finally {
       setRegistering(false);
     }
@@ -571,9 +572,13 @@ export default function RepackPanel({ user, empresa, shiftStarted, onRequireShif
       operador: user.nome || 'Sistema',
     };
 
+    const companyId = empresa?.id || 'demo';
     try {
-      await repackValidadesRepo.create(newRow as any, empresa?.id || 'demo', localDocId);
-      setRepackValidades(prev => [newRow as any, ...prev]);
+      const nextValidades = [newRow as any, ...repackValidades];
+      setRepackValidades(nextValidades);
+      try {
+        localStorage.setItem(`repack_validades_${companyId}`, JSON.stringify(nextValidades));
+      } catch (_) {}
 
       // Reset
       setVProdutoBusca('');
@@ -582,23 +587,31 @@ export default function RepackPanel({ user, empresa, shiftStarted, onRequireShif
       setVValidade('');
       setVLocalizacao('repack');
       setVNomeManual('');
-    } catch (e) {
-      alert('Erro ao registrar validade de repack: ' + e);
+
+      repackValidadesRepo.create(newRow as any, companyId, localDocId).catch(err => {
+        console.warn('[RepackValidades] Sincronização em background:', err);
+      });
     } finally {
       setVRegistering(false);
     }
   };
 
-  const handleVDelete = async (docId?: string) => {
-    if (!docId || !confirm('Deseja excluir este registro de validade de repack?')) return;
+  const handleVDelete = (docId?: string) => {
+    if (!docId) return;
+    setConfirmDeleteValidadeId(docId);
+  };
+
+  const executeVDelete = (docId: string) => {
+    const companyId = empresa?.id || 'demo';
+    const remaining = repackValidades.filter(r => r._docId !== docId && (r as any).id !== docId);
+    setRepackValidades(remaining);
     try {
-      await repackValidadesRepo.delete(docId, empresa?.id || 'demo');
-      const remaining = repackValidades.filter(r => r._docId !== docId && (r as any).id !== docId);
-      setRepackValidades(remaining);
-      localStorage.setItem(`repack_validades_${empresa?.id || 'demo'}`, JSON.stringify(remaining));
-    } catch (e) {
-      alert('Erro ao deletar validade: ' + e);
-    }
+      localStorage.setItem(`repack_validades_${companyId}`, JSON.stringify(remaining));
+    } catch (_) {}
+    setConfirmDeleteValidadeId(null);
+    repackValidadesRepo.delete(docId, companyId).catch(e => {
+      console.warn('[RepackValidades] Delete em background:', e);
+    });
   };
 
   const getDaysRemaining = (expDate: string) => {
@@ -2510,6 +2523,35 @@ export default function RepackPanel({ user, empresa, shiftStarted, onRequireShif
             >
               Entendido
             </button>
+          </div>
+        </div>
+      )}
+
+      {confirmDeleteValidadeId && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-[#151b23] border border-[#222d3a] rounded-2xl max-w-md w-full p-6 shadow-2xl flex flex-col gap-4">
+            <div>
+              <h4 className="text-sm font-black uppercase text-white tracking-wider">Excluir Validade de Repack</h4>
+              <p className="text-xs text-[#9cb2c9] mt-1.5 leading-relaxed">
+                Deseja excluir este registro de validade de repack? Esta ação removerá o item da lista imediatamente.
+              </p>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-3 border-t border-[#222d3a]">
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteValidadeId(null)}
+                className="px-4 py-2 rounded-xl text-xs font-bold text-[#9cb2c9] hover:bg-[#1f2937] cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={() => executeVDelete(confirmDeleteValidadeId)}
+                className="px-4 py-2 rounded-xl text-xs font-black uppercase tracking-wider bg-rose-600 hover:bg-rose-500 text-white cursor-pointer"
+              >
+                Excluir Registro
+              </button>
+            </div>
           </div>
         </div>
       )}

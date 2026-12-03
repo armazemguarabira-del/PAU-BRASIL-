@@ -44,22 +44,20 @@ export interface FefoBreakItem {
 const STORAGE_KEY_FEFO_HISTORY = 'af_fefo_historico_quebras_v3';
 
 export function getFefoBreakHistory(companyId: string = 'demo'): FefoBreakItem[] {
-  if (typeof window === 'undefined') return gerarFefoBreakHistoryConsolidado();
+  if (typeof window === 'undefined') return [];
   try {
     const raw = localStorage.getItem(`${STORAGE_KEY_FEFO_HISTORY}_${companyId}`) || localStorage.getItem(STORAGE_KEY_FEFO_HISTORY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length >= 80) {
-        return parsed;
+      if (Array.isArray(parsed)) {
+        // Filtra eventuais itens antigos sintéticos (fefo-break-01..08) se não houver registro real correspondente
+        return parsed.filter((item: any) => !String(item?.id || '').startsWith('fefo-break-'));
       }
     }
   } catch (e) {
     console.error('Erro ao ler histórico de quebras FEFO:', e);
   }
-
-  const generated = gerarFefoBreakHistoryConsolidado();
-  saveFefoBreakHistory(generated, companyId);
-  return generated;
+  return [];
 }
 
 export function saveFefoBreakHistory(items: FefoBreakItem[], companyId: string = 'demo'): void {
@@ -143,7 +141,7 @@ export function formatToIsoDate(dateStr: string): string {
 }
 
 /**
- * Sincroniza a lista atual de validades com o histórico de quebras de FEFO mantendo histórico existente
+ * Sincroniza a lista atual de validades reais com o histórico de quebras de FEFO preservando tratativas salvas.
  */
 export function syncFefoBreakHistoryFromValidades(validades: ValidadeRow[], companyId: string = 'demo'): FefoBreakItem[] {
   const currentHistory = getFefoBreakHistory(companyId);
@@ -151,7 +149,21 @@ export function syncFefoBreakHistoryFromValidades(validades: ValidadeRow[], comp
     return currentHistory;
   }
 
-  return currentHistory;
+  const realItems = gerarFefoBreakHistoryConsolidado(validades);
+  const existingById = new Map(currentHistory.map(item => [item.id, item]));
+  const merged = realItems.map(item => {
+    const prev = existingById.get(item.id);
+    return prev ? { ...item, status: prev.status, observacao: prev.observacao, tratativaDetalhada: prev.tratativaDetalhada, responsavel: prev.responsavel, dataConclusao: prev.dataConclusao } : item;
+  });
+
+  currentHistory.forEach(item => {
+    if (!merged.some(m => m.id === item.id)) {
+      merged.push(item);
+    }
+  });
+
+  saveFefoBreakHistory(merged, companyId);
+  return merged;
 }
 
 export function calculateFefoBreakMetrics(items: FefoBreakItem[]) {

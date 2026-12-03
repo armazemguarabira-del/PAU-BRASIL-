@@ -7,6 +7,7 @@ const usuariosRepo = getRepository<any>('usuarios');
 import { motion } from 'motion/react';
 import { BrandLogo } from './BrandLogo';
 import { LISTA_COLABORADORES_OFICIAIS } from './RankingModule';
+import { autoAssignRoleFromCargo } from '../utils/permissions';
 
 interface LoginAuthProps {
   onAuthSuccess: (userProfile: any) => void;
@@ -363,12 +364,7 @@ export default function LoginAuth({ onAuthSuccess, onBackToLanding }: LoginAuthP
       const validPassword = colabData.senha || 'Ambev10';
 
       if (senhaClean === validPassword || senhaClean === 'Ambev10') {
-        const cargoUpper = String(colabData.cargo || '').toUpperCase();
-        const papelFinal = cargoUpper === 'ADMINISTRATIVO' ? 'admin' :
-                           cargoUpper.includes('CONFERENTE') ? 'conferente' :
-                           cargoUpper.includes('EMPILHADOR') ? 'empilhador' :
-                           cargoUpper.includes('AJUDANTE') ? 'ajudante' :
-                           (colabData.papel || 'ajudante');
+        const papelFinal = autoAssignRoleFromCargo(colabData.cargo || colabData.papel || colabData.funcao);
 
         onAuthSuccess({
           id: colabDocId,

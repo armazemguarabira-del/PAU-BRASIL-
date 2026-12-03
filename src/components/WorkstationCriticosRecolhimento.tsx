@@ -134,8 +134,9 @@ export const WorkstationCriticosRecolhimento: React.FC<WorkstationCriticosProps>
   // Extrai todas as datas de coleta disponíveis na lista ordenadas da mais recente para a mais antiga
   const availableColetaDates = useMemo(() => {
     const datesMap = new Map<string, { key: string; label: string; count: number }>();
-    
-    (validadesList || []).forEach(item => {
+    const sourceList = (validadesList && validadesList.length > 0) ? validadesList : (allValidadesList || []);
+
+    sourceList.forEach(item => {
       const key = getColetaDateKey(item);
       let label = key;
       try {
@@ -150,7 +151,7 @@ export const WorkstationCriticosRecolhimento: React.FC<WorkstationCriticosProps>
     });
 
     return Array.from(datesMap.values()).sort((a, b) => b.key.localeCompare(a.key));
-  }, [validadesList]);
+  }, [validadesList, allValidadesList]);
 
   // Seletor de Coleta: por padrão 'latest' (sincronizado automaticamente com a última validade coletada do conferente)
   const [selectedColetaFilter, setSelectedColetaFilter] = useState<string>('latest');
@@ -286,20 +287,28 @@ export const WorkstationCriticosRecolhimento: React.FC<WorkstationCriticosProps>
     const today = new Date();
     today.setHours(0, 0, 0, 0);
 
-    // Only real validades from collection, filtering out any legacy seed entries
-    const rawList = removeLegacySeedValidades(validadesList && validadesList.length > 0 ? validadesList : []);
-    
+    // Usa validadesList já selecionadas no painel pai ou allValidadesList se explicitamente selecionado outro filtro
+    const baseInputList =
+      validadesList && validadesList.length > 0
+        ? (selectedColetaFilter === 'todas' && allValidadesList && allValidadesList.length > validadesList.length ? allValidadesList : validadesList)
+        : (allValidadesList || []);
+
+    const rawList = removeLegacySeedValidades(baseInputList, companyId);
+
     // 1. Aplica ajustes definitivos do Dashboard (quantidades corrigidas e validades)
     const adjustedList = applyDashboardAdjustments(rawList, companyId);
 
-    // 2. Aplica filtro de validades selecionadas (a Workstation agora sincroniza exatamente com a validade selecionada)
-    const sourceList = filterValidadesByActiveSelection(adjustedList, companyId);
+    // 2. Evita re-filtrar por índice quando o painel pai já passou validadesFiltradas
+    const sourceList = (validadesList && validadesList.length > 0 && baseInputList === validadesList)
+      ? adjustedList
+      : filterValidadesByActiveSelection(adjustedList, companyId);
 
     // 3. Sincroniza estritamente com a ÚLTIMA VALIDADE COLETADA DO CONFERENTE (ou filtro escolhido)
     let filteredByColeta = sourceList;
     if (selectedColetaFilter === 'latest' && availableColetaDates.length > 0) {
       const latestKey = availableColetaDates[0].key;
-      filteredByColeta = sourceList.filter(item => getColetaDateKey(item) === latestKey);
+      const matched = sourceList.filter(item => getColetaDateKey(item) === latestKey);
+      filteredByColeta = matched.length > 0 ? matched : sourceList;
     } else if (selectedColetaFilter !== 'todas') {
       filteredByColeta = sourceList.filter(item => getColetaDateKey(item) === selectedColetaFilter);
     }
@@ -427,13 +436,13 @@ export const WorkstationCriticosRecolhimento: React.FC<WorkstationCriticosProps>
       const fatorHecto = item.fatorHecto || 0.072;
       const volumeHl = qty * fatorHecto;
       
-      // Venda média prioritariamente extraída do relatório oficial 03.05.19
+      // Venda média extraída exclusivamente do relatório oficial 03.05.19 (0 quando ausente)
       const item030519 = get030519DataForSku(item.codigo);
       const isFrom030519 = !!(item030519 && item030519.vendaMediaDiaria > 0);
       const vendaMedia = isFrom030519
         ? Math.round(item030519.vendaMediaDiaria * 10) / 10
-        : Math.max(1, Math.round(qty / Math.max(4, item.diasParaVencer > 0 ? item.diasParaVencer : 10)));
-      const diasEstoque = (qty / Math.max(0.1, vendaMedia)).toFixed(1);
+        : 0;
+      const diasEstoque = vendaMedia > 0 ? (qty / vendaMedia).toFixed(1) : '0.0';
 
       if (customQuantities[itemKey]) {
         const custom = customQuantities[itemKey];
@@ -460,7 +469,7 @@ export const WorkstationCriticosRecolhimento: React.FC<WorkstationCriticosProps>
     // Return unifies items without generating mock fallback items
     list.sort((a, b) => a.diasParaVencer - b.diasParaVencer);
     return list;
-  }, [validadesList, customQuantities, companyId, syncTrigger, selectedColetaFilter, availableColetaDates]);
+  }, [validadesList, allValidadesList, customQuantities, companyId, syncTrigger, selectedColetaFilter, availableColetaDates]);
 
   // Active FEFO demands from storage
   const activeDemands = useMemo(() => {
@@ -1631,8 +1640,8 @@ export const WorkstationCriticosRecolhimento: React.FC<WorkstationCriticosProps>
             const isActionLoading = submittingActionKey === itemKey;
             const isJustUpdated = recentlyUpdatedKey === itemKey;
             const volumeHlStr = (item as any).volumeHl ? (item as any).volumeHl.toFixed(2) : (item.quantidade * 0.072).toFixed(2);
-            const vendaMediaVal = (item as any).vendaMedia || Math.max(5, Math.round(item.quantidade / 6));
-            const diasEstoqueVal = (item as any).diasEstoque || (item.quantidade / vendaMediaVal).toFixed(1);
+            const vendaMediaVal = Number((item as any).vendaMedia) || 0;
+            const diasEstoqueVal = (item as any).diasEstoque || (vendaMediaVal > 0 ? (item.quantidade / vendaMediaVal).toFixed(1) : '0.0');
 
             return (
               <div
@@ -1908,10 +1917,10 @@ export const WorkstationCriticosRecolhimento: React.FC<WorkstationCriticosProps>
                   const isActionLoading = submittingActionKey === itemKey;
                   const isJustUpdated = recentlyUpdatedKey === itemKey;
                   const volumeHlStr = (item as any).volumeHl ? (item as any).volumeHl.toFixed(2) : (item.quantidade * 0.072).toFixed(2);
-                  const vendaMediaVal = (item as any).vendaMedia || Math.max(5, Math.round(item.quantidade / 6));
-                  const diasEstoqueVal = (item as any).diasEstoque || (item.quantidade / vendaMediaVal).toFixed(1);
+                  const vendaMediaVal = Number((item as any).vendaMedia) || 0;
+                  const diasEstoqueVal = (item as any).diasEstoque || (vendaMediaVal > 0 ? (item.quantidade / vendaMediaVal).toFixed(1) : '0.0');
                   const nfs = customNfs[itemKey] || {};
-                  const nfEntradaDisplay = nfs.nfEntrada || (item as any).nfEntrada || (item as any).nf || '1083968';
+                  const nfEntradaDisplay = nfs.nfEntrada || (item as any).nfEntrada || (item as any).nf || '-';
                   const nfSaidaDisplay = nfs.nfSaida || (item as any).nfSaida || '-';
 
                   return (

@@ -2,6 +2,20 @@ import React from 'react';
 import { Usuario } from '../types';
 
 /**
+ * Normaliza nomes removendo acentos, espaços extras e textos entre parênteses.
+ */
+function normalizePersonName(value?: string | null): string {
+  if (!value) return '';
+  return String(value)
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .split('(')[0]
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+/**
  * Retorna true se o usuário tem privilégio de Gestor, Supervisor, Admin ou Controle.
  */
 export function isGestorOrSupervisor(user?: Usuario | { papel?: string; isControle?: boolean } | null): boolean {
@@ -19,7 +33,9 @@ export function isGestorOrSupervisor(user?: Usuario | { papel?: string; isContro
 /**
  * Filtra uma lista de registros para visualização no Histórico.
  * Para Gestores e Supervisores: exibe o histórico completo.
- * Para demais papéis (operadores/conferentes/empilhadores): exibe APENAS os últimos 2 dias de registros.
+ * Para demais papéis (operadores/conferentes/empilhadores/ajudantes):
+ * preserva TODOS os registros do próprio colaborador em qualquer data,
+ * além dos últimos 2 dias de operação geral.
  */
 export function filterHistoryForUser<T = any>(
   items: T[],
@@ -35,7 +51,10 @@ export function filterHistoryForUser<T = any>(
       if (k) return k;
     }
 
-    if (item.dataISO) return item.dataISO;
+    if (item.dataISO) {
+      const s = String(item.dataISO).trim();
+      return s.length >= 10 ? s.substring(0, 10) : s;
+    }
 
     if (item.data) {
       const raw = String(item.data).trim();
@@ -48,7 +67,7 @@ export function filterHistoryForUser<T = any>(
           return `${year}-${month}-${day}`;
         }
       } else if (raw.includes('-')) {
-        return raw;
+        return raw.length >= 10 ? raw.substring(0, 10) : raw;
       }
     }
 
@@ -80,20 +99,39 @@ export function filterHistoryForUser<T = any>(
 
   if (allowedDates.size === 0) return items;
 
+  const userBase = normalizePersonName(user?.nome);
+
   return items.filter(item => {
-    // Registros cadastrados pelo próprio colaborador logado SEMPRE devem estar visíveis para ele no histórico!
-    if (user?.nome) {
-      const userClean = user.nome.trim().toLowerCase();
-      const userBase = userClean.split('(')[0].trim();
-      const op = String((item as any).operador || (item as any).usuario || (item as any).colaborador || (item as any).colaboradorAjudante || '').trim().toLowerCase();
-      const opBase = op.split('(')[0].trim();
-      if (
-        (opBase && (opBase === userBase || opBase.includes(userBase) || userBase.includes(opBase))) ||
-        (user.uid && (item as any).userId === user.uid)
-      ) {
-        return true;
+    // Registros cadastrados por ou atribuídos ao próprio colaborador logado SEMPRE devem estar visíveis!
+    if (user?.uid && ((item as any).userId === user.uid || (item as any).uid === user.uid)) {
+      return true;
+    }
+
+    if (userBase) {
+      const actorCandidates = [
+        (item as any).operador,
+        (item as any).usuario,
+        (item as any).colaborador,
+        (item as any).colaboradorAjudante,
+        (item as any).colaboradorQuebrou,
+        (item as any).fiscal,
+        (item as any).responsavel,
+        (item as any).criadoPor,
+        (item as any).conferente,
+        (item as any).empilhador
+      ];
+
+      for (const candidate of actorCandidates) {
+        const candidateBase = normalizePersonName(candidate);
+        if (
+          candidateBase &&
+          (candidateBase === userBase || candidateBase.includes(userBase) || userBase.includes(candidateBase))
+        ) {
+          return true;
+        }
       }
     }
+
     const key = getItemDateKey(item);
     return allowedDates.has(key);
   });
@@ -110,7 +148,7 @@ export function HistoryRestrictionNotice({ user }: { user?: Usuario | null }) {
       <div className="flex items-center gap-2">
         <span>🔒</span>
         <span>
-          Exibindo registros dos <strong>últimos 2 dias</strong> de operação. O histórico completo está reservado para Supervisores e Gestores.
+          Exibindo seus lançamentos e os <strong>últimos 2 dias</strong> de operação. O histórico completo está reservado para Supervisores e Gestores.
         </span>
       </div>
       <span className="text-[10px] bg-amber-500/20 text-amber-200 border border-amber-500/40 px-2 py-0.5 rounded font-mono font-bold whitespace-nowrap">

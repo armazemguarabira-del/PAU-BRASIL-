@@ -48,8 +48,7 @@ import * as XLSX from 'xlsx';
 import { Usuario, Empresa, QuebraRow } from '../types';
 import { db } from '../firebase';
 import { useEmpresaData } from '../context/EmpresaDataContext';
-import { buildOfficialQuebrasRows } from '../utils/retroactiveQuebrasParser';
-import { getJsonTable } from '../utils/hybridJsonDatabase';
+import { getUnifiedQuebrasSync, loadUnifiedQuebras } from '../utils/quebrasUnifiedStore';
 import A3BoardComponent from './A3BoardComponent';
 import CalendarFilter from './CalendarFilter';
 import WqiTab, { getItemHlInfo, getItemValorReal } from './WqiTab';
@@ -82,45 +81,6 @@ interface ActionPlan5W2H {
   status: 'Pendente' | 'Em Andamento' | 'Concluído' | 'Atrasado';
   codeDPO?: string;
 }
-
-const DEFAULT_PLANS: ActionPlan5W2H[] = [
-  {
-    id: 'plan-1',
-    what: 'Treinamento de Reciclagem para Operadores de Empilhadeira',
-    why: 'Alto índice de quebras por movimentação inadequada (Código 539)',
-    who: 'Supervisor de Depósito (Carlos)',
-    where: 'Área de Estoque e Docas',
-    when: '15/07/2026',
-    how: 'Aplicação do módulo de direção defensiva e empilhamento seguro padrão',
-    howMuch: 350.00,
-    status: 'Em Andamento',
-    codeDPO: '539'
-  },
-  {
-    id: 'plan-2',
-    what: 'Revisão Sistemática do Fluxo FEFO (Primeiro que Vence, Primeiro que Sai)',
-    why: 'Ocorrência de perdas por produtos vencidos no armazém (Código 533)',
-    who: 'Analista de Inventário (Fernanda)',
-    where: 'Blocados de Cerveja e Refri',
-    when: '10/07/2026',
-    how: 'Adesão diária à rotina de verificação no painel de validade antes da liberação de picking',
-    howMuch: 0.00,
-    status: 'Concluído',
-    codeDPO: '533'
-  },
-  {
-    id: 'plan-3',
-    what: 'Instalação de Redes de Contenção de Altura nos Corredores Críticos',
-    why: 'Prevenir acidentes com queda de paletes de altíssima rotação (Código 525)',
-    who: 'Técnico de Segurança (Aline)',
-    where: 'Corredores de Picking (C e D)',
-    when: '20/07/2026',
-    how: 'Fixação de redes metálicas de segurança nas posições porta-palete de nível superior',
-    howMuch: 1200.00,
-    status: 'Pendente',
-    codeDPO: '525'
-  }
-];
 
 // Helper to classify embalagem
 const getEmbalagemName = (desc: string): string => {
@@ -354,161 +314,30 @@ function QuebrasDashboardInner({ user, empresa, onBack, initialSubTab }: Quebras
   
   const empresaData = useEmpresaData(['quebras', 'produtos', 'colaboradores']);
 
-  // Sync Quebras with memory cache, Firestore, custom entries and DTOs in real-time
+  // Sync Quebras with unified store (Firestore + IDB + LocalStorage + DTO + CSV + Official JSON) in real-time
   useEffect(() => {
     const companyId = empresa?.id || 'demo';
-    
+    let cancelled = false;
+
     const refreshQuebras = async () => {
-      const officialRows = buildOfficialQuebrasRows(companyId);
-      const seenIds = new Set<string>();
-      const seenCustomKeys = new Set<string>();
-      const customRows: QuebraRow[] = [];
-
-      const addCustomIfNew = (item: QuebraRow, forceOperational = false) => {
-        if (!item) return;
-        const idStr = String(item.id || item._docId || '');
-        if (idStr && (seenIds.has(idStr) || (idStr.startsWith('qb-retro-') && !forceOperational))) return;
-        
-        const colabStr = (item.colaborador || item.colaboradorQuebrou || item.responsavel || '').trim().toUpperCase();
-        const areaStr = (item.area || '').trim().toUpperCase();
-        const motStr = (item.motivo || '').trim().toUpperCase();
-        const dateStr = item.dataISO ? item.dataISO.split('T')[0] : (item.data || '').trim();
-        const itemKey = `${dateStr}_${item.codProduto || ''}_${colabStr}_${areaStr}_${item.quantidade || 0}_${item.codQuebra || ''}_${motStr}`;
-        
-        if (seenCustomKeys.has(itemKey)) return;
-        seenCustomKeys.add(itemKey);
-        if (idStr) seenIds.add(idStr);
-
-        const isAjudanteOp = forceOperational || 
-          idStr.startsWith('qb-custom-') || 
-          idStr.startsWith('custom-') || 
-          item.origem === 'AJUDANTE_OPERACAO' || 
-          item.origem === 'ajudante' || 
-          Boolean((item as any).recolhidoAjudante);
-
-        customRows.push({
-          ...item,
-          origem: isAjudanteOp ? 'AJUDANTE_OPERACAO' : (item.origem || 'OPERACAO'),
-          recolhidoAjudante: isAjudanteOp
-        } as QuebraRow);
-      };
-
-      // 1. From IndexedDB (Hybrid JSON database)
-      try {
-        const idbRows = await getJsonTable<QuebraRow>(companyId, 'quebras');
-        if (Array.isArray(idbRows)) {
-          idbRows.forEach(r => addCustomIfNew(r, true));
-        }
-        if (companyId !== 'demo') {
-          const idbDemo = await getJsonTable<QuebraRow>('demo', 'quebras');
-          if (Array.isArray(idbDemo)) {
-            idbDemo.forEach(r => addCustomIfNew(r, true));
-          }
-        }
-      } catch (_) {}
-
-      // 2. From LocalStorage custom keys (checks active company, demo, and all custom_quebras_ / quebras_ keys)
-      const primaryKeys = [
-        `custom_quebras_${companyId}`,
-        `custom_quebras_demo`,
-        `quebras_${companyId}`,
-        `quebras_demo`,
-        `quebras_records_${companyId}`,
-        `quebras_records_demo`,
-        `local_quebras_${companyId}`,
-        `local_quebras_demo`,
-        `quebras_manual_entries_${companyId}`,
-        `quebras_manual_entries_demo`
-      ];
-
-      primaryKeys.forEach(k => {
-        const savedCustom = localStorage.getItem(k);
-        if (savedCustom) {
-          try {
-            const parsed = JSON.parse(savedCustom);
-            if (Array.isArray(parsed)) {
-              parsed.forEach(r => addCustomIfNew(r, true));
-            }
-          } catch (_) {}
-        }
+      if (cancelled) return;
+      const syncRows = getUnifiedQuebrasSync({
+        empresaId: companyId,
+        firestoreRows: empresaData.quebras
       });
-
-      // Scan any additional custom quebras keys in localStorage
-      try {
-        for (let i = 0; i < localStorage.length; i++) {
-          const k = localStorage.key(i);
-          if (k && (k.startsWith('custom_quebras_') || k.startsWith('local_quebras_') || k.startsWith('quebras_')) && !primaryKeys.includes(k)) {
-            const val = localStorage.getItem(k);
-            if (val) {
-              const parsed = JSON.parse(val);
-              if (Array.isArray(parsed)) parsed.forEach(r => addCustomIfNew(r, true));
-            }
-          }
-        }
-      } catch (_) {}
-
-      // 3. From Live Database (Firestore)
-      if (Array.isArray(empresaData.quebras) && empresaData.quebras.length > 0) {
-        empresaData.quebras.forEach(r => addCustomIfNew(r, true));
+      if (!cancelled) {
+        setActualQuebras(syncRows);
       }
 
-      // 4. From DTO Diagnóstico Histórico (DTO de Quebras / Operações)
-      const rawDto = localStorage.getItem('armazem_dto_historico_registros_v1');
-      if (rawDto) {
-        try {
-          const parsedDto = JSON.parse(rawDto);
-          if (Array.isArray(parsedDto)) {
-            parsedDto
-              .filter((d: any) => d.operacaoId === 'quebras' || d.modulo === 'quebras' || (d.tipo && String(d.tipo).toLowerCase().includes('quebra')))
-              .forEach((dto: any) => {
-                const colabName = dto.operadorNome || dto.colaborador || dto.usuarioNome || dto.auditorNome || 'NÃO IDENTIFICADO';
-                const qtd = Number(dto.itensContados || dto.quantidade || 1);
-                const desc = dto.produtoDescricao || dto.descricao || 'PRODUTO NÃO ESPECIFICADO';
-                const cod = dto.codProduto || dto.codigo || '539';
-                const dataRaw = dto.dataHoraISO || dto.dataISO || new Date().toISOString();
-                const dFormatted = dataRaw.includes('T') ? dataRaw.split('T')[0].split('-').reverse().join('/') : dataRaw;
-
-                addCustomIfNew({
-                  id: `dto-qb-${dto.id || Math.random().toString(36).substring(7)}`,
-                  data: dFormatted,
-                  dataISO: dataRaw,
-                  codProduto: cod,
-                  descricao: desc,
-                  quantidade: qtd,
-                  motivo: dto.motivo || 'QUEBRA COM MOVIMENTAÇÃO',
-                  codQuebra: dto.codQuebra || '539',
-                  area: (dto.area && ['ARMAZEM', 'ENTREGA', 'MERCADO', 'PUXADA'].includes(dto.area)) ? dto.area : 'ARMAZEM',
-                  turno: dto.turno || 'MANHÃ',
-                  colaborador: colabName,
-                  colaboradorQuebrou: colabName,
-                  responsavel: colabName,
-                  origem: 'AJUDANTE_OPERACAO',
-                  recolhidoAjudante: true
-                } as QuebraRow, true);
-              });
-          }
-        } catch (_) {}
-      }
-
-      // 5. Official historical rows are merged after custom operational rows
-      officialRows.forEach(r => {
-        const idStr = String(r.id || r._docId || '');
-        if (idStr && seenIds.has(idStr)) return;
-        const colabStr = (r.colaborador || r.colaboradorQuebrou || r.responsavel || '').trim().toUpperCase();
-        const areaStr = (r.area || '').trim().toUpperCase();
-        const motStr = (r.motivo || '').trim().toUpperCase();
-        const dateStr = r.dataISO ? r.dataISO.split('T')[0] : (r.data || '').trim();
-        const itemKey = `${dateStr}_${r.codProduto || ''}_${colabStr}_${areaStr}_${r.quantidade || 0}_${r.codQuebra || ''}_${motStr}`;
-        if (seenCustomKeys.has(itemKey)) return;
-        seenCustomKeys.add(itemKey);
-        if (idStr) seenIds.add(idStr);
-      });
-
-      // Operational entries always come FIRST at the top!
-      const rows = [...customRows, ...officialRows.filter(r => !seenIds.has(String(r.id || r._docId || '')) || !customRows.some(c => String(c.id) === String(r.id)))];
-      // Sort: entries with dataISO descending
-      rows.sort((a, b) => (b.dataISO || '').localeCompare(a.dataISO || ''));
-      setActualQuebras(rows);
+      try {
+        const fullRows = await loadUnifiedQuebras({
+          empresaId: companyId,
+          firestoreRows: empresaData.quebras
+        });
+        if (!cancelled) {
+          setActualQuebras(fullRows);
+        }
+      } catch (_) {}
     };
 
     refreshQuebras();
@@ -527,6 +356,7 @@ function QuebrasDashboardInner({ user, empresa, onBack, initialSubTab }: Quebras
     window.addEventListener('storage', handleUpdated);
 
     return () => {
+      cancelled = true;
       window.removeEventListener('quebras-db-updated', handleUpdated);
       window.removeEventListener('quebras-updated', handleUpdated);
       window.removeEventListener('repack-db-updated', handleUpdated);

@@ -17,6 +17,8 @@ import {
 } from 'lucide-react';
 import { LISTA_COLABORADORES_OFICIAIS } from './RankingModule';
 import { openModalAcaoDesvio, openModalAcaoMelhoria } from '../utils/actionsEvents';
+import { useEmpresaData } from '../context/EmpresaDataContext';
+import { getUnifiedQuebrasSync, normalizeActorName } from '../utils/quebrasUnifiedStore';
 
 export interface ColaboradorWqiItem {
   matricula: string;
@@ -44,30 +46,88 @@ export const WqiCollaboratorRanking: React.FC<WqiCollaboratorRankingProps> = ({
   theme = 'dark',
   onNavigateToActions
 }) => {
+  const empresaData = useEmpresaData(['quebras', 'repack', 'despejo', 'validades', 'colaboradores']);
   const [searchTerm, setSearchTerm] = useState('');
   const [funcaoFilter, setFuncaoFilter] = useState<'Todos' | 'Ajudante' | 'Empilhador' | 'Operador'>('Todos');
   const [selectedColab, setSelectedColab] = useState<ColaboradorWqiItem | null>(null);
 
-  // Generate real list based on official collaborators
+  const realQuebrasList = useMemo(() => {
+    const companyId = (typeof localStorage !== 'undefined' ? localStorage.getItem('active_empresa_id') : null) || 'demo';
+    return getUnifiedQuebrasSync({ empresaId: companyId, firestoreRows: empresaData.quebras });
+  }, [empresaData.quebras]);
+
+  const realFefoAderenciaGeral = useMemo(() => {
+    const validades = empresaData.validades || [];
+    if (validades.length === 0) return 0;
+    const criticos = validades.filter(v => Number((v as any).diasParaVencer ?? 99) <= 15).length;
+    return Math.round(((validades.length - criticos) / validades.length) * 1000) / 10;
+  }, [empresaData.validades]);
+
+  // Compute WQI list strictly from real operational records
   const wqiList: ColaboradorWqiItem[] = useMemo(() => {
-    // Deterministic realistic scores for Guarabira collaborators
-    const list: ColaboradorWqiItem[] = LISTA_COLABORADORES_OFICIAIS.map((c, index) => {
-      // Deterministic variations based on index to keep ranking consistent and stable
-      const baseVariation = (index * 3) % 7;
-      const pontuacaoWqi = Math.round((95.5 + (baseVariation * 0.6)) * 10) / 10;
-      const avariasConf = pontuacaoWqi >= 97 ? 100 : 98.5;
-      const popConf = Math.round((94.0 + (index % 5) * 1.2) * 10) / 10;
-      const fefoAdh = Math.round((96.0 + (index % 4) * 1.0) * 10) / 10;
-      const puxadaConf = Math.round((95.0 + (index % 6) * 0.8) * 10) / 10;
-      const avariasTotal = pontuacaoWqi >= 97 ? 0 : 1;
-      const audits = 8 + (index % 4);
+    const repackRows = empresaData.repack || [];
+    const despejoRows = empresaData.despejo || [];
+    const hasOperationalData = realQuebrasList.length > 0 || repackRows.length > 0 || despejoRows.length > 0 || (empresaData.validades || []).length > 0;
+
+    const list: ColaboradorWqiItem[] = LISTA_COLABORADORES_OFICIAIS.map((c) => {
+      const colabNorm = normalizeActorName(c.nome);
+
+      const matchesActor = (rawName?: string) => {
+        const norm = normalizeActorName(rawName);
+        return Boolean(norm && colabNorm && (norm === colabNorm || norm.includes(colabNorm) || colabNorm.includes(norm)));
+      };
+
+      const colabQuebras = realQuebrasList.filter(q =>
+        matchesActor(q.colaboradorQuebrou) ||
+        matchesActor(q.colaborador) ||
+        matchesActor(q.responsavel) ||
+        matchesActor(q.fiscal) ||
+        matchesActor(q.operador)
+      );
+
+      const colabRepack = repackRows.filter(r => matchesActor(r.operador));
+      const colabDespejo = despejoRows.filter(d => matchesActor(d.operador));
+      const colabOps = [...colabRepack, ...colabDespejo];
+
+      const avariasTotal = colabQuebras.length;
+      const audits = colabOps.length + colabQuebras.length;
+
+      if (!hasOperationalData) {
+        return {
+          matricula: c.matricula,
+          nome: c.nome,
+          cargo: c.cargo,
+          funcaoGroup: c.funcaoGroup,
+          pontuacaoWqi: 0,
+          metaWqi: 95.0,
+          avariasConformidade: 0,
+          popConformidade: 0,
+          fefoAderencia: 0,
+          puxadaConformidade: 0,
+          auditoriasRealizadas: 0,
+          totalAvariasMes: 0,
+          statusMeta: 'EM ATENÇÃO',
+          posicao: 0
+        };
+      }
+
+      const avariasConf = Math.max(0, Math.round((100 - Math.min(100, avariasTotal * 1.5)) * 10) / 10);
+      const opsWithinMeta = colabOps.filter(o => {
+        const res = String((o as any).resultado || (o as any).status || '').toUpperCase();
+        return res.includes('META BATIDA') || res.includes('DENTRO');
+      }).length;
+      const popConf = colabOps.length > 0 ? Math.round((opsWithinMeta / colabOps.length) * 1000) / 10 : avariasConf;
+      const fefoAdh = realFefoAderenciaGeral;
+      const puxadaConf = avariasConf;
+
+      const pontuacaoWqi = Math.round(((avariasConf * 0.5) + (popConf * 0.25) + ((fefoAdh > 0 ? fefoAdh : avariasConf) * 0.25)) * 10) / 10;
 
       return {
         matricula: c.matricula,
         nome: c.nome,
         cargo: c.cargo,
         funcaoGroup: c.funcaoGroup,
-        pontuacaoWqi: Math.min(100, pontuacaoWqi),
+        pontuacaoWqi: Math.min(100, Math.max(0, pontuacaoWqi)),
         metaWqi: 95.0,
         avariasConformidade: avariasConf,
         popConformidade: Math.min(100, popConf),
@@ -76,18 +136,17 @@ export const WqiCollaboratorRanking: React.FC<WqiCollaboratorRankingProps> = ({
         auditoriasRealizadas: audits,
         totalAvariasMes: avariasTotal,
         statusMeta: pontuacaoWqi >= 95.0 ? 'META ATINGIDA' : 'EM ATENÇÃO',
-        posicao: 0 // assigned after sort
+        posicao: 0
       };
     });
 
-    // Sort descending by WQI score
-    list.sort((a, b) => b.pontuacaoWqi - a.pontuacaoWqi);
+    list.sort((a, b) => b.pontuacaoWqi - a.pontuacaoWqi || a.totalAvariasMes - b.totalAvariasMes);
     list.forEach((item, idx) => {
       item.posicao = idx + 1;
     });
 
     return list;
-  }, []);
+  }, [realQuebrasList, empresaData.repack, empresaData.despejo, empresaData.validades, realFefoAderenciaGeral]);
 
   const filteredList = useMemo(() => {
     return wqiList.filter(item => {
@@ -101,8 +160,14 @@ export const WqiCollaboratorRanking: React.FC<WqiCollaboratorRankingProps> = ({
 
   // Overall Statistics
   const mediaWqiGeral = useMemo(() => {
-    if (wqiList.length === 0) return 98.2;
+    if (wqiList.length === 0) return 0;
     const sum = wqiList.reduce((acc, curr) => acc + curr.pontuacaoWqi, 0);
+    return Math.round((sum / wqiList.length) * 10) / 10;
+  }, [wqiList]);
+
+  const mediaPopGeral = useMemo(() => {
+    if (wqiList.length === 0) return 0;
+    const sum = wqiList.reduce((acc, curr) => acc + curr.popConformidade, 0);
     return Math.round((sum / wqiList.length) * 10) / 10;
   }, [wqiList]);
 
@@ -111,7 +176,7 @@ export const WqiCollaboratorRanking: React.FC<WqiCollaboratorRankingProps> = ({
   }, [wqiList]);
 
   const pctAtingimento = useMemo(() => {
-    return wqiList.length > 0 ? Math.round((totalAtingiramMeta / wqiList.length) * 100) : 100;
+    return wqiList.length > 0 ? Math.round((totalAtingiramMeta / wqiList.length) * 100) : 0;
   }, [totalAtingiramMeta, wqiList]);
 
   // Export CSV
@@ -184,7 +249,7 @@ export const WqiCollaboratorRanking: React.FC<WqiCollaboratorRankingProps> = ({
           <div className="p-4 bg-slate-50/80 dark:bg-[#081226] border border-slate-200 dark:border-blue-500/30 rounded-xl space-y-1">
             <span className="text-[10px] font-black uppercase text-slate-500 dark:text-slate-400 block">Conformidade POP & Checklists</span>
             <div className="flex items-baseline gap-2">
-              <strong className="text-2xl font-mono font-black text-blue-600 dark:text-blue-400 block">98.1%</strong>
+              <strong className="text-2xl font-mono font-black text-blue-600 dark:text-blue-400 block">{mediaPopGeral.toFixed(1)}%</strong>
               <span className="text-[10px] font-mono text-blue-700 dark:text-blue-300 font-bold">Meta: ≥ 95.0%</span>
             </div>
             <span className="text-[10px] text-slate-500 dark:text-slate-400 font-mono">Execução de Procedimentos</span>
@@ -193,7 +258,7 @@ export const WqiCollaboratorRanking: React.FC<WqiCollaboratorRankingProps> = ({
           <div className="p-4 bg-slate-50/80 dark:bg-[#081226] border border-slate-200 dark:border-purple-500/30 rounded-xl space-y-1">
             <span className="text-[10px] font-black uppercase text-slate-500 dark:text-slate-400 block">Aderência FEFO & Validade</span>
             <div className="flex items-baseline gap-2">
-              <strong className="text-2xl font-mono font-black text-purple-600 dark:text-purple-400 block">99.2%</strong>
+              <strong className="text-2xl font-mono font-black text-purple-600 dark:text-purple-400 block">{realFefoAderenciaGeral.toFixed(1)}%</strong>
               <span className="text-[10px] font-mono text-purple-700 dark:text-purple-300 font-bold">Meta: ≥ 98.0%</span>
             </div>
             <span className="text-[10px] text-slate-500 dark:text-slate-400 font-mono">Zero Vencimentos no Estoque</span>

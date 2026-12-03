@@ -42,6 +42,8 @@ export function hasSelectionInitialized(companyId: string): boolean {
  * Se nenhuma validade estiver selecionada e ainda não foi inicializada, retorna todas não-deletadas.
  * Se houver seleção ativa (ou se já foi inicializado), retorna estritamente os itens selecionados.
  */
+const stripIdxSuffix = (k: string): string => String(k || '').replace(/_\d+$/, '');
+
 export function filterValidadesByActiveSelection(
   allValidades: ValidadeRow[],
   companyId: string,
@@ -53,7 +55,10 @@ export function filterValidadesByActiveSelection(
 
   // Se o usuário selecionou chaves, aplica filtro com verificação robusta
   if (selectedKeys.size > 0) {
-    return allValidades.filter((item, idx) => {
+    const normalizedSelected = new Set<string>();
+    selectedKeys.forEach(k => normalizedSelected.add(stripIdxSuffix(k)));
+
+    return allValidades.filter((item) => {
       if (isValidadeDeleted(item, companyId)) return false;
       const cod = String(item.codigo || '').replace(/^0+/, '').trim();
       const valBR = formatDateToBR(item.validade || '');
@@ -67,9 +72,9 @@ export function filterValidadesByActiveSelection(
       // Itens explicitamente editados/ajustados pelo usuário nunca somem
       if (hasAdj) return true;
 
-      const key = getValidadeUniqueId(item, idx);
-      if (selectedKeys.has(key)) return true;
-      if ((item as any)._uniqueKey && selectedKeys.has((item as any)._uniqueKey)) return true;
+      const key = getValidadeUniqueId(item);
+      if (selectedKeys.has(key) || normalizedSelected.has(stripIdxSuffix(key))) return true;
+      if ((item as any)._uniqueKey && (selectedKeys.has((item as any)._uniqueKey) || normalizedSelected.has(stripIdxSuffix((item as any)._uniqueKey)))) return true;
       if (item._docId && selectedKeys.has(item._docId)) return true;
       if (item.id && selectedKeys.has(String(item.id))) return true;
 

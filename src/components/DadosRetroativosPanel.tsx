@@ -43,6 +43,7 @@ import {
 } from '../utils/dadosRetroativosUtils';
 import { Usuario } from '../types';
 import { purgeStaleOperationalCache } from '../utils/safeLocalStorage';
+import { lookupProductByCode, getUnifiedCatalogList } from '../utils/productCatalogData';
 import RetroactiveQuebrasJsonImport from './RetroactiveQuebrasJsonImport';
 import RetroactiveRepackJsonImport from './RetroactiveRepackJsonImport';
 import RetroactiveDespejoJsonImport from './RetroactiveDespejoJsonImport';
@@ -1045,11 +1046,27 @@ export default function DadosRetroativosPanel({
                     <label className="block text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400 mb-1">Código SKU / Produto</label>
                     <input
                       type="text"
+                      list="retro-sku-catalog"
                       value={codigoProduto}
-                      onChange={e => setCodigoProduto(e.target.value)}
+                      onChange={e => {
+                        const val = e.target.value;
+                        setCodigoProduto(val);
+                        const match = lookupProductByCode(val);
+                        if (match) setDescricao(match.descricao);
+                      }}
                       className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl font-bold text-slate-900 dark:text-white"
                       placeholder="0009068"
                     />
+                    <datalist id="retro-sku-catalog">
+                      {getUnifiedCatalogList().map((p, idx) => (
+                        <option key={`retro-sku-${p.codigo}-${idx}`} value={p.codigo}>{p.descricao}</option>
+                      ))}
+                    </datalist>
+                    {lookupProductByCode(codigoProduto) && (
+                      <p className="text-[10px] text-emerald-600 dark:text-emerald-400 font-bold mt-1 truncate">
+                        ✓ {lookupProductByCode(codigoProduto)?.descricao}
+                      </p>
+                    )}
                   </div>
 
                   <div>
@@ -1082,8 +1099,14 @@ export default function DadosRetroativosPanel({
                     <label className="block text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400 mb-1">Processo / SKU</label>
                     <input
                       type="text"
+                      list="retro-sku-catalog"
                       value={codigoProduto}
-                      onChange={e => setCodigoProduto(e.target.value)}
+                      onChange={e => {
+                        const val = e.target.value;
+                        setCodigoProduto(val);
+                        const match = lookupProductByCode(val);
+                        if (match) setDescricao(match.descricao);
+                      }}
                       className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl font-bold text-slate-900 dark:text-white"
                       placeholder="SKU-982"
                     />

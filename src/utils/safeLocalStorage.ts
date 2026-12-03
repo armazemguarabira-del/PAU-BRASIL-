@@ -29,6 +29,9 @@ function isCriticalUserDataKey(key: string): boolean {
     key.includes('dpo_audits') ||
     key.includes('repack_rows') ||
     key.includes('repack_manual') ||
+    key.includes('repack_active_timer') ||
+    key.includes('repack_active_timers_map') ||
+    key.includes('repack_prod_sessions') ||
     key.includes('quebras') ||
     key.includes('custom_quebras') ||
     key.includes('despejo') ||

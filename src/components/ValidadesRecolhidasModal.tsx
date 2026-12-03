@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { ValidadeRow } from '../types';
 import { 
   Search, 
@@ -27,7 +27,7 @@ export interface ValidadesRecolhidasModalProps {
   onSelectAll: () => void;
   onDeselectAll: () => void;
   onSelectDate: (dateKey: string, select: boolean) => void;
-  onSelectMultipleDates?: (dateKeys: string[], select: boolean) => void;
+  onSelectMultipleDates?: (dateKeys: string[], select: boolean, replaceExisting?: boolean) => void;
   onSelectLatestOnly: () => void;
   onSelectOnlyThisDate: (dateKey: string) => void;
   onSelectOnlyThisKey: (key: string) => void;
@@ -35,7 +35,9 @@ export interface ValidadesRecolhidasModalProps {
   empresaProdutos?: any[];
 }
 
-export function getValidadeUniqueId(item: any, index?: number): string {
+const stripIdxSuffix = (k: string): string => String(k || '').replace(/_\d+$/, '');
+
+export function getValidadeUniqueId(item: any, _index?: number): string {
   if (item._uniqueKey) return String(item._uniqueKey);
   if (item._docId) return String(item._docId);
   if (item.id !== undefined && item.id !== null && String(item.id).trim() !== '') return String(item.id);
@@ -45,8 +47,7 @@ export function getValidadeUniqueId(item: any, index?: number): string {
   const loc = String(item.localizacao || '').trim();
   const lot = String(item.lote || '').trim();
   const dt = String(item.dataColeta || item.cadastradoEm || item.criadoEm || '').trim();
-  const idxStr = index !== undefined ? `_${index}` : '';
-  return `val_${cod}_${valBR}_${blo}_${loc}_${lot}_${dt}${idxStr}`;
+  return `val_${cod}_${valBR}_${blo}_${loc}_${lot}_${dt}`;
 }
 
 /**
@@ -188,6 +189,8 @@ export const ValidadesRecolhidasModal: React.FC<ValidadesRecolhidasModalProps> =
 
   // Feedback toast
   const [loadToast, setLoadToast] = useState<{ message: string; type: 'success' | 'info' | 'warning' } | null>(null);
+  const hasIndividualTogglesRef = useRef<boolean>(false);
+  const wasOpenRef = useRef<boolean>(false);
 
   // 1. Processamento e agrupamento dos lotes
   const { 
@@ -205,6 +208,9 @@ export const ValidadesRecolhidasModal: React.FC<ValidadesRecolhidasModalProps> =
       totalCx: number;
     }> = {};
 
+    const normalizedSelected = new Set<string>();
+    selectedKeys.forEach(k => normalizedSelected.add(stripIdxSuffix(k)));
+
     let selCx = 0;
     let totCx = 0;
 
@@ -219,8 +225,8 @@ export const ValidadesRecolhidasModal: React.FC<ValidadesRecolhidasModalProps> =
         dataColeta: dateInfo.displayDate
       };
 
-      const key = getValidadeUniqueId(item, idx);
-      const isSelected = selectedKeys.has(key);
+      const key = getValidadeUniqueId(item);
+      const isSelected = selectedKeys.has(key) || normalizedSelected.has(stripIdxSuffix(key));
 
       totCx += qty;
       if (isSelected) selCx += qty;
@@ -338,9 +344,20 @@ export const ValidadesRecolhidasModal: React.FC<ValidadesRecolhidasModalProps> =
     }
   }, [monthsSummary, activeMonthKey]);
 
-  // Inicializa as datas de coleta selecionadas
+  // Sincroniza datas selecionadas e carregadas sempre que o modal abre ou quando estava vazio
   useEffect(() => {
-    if (sortedDateKeys.length > 0 && loadedDatesInTable.size === 0) {
+    if (!isOpen) {
+      wasOpenRef.current = false;
+      return;
+    }
+
+    const justOpened = !wasOpenRef.current;
+    wasOpenRef.current = true;
+    if (justOpened) {
+      hasIndividualTogglesRef.current = false;
+    }
+
+    if (sortedDateKeys.length > 0 && (justOpened || loadedDatesInTable.size === 0)) {
       const activeDates = new Set<string>();
       sortedDateKeys.forEach(d => {
         const group = dateGroups[d];
@@ -348,7 +365,6 @@ export const ValidadesRecolhidasModal: React.FC<ValidadesRecolhidasModalProps> =
           activeDates.add(d);
         }
       });
-      // Fallback para todas as datas do primeiro mês com coletas
       if (activeDates.size === 0) {
         const firstMonth = monthsSummary.find(m => m.hasColetas);
         if (firstMonth && firstMonth.dates.length > 0) {
@@ -360,11 +376,11 @@ export const ValidadesRecolhidasModal: React.FC<ValidadesRecolhidasModalProps> =
       setSelectedDatesToLoad(new Set(activeDates));
       setLoadedDatesInTable(new Set(activeDates));
     }
-  }, [sortedDateKeys, dateGroups, monthsSummary, loadedDatesInTable.size]);
+  }, [isOpen, sortedDateKeys, dateGroups, monthsSummary, loadedDatesInTable.size]);
 
   // Dados do mês selecionado na guia
   const currentActiveMonth = useMemo(() => {
-    return monthsSummary.find(m => m.monthKey === activeMonthKey) || monthsSummary[7]; // Agosto fallback
+    return monthsSummary.find(m => m.monthKey === activeMonthKey) || monthsSummary.find(m => m.hasColetas) || monthsSummary[0];
   }, [monthsSummary, activeMonthKey]);
 
   // Datas de coleta do mês ativo
@@ -375,6 +391,7 @@ export const ValidadesRecolhidasModal: React.FC<ValidadesRecolhidasModalProps> =
 
   // Handlers de Datas
   const handleToggleDateCheckbox = (dateKey: string) => {
+    hasIndividualTogglesRef.current = false;
     setSelectedDatesToLoad(prev => {
       const next = new Set(prev);
       if (next.has(dateKey)) {
@@ -387,6 +404,7 @@ export const ValidadesRecolhidasModal: React.FC<ValidadesRecolhidasModalProps> =
   };
 
   const handleSelectAllDatesOfCurrentMonth = () => {
+    hasIndividualTogglesRef.current = false;
     setSelectedDatesToLoad(prev => {
       const next = new Set(prev);
       datesOfActiveMonth.forEach(d => next.add(d));
@@ -395,6 +413,7 @@ export const ValidadesRecolhidasModal: React.FC<ValidadesRecolhidasModalProps> =
   };
 
   const handleDeselectAllDatesOfCurrentMonth = () => {
+    hasIndividualTogglesRef.current = false;
     setSelectedDatesToLoad(prev => {
       const next = new Set(prev);
       datesOfActiveMonth.forEach(d => next.delete(d));
@@ -413,12 +432,13 @@ export const ValidadesRecolhidasModal: React.FC<ValidadesRecolhidasModalProps> =
       return;
     }
 
+    hasIndividualTogglesRef.current = false;
     setLoadedDatesInTable(new Set(selectedDatesToLoad));
 
-    // Marca todos os itens dessas datas selecionadas
+    // Marca todos os itens dessas datas selecionadas e substitui datas desmarcadas
     const datesArr = Array.from(selectedDatesToLoad);
     if (onSelectMultipleDates) {
-      onSelectMultipleDates(datesArr, true);
+      onSelectMultipleDates(datesArr, true, true);
     } else {
       datesArr.forEach(d => onSelectDate(d, true));
     }
@@ -433,11 +453,12 @@ export const ValidadesRecolhidasModal: React.FC<ValidadesRecolhidasModalProps> =
 
   // Botão APLICAR SELEÇÃO NO DASHBOARD
   const handleAplicarEDeixarAtivo = () => {
-    // Garante que as coletas selecionadas estejam ativas
-    if (loadedDatesInTable.size > 0) {
-      const datesArr = Array.from(loadedDatesInTable);
-      if (onSelectMultipleDates) {
-        onSelectMultipleDates(datesArr, true);
+    if (!hasIndividualTogglesRef.current) {
+      const targetDates = selectedDatesToLoad.size > 0 ? selectedDatesToLoad : loadedDatesInTable;
+      if (targetDates.size > 0 && onSelectMultipleDates) {
+        onSelectMultipleDates(Array.from(targetDates), true, true);
+      } else if (targetDates.size === 0) {
+        onDeselectAll();
       }
     }
     onClose();
@@ -445,6 +466,7 @@ export const ValidadesRecolhidasModal: React.FC<ValidadesRecolhidasModalProps> =
 
   // Carregar apenas esta data isolada
   const handleCarregarApenasEstaData = (dateKey: string) => {
+    hasIndividualTogglesRef.current = false;
     const nextSet = new Set([dateKey]);
     setSelectedDatesToLoad(nextSet);
     setLoadedDatesInTable(nextSet);
@@ -503,7 +525,13 @@ export const ValidadesRecolhidasModal: React.FC<ValidadesRecolhidasModalProps> =
     return unifiedTableItems.some(it => it.isSelected) && !allTableItemsSelected;
   }, [unifiedTableItems, allTableItemsSelected]);
 
+  const handleToggleRowKey = (key: string) => {
+    hasIndividualTogglesRef.current = true;
+    onToggleKey(key);
+  };
+
   const handleToggleAllInTable = (select: boolean) => {
+    hasIndividualTogglesRef.current = true;
     unifiedTableItems.forEach(it => {
       if (it.isSelected !== select) {
         onToggleKey(it.key);
@@ -917,7 +945,7 @@ export const ValidadesRecolhidasModal: React.FC<ValidadesRecolhidasModalProps> =
                         return (
                           <tr 
                             key={key} 
-                            onClick={() => onToggleKey(key)}
+                            onClick={() => handleToggleRowKey(key)}
                             className={`cursor-pointer transition-colors ${
                               isSelected ? 'bg-sky-50/70 hover:bg-sky-100/70' : 'bg-white hover:bg-slate-50 opacity-60'
                             }`}
@@ -926,7 +954,7 @@ export const ValidadesRecolhidasModal: React.FC<ValidadesRecolhidasModalProps> =
                               className="p-2.5 text-center cursor-pointer"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                onToggleKey(key);
+                                handleToggleRowKey(key);
                               }}
                             >
                               <input

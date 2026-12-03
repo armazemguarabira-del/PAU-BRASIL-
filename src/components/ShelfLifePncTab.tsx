@@ -18,6 +18,7 @@ import {
   getStoredShelfItems,
   saveShelfItem,
   removerShelfItem,
+  subscribeShelfItems,
   updateShelfDespejoStatus,
   resetShelfToOfficialItems,
   getProductConversionData
@@ -171,6 +172,15 @@ export const ShelfLifePncTab: React.FC<ShelfLifePncTabProps> = ({
   // Toast
   const [toastMessage, setToastMessage] = useState<{ text: string; type: 'success' | 'warning' | 'info' | 'error' } | null>(null);
 
+  // Non-blocking Confirmation Modal (evita falha silenciosa do window.confirm em iFrames)
+  const [confirmModal, setConfirmModal] = useState<{
+    title: string;
+    message: string;
+    confirmLabel?: string;
+    tone?: 'danger' | 'warning';
+    onConfirm: () => void;
+  } | null>(null);
+
   const showToast = (text: string, type: 'success' | 'warning' | 'info' | 'error' = 'success') => {
     setToastMessage({ text, type });
     setTimeout(() => setToastMessage(null), 4000);
@@ -189,11 +199,15 @@ export const ShelfLifePncTab: React.FC<ShelfLifePncTabProps> = ({
       syncPncFromAllYearlyColetas(empresaId);
     } catch (_) {}
     refreshLocalData();
+    const unsubShelf = subscribeShelfItems(empresaId, (synced) => {
+      setShelfItems(synced);
+    });
     window.addEventListener('pnc_updated', refreshLocalData);
     window.addEventListener('shelf_updated', refreshLocalData);
     window.addEventListener('despejo_tasks_updated', refreshLocalData);
     window.addEventListener('local_data_changed', refreshLocalData);
     return () => {
+      unsubShelf();
       window.removeEventListener('pnc_updated', refreshLocalData);
       window.removeEventListener('shelf_updated', refreshLocalData);
       window.removeEventListener('despejo_tasks_updated', refreshLocalData);
@@ -463,8 +477,8 @@ export const ShelfLifePncTab: React.FC<ShelfLifePncTabProps> = ({
     const caixasDespejadas = completedTasks.reduce((acc, t) => acc + (Number(t.quantidade) || 0), 0);
     const caixasPendentes = pendingTasks.reduce((acc, t) => acc + (Number(t.quantidade) || 0), 0);
 
-    const taxaAderencia = totalTasks > 0 ? ((completedTasks.length / totalTasks) * 100) : 100;
-    const taxaAderenciaVolume = totalCaixas > 0 ? ((caixasDespejadas / totalCaixas) * 100) : 100;
+    const taxaAderencia = totalTasks > 0 ? ((completedTasks.length / totalTasks) * 100) : 0;
+    const taxaAderenciaVolume = totalCaixas > 0 ? ((caixasDespejadas / totalCaixas) * 100) : 0;
 
     return {
       totalTasks,
@@ -513,29 +527,26 @@ export const ShelfLifePncTab: React.FC<ShelfLifePncTabProps> = ({
   // ACTIONS: ENVIAR PARA DESPEJO
   // -------------------------------------------------------------
   const handleSendToDespejo = (item: any) => {
-    const confirmSend = window.confirm(
-      `🚨 ENVIAR PARA DESPEJO\n\n` +
-      `Produto: ${item.codigo} - ${item.descricao}\n` +
-      `Lote: ${item.lote} | Qtd: ${item.quantidade} cx\n\n` +
-      `Esta ação criará imediatamente uma Ordem de Tarefa na Baia de Despejo para o Ajudante de Armazém executar e dar baixa. Deseja prosseguir?`
-    );
-    if (!confirmSend) return;
+    setConfirmModal({
+      title: 'Enviar Item para Despejo',
+      message: `Produto: ${item.codigo} - ${item.descricao} | Lote: ${item.lote} | Qtd: ${item.quantidadeUnidades ?? item.quantidade ?? 0}. Deseja gerar a Ordem de Tarefa na Baia de Despejo?`,
+      confirmLabel: 'Emitir Ordem de Despejo',
+      tone: 'danger',
+      onConfirm: () => {
+        const motivo = item.origemShelf === 'excedeu_30d_pnc'
+          ? `Despejo por Estouro de Limite (30d no PNC) - ${item.diasEmPnc} dias em quarentena`
+          : (item.diasParaVencer !== undefined && item.diasParaVencer <= 0)
+          ? `Despejo de Produto Vencido no Armazém (Validade: ${item.validade})`
+          : `Despejo Operacional PNC/Shelf - ${item.motivoDescricao || item.motivo || 'Vencimento'}`;
 
-    const motivo = item.origemShelf === 'excedeu_30d_pnc'
-      ? `Despejo por Estouro de Limite (30d no PNC) - ${item.diasEmPnc} dias em quarentena`
-      : item.diasParaVencer <= 0
-      ? `Despejo de Produto Vencido no Armazém (Validade: ${item.validade})`
-      : `Despejo Operacional PNC - ${item.motivo}`;
+        const res = enviarPncParaDespejo(item.id, user?.nome || 'Gestor CCO / FEFO', motivo, empresaId);
 
-    const res = enviarPncParaDespejo(item.id, user?.nome || 'Gestor CCO / FEFO', motivo, empresaId);
-
-    if (res.tarefa) {
-      showToast(`🚨 Ordem de Despejo enviada com sucesso! Tarefa #${res.tarefa.id.substring(0, 10)} gerada para o Ajudante.`, 'success');
-      refreshLocalData();
-      if (onNavigateToDespejo) {
-        // Optional callback
+        if (res.tarefa) {
+          showToast(`🚨 Ordem de Despejo enviada com sucesso! Tarefa #${res.tarefa.id.substring(0, 10)} gerada para o Ajudante.`, 'success');
+          refreshLocalData();
+        }
       }
-    }
+    });
   };
 
   // Salvar alteração de data de entrada no PNC
@@ -742,11 +753,11 @@ export const ShelfLifePncTab: React.FC<ShelfLifePncTabProps> = ({
           >
             <PackageX className="w-4 h-4" />
             <span>2. SHELF (Produtos Vencidos no Armazém)</span>
-            {shelfList.length > 0 && (
+            {shelfItems.length > 0 && (
               <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold animate-pulse ${
                 activeSubTab === 'shelf' ? 'bg-white/30 text-white' : 'bg-rose-600 text-white'
               }`}>
-                {shelfList.length}
+                {shelfItems.length}
               </span>
             )}
           </button>
@@ -878,10 +889,10 @@ export const ShelfLifePncTab: React.FC<ShelfLifePncTabProps> = ({
               </div>
               <div className="mt-2 flex items-baseline gap-1.5">
                 <span className="text-2xl font-black text-rose-600 dark:text-rose-400">
-                  {shelfList.length}
+                  {kpis.shelfSkus}
                 </span>
                 <span className="text-xs font-bold text-slate-500">
-                  itens em quarentena
+                  itens listados ({kpis.shelfPendentesCount} pendentes)
                 </span>
               </div>
               <div className="text-[10px] text-slate-400 font-bold mt-1">
@@ -1111,15 +1122,20 @@ export const ShelfLifePncTab: React.FC<ShelfLifePncTabProps> = ({
                     showToast('Todos os itens de Shelf já foram despejados e concluídos!', 'info');
                     return;
                   }
-                  const confirmAll = window.confirm(`Deseja emitir Ordem de Despejo para TODOS os ${pendingDespejo.length} itens pendentes de Shelf de uma vez?`);
-                  if (!confirmAll) return;
-
-                  pendingDespejo.forEach(item => {
-                    enviarPncParaDespejo(item.id, user?.nome || 'Gestor FEFO', `Despejo em Lote de Shelf Vencido`, empresaId);
-                    updateShelfDespejoStatus(item.id, 'Pendente', empresaId);
+                  setConfirmModal({
+                    title: 'Emitir Ordens de Despejo em Lote',
+                    message: `Deseja emitir Ordem de Despejo para TODOS os ${pendingDespejo.length} itens pendentes de Shelf de uma vez?`,
+                    confirmLabel: `Despejar ${pendingDespejo.length} Itens`,
+                    tone: 'danger',
+                    onConfirm: () => {
+                      pendingDespejo.forEach(item => {
+                        enviarPncParaDespejo(item.id, user?.nome || 'Gestor FEFO', `Despejo em Lote de Shelf Vencido`, empresaId);
+                        updateShelfDespejoStatus(item.id, 'Pendente', user?.nome || 'Ajudante de Armazém', empresaId);
+                      });
+                      showToast(`🚨 ${pendingDespejo.length} Ordens de Despejo emitidas para o Ajudante!`, 'success');
+                      refreshLocalData();
+                    }
                   });
-                  showToast(`🚨 ${pendingDespejo.length} Ordens de Despejo emitidas para o Ajudante!`, 'success');
-                  refreshLocalData();
                 }}
                 className="px-3.5 py-2 rounded-xl text-xs font-black uppercase tracking-wider bg-rose-700 hover:bg-rose-600 text-white shadow-xs cursor-pointer flex items-center gap-1.5 transition-all"
               >
@@ -1383,11 +1399,17 @@ export const ShelfLifePncTab: React.FC<ShelfLifePncTabProps> = ({
                                 <button
                                   type="button"
                                   onClick={() => {
-                                    if (window.confirm(`Excluir item de Shelf ${item.codigo} - ${item.descricao} (caso importado por erro)?`)) {
-                                      removerShelfItem(item.id, empresaId);
-                                      refreshLocalData();
-                                      showToast('Item removido com sucesso da lista de Shelf Life.', 'info');
-                                    }
+                                    setConfirmModal({
+                                      title: 'Excluir Item de Shelf',
+                                      message: `Confirmar a exclusão de ${item.codigo} - ${item.descricao} (${item.quantidadeUnidades} un) da lista de Shelf Life?`,
+                                      confirmLabel: 'Excluir Item',
+                                      tone: 'danger',
+                                      onConfirm: () => {
+                                        removerShelfItem(item.id, empresaId);
+                                        refreshLocalData();
+                                        showToast('Item removido com sucesso da lista de Shelf Life.', 'info');
+                                      }
+                                    });
                                   }}
                                   className="px-2 py-1 rounded-lg text-slate-400 hover:text-white hover:bg-rose-600 dark:hover:bg-rose-600 bg-slate-100 dark:bg-slate-800 transition-all flex items-center gap-1 text-[10px] font-bold cursor-pointer"
                                   title="Remover este item da lista de Shelf Life"
@@ -2054,8 +2076,14 @@ export const ShelfLifePncTab: React.FC<ShelfLifePncTabProps> = ({
         isOpen={showNewShelfModal}
         onClose={() => setShowNewShelfModal(false)}
         onSuccess={() => {
+          setSearchTerm('');
+          setFilterStatusDespejo('todos');
+          setFilterDataInicio('');
+          setFilterDataFim('');
+          setFilterPeriodo('todos');
+          setActiveSubTab('shelf');
           refreshLocalData();
-          showToast('✅ Item de Shelf adicionado com sucesso!', 'success');
+          showToast('✅ Item de Shelf adicionado e listado com sucesso!', 'success');
         }}
         empresaId={empresaId}
       />
@@ -2063,9 +2091,15 @@ export const ShelfLifePncTab: React.FC<ShelfLifePncTabProps> = ({
       <ImportShelfBulkModal
         isOpen={showImportShelfModal}
         onClose={() => setShowImportShelfModal(false)}
-        onSuccess={() => {
+        onSuccess={(count) => {
+          setSearchTerm('');
+          setFilterStatusDespejo('todos');
+          setFilterDataInicio('');
+          setFilterDataFim('');
+          setFilterPeriodo('todos');
+          setActiveSubTab('shelf');
           refreshLocalData();
-          showToast('✅ Itens importados para o Shelf com sucesso!', 'success');
+          showToast(`✅ ${count || ''} itens importados para o Shelf com sucesso!`, 'success');
         }}
         empresaId={empresaId}
       />
@@ -2079,6 +2113,51 @@ export const ShelfLifePncTab: React.FC<ShelfLifePncTabProps> = ({
         }}
         empresaId={empresaId}
       />
+
+      {/* MODAL DE CONFIRMAÇÃO NÃO-BLOQUEANTE */}
+      {confirmModal && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-[#151b23] border border-slate-200 dark:border-[#222d3a] rounded-2xl max-w-md w-full shadow-2xl p-6 flex flex-col gap-4">
+            <div className="flex items-start gap-3">
+              <div className={`p-2.5 rounded-xl shrink-0 ${
+                confirmModal.tone === 'danger' ? 'bg-rose-500/15 text-rose-500' : 'bg-amber-500/15 text-amber-500'
+              }`}>
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div className="flex-1 min-w-0">
+                <h4 className="text-sm font-black uppercase text-slate-900 dark:text-white tracking-wider">
+                  {confirmModal.title}
+                </h4>
+                <p className="text-xs text-slate-600 dark:text-slate-300 mt-1.5 leading-relaxed">
+                  {confirmModal.message}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-200 dark:border-[#222d3a]">
+              <button
+                type="button"
+                onClick={() => setConfirmModal(null)}
+                className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const fn = confirmModal.onConfirm;
+                  setConfirmModal(null);
+                  fn();
+                }}
+                className={`px-4 py-2 rounded-xl text-xs font-black uppercase tracking-wider text-white shadow-xs cursor-pointer ${
+                  confirmModal.tone === 'danger' ? 'bg-rose-600 hover:bg-rose-500' : 'bg-amber-600 hover:bg-amber-500'
+                }`}
+              >
+                {confirmModal.confirmLabel || 'Confirmar'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -157,85 +157,6 @@ const EMBALAGENS_VOLUME_MAP: Record<string, number> = {
   'LONG NECK': 0.00355
 };
 
-const generateSeedDespejoRows = (empresaId: string): DespejoRow[] => {
-  const list: DespejoRow[] = [];
-  const packages = [
-    { emb: 'LATA 350ML', cod: 1042, desc: 'LATA 350ML', factor: 0.0035 },
-    { emb: 'PET 2L', cod: 503, desc: 'PET 2L', factor: 0.0200 },
-    { emb: 'PET 1L', cod: 2319, desc: 'PET 1L', factor: 0.0100 },
-    { emb: '600 OW', cod: 1015, desc: '600 OW', factor: 0.0060 },
-    { emb: '300 OW', cod: 1012, desc: '300 OW', factor: 0.0030 },
-    { emb: 'LATA 473ML', cod: 1058, desc: 'LATA 473ML', factor: 0.00473 },
-    { emb: 'PET 200ML', cod: 520, desc: 'PET 200ML', factor: 0.0020 }
-  ];
-
-  for (let i = 14; i >= 0; i--) {
-    const d = new Date();
-    d.setDate(d.getDate() - i);
-    const dateISO = d.toISOString().split('T')[0];
-    const dataBr = d.toLocaleDateString('pt-BR');
-    const mes = d.toLocaleString('pt-BR', { month: 'long' }).toUpperCase();
-    const monthNum = d.getMonth() + 1;
-
-    // From June onwards, strictly Ozenildo and Gladson
-    const op = monthNum >= 6 
-      ? (i % 2 === 0 ? 'OZENILDO SOUSA SILVA' : 'GLADSON LISBOA DOS SANTOS')
-      : DEFAULT_OPERADORES[i % DEFAULT_OPERADORES.length];
-
-    const count = i === 0 ? 2 : Math.floor(Math.random() * 2) + 2;
-    for (let j = 0; j < count; j++) {
-      const prod = packages[(i * 2 + j) % packages.length];
-      const qty = Math.floor(Math.random() * 6) + 2; // 2 to 7 units (realistic single despejo)
-      const config = DEFAULT_EMBALAGENS_CONFIG[prod.emb] || { metaSec: 50, label: prod.emb };
-      const expectedSec = config.metaSec * qty;
-      const actualSec = Math.max(20, Math.round(expectedSec * (0.45 + (j % 3) * 0.1)));
-      const isWithin = actualSec <= expectedSec;
-
-      const hl = Math.round((prod.factor * qty) * 10000) / 10000;
-      const startH = 14 + j * 2;
-      const startM = (j * 17) % 60;
-      const startStr = `${String(startH).padStart(2, '0')}:${String(startM).padStart(2, '0')}:00`;
-      const endSecTotal = startH * 3600 + startM * 60 + actualSec;
-      const endH = Math.floor(endSecTotal / 3600);
-      const endM = Math.floor((endSecTotal % 3600) / 60);
-      const endS = endSecTotal % 60;
-      const endStr = `${String(endH).padStart(2, '0')}:${String(endM).padStart(2, '0')}:${String(endS).padStart(2, '0')}`;
-
-      const secToStr = (tot: number) => {
-        const h = Math.floor(tot / 3600);
-        const m = Math.floor((tot % 3600) / 60);
-        const s = tot % 60;
-        return [h, m, s].map(v => String(v).padStart(2, '0')).join(':');
-      };
-
-      list.push({
-        id: `seed-despejo-${i}-${j}-${Date.now()}`,
-        empresaId,
-        data: dataBr,
-        dataISO: dateISO,
-        mes,
-        codProduto: prod.cod,
-        codigoProduto: String(prod.cod),
-        descricao: prod.desc,
-        operador: op,
-        embalagem: prod.emb,
-        quantidade: qty,
-        hlPerdido: hl,
-        hectolitroPerdido: hl,
-        meta: config.label,
-        inicio: startStr,
-        fim: endStr,
-        duracao: secToStr(actualSec),
-        tempo: secToStr(actualSec),
-        resultado: isWithin ? '🟢 META BATIDA' : '🔴 ACIMA DA META',
-        motivo: !isWithin ? (j % 2 === 0 ? 'Canaleta de descarte com fluxo reduzido' : 'Garra manual com ajuste de pressão') : undefined,
-        _criadoEm: d.toISOString()
-      });
-    }
-  }
-  return list;
-};
-
 export default function DespejoDashboard({ user, empresa, onBack, theme = 'light' }: DespejoDashboardProps) {
   const { targets, updateTarget } = useSystemTargets(empresa?.id);
   const metaProdutividadeCxH = targets.despejo_produtividade ?? 30;
@@ -565,26 +486,23 @@ export default function DespejoDashboard({ user, empresa, onBack, theme = 'light
     };
   }, [reloadData]);
 
-  // Sync Quebras em tempo real para Varredura de Shelf Life (Produtos Vencidos)
+  // Sync Quebras em tempo real para Varredura de Shelf Life (Produtos Vencidos) via Store Unificado
   useEffect(() => {
     const companyId = empresa?.id || 'demo';
-    const refreshQuebras = () => {
-      let rows = [...(empresaData.quebras || [])];
-      if (rows.length === 0) {
-        const saved = localStorage.getItem(`quebras_${companyId}`);
-        if (saved) {
-          try {
-            const parsed = JSON.parse(saved);
-            if (Array.isArray(parsed) && parsed.length > 0) {
-              rows = parsed;
-            }
-          } catch (_) {}
-        }
-      }
-      if (rows.length === 0) {
-        rows = buildOfficialQuebrasRows(companyId);
-      }
-      setActualQuebras(rows);
+    let cancelled = false;
+    const refreshQuebras = async () => {
+      try {
+        const { getUnifiedQuebrasSync, loadUnifiedQuebras } = await import('../utils/quebrasUnifiedStore');
+        if (cancelled) return;
+        setActualQuebras(
+          getUnifiedQuebrasSync({ empresaId: companyId, firestoreRows: empresaData.quebras })
+        );
+        const full = await loadUnifiedQuebras({
+          empresaId: companyId,
+          firestoreRows: empresaData.quebras
+        });
+        if (!cancelled) setActualQuebras(full);
+      } catch (_) {}
     };
 
     refreshQuebras();
@@ -600,6 +518,7 @@ export default function DespejoDashboard({ user, empresa, onBack, theme = 'light
     window.addEventListener('storage', handleUpdated);
 
     return () => {
+      cancelled = true;
       window.removeEventListener('quebras-db-updated', handleUpdated);
       window.removeEventListener('quebras-updated', handleUpdated);
       window.removeEventListener('retroactive-data-updated', handleUpdated);
@@ -904,7 +823,7 @@ export default function DespejoDashboard({ user, empresa, onBack, theme = 'light
 
   // Tempo Médio por Unidade Despejada (segundos) - Meta DPO: < 50s por unidade
   const tempoMedioPorUnidadeSec = useMemo(() => {
-    if (totalSkus === 0) return 44;
+    if (totalSkus === 0) return 0;
     return Math.round((totalTempoGastoSec / totalSkus) * 10) / 10;
   }, [totalTempoGastoSec, totalSkus]);
 

@@ -1,7 +1,7 @@
 import { ManualInstrucaoCard } from './ManualInstrucaoCard';
 import { SopBannerViewer } from './SopBannerViewer';
 import { IndicatorActionModal } from './IndicatorActionModal';
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { calculateStockAgeIndex, calculateStockAgeSummary } from '../utils/calculateStockAgeIndex';
 import { getYearlyStockAgeSummary } from '../utils/stockAgeMonthlyManager';
 import { MATRIZ_BLOCOS_CONFIG, validarPosicionamentoLayout, getDistanciaPickingScore, getBlocoIdealParaCurva, calcularQuebrasFefoEstoqueXEstoque, calcularQuebrasFefoEstoqueXPicking } from '../utils/matrizBlocos';
@@ -199,102 +199,7 @@ interface PickingComparison {
   validadePicking?: string;
 }
 
-// Seed highly polished starting data for realistic analytics
-const SEED_RLP_MEETINGS: RLPMeeting[] = [
-  {
-    id: 'rlp-1',
-    data: '22/06/2026',
-    produtos: 'SKOL 600ML (Lote: B-20)',
-    quantidadeRisco: 420,
-    estrategia: 'Conceder desconto de volume para rede de supermercados parceira e ativar ponto extra de gôndola.',
-    responsavel: 'Felipe (Vendas)',
-    prazo: '30/06/2026',
-    status: 'Em andamento'
-  },
-  {
-    id: 'rlp-2',
-    data: '15/06/2026',
-    produtos: 'STELLA ARTOIS LT 269ML (Lote: S-10)',
-    quantidadeRisco: 180,
-    estrategia: 'Inclusão em combo promocional com petiscos em canais de autosserviço.',
-    responsavel: 'Marina (Trade Mkt)',
-    prazo: '25/06/2026',
-    status: 'Concluída'
-  },
-  {
-    id: 'rlp-3',
-    data: '25/06/2026',
-    produtos: 'BUDWEISER 600ML (Lote: BU-80)',
-    quantidadeRisco: 310,
-    estrategia: 'Transferência imediata de estoque excedente para filial B com maior giro do produto.',
-    responsavel: 'Carlos (Logística)',
-    prazo: '05/07/2026',
-    status: 'Aberta'
-  }
-];
-
-const SEED_ACTION_POINTS: ActionPoint[] = [
-  {
-    id: 'act-1',
-    produto: 'SKOL 600ML',
-    lote: 'SK-2026A',
-    acao: 'Repactuação de preço e envio para mercadinhos de rota rápida',
-    responsavel: 'Marcos (Vendas)',
-    dataAbertura: '18/06/2026',
-    dataPrevista: '25/06/2026',
-    status: 'Atrasado'
-  },
-  {
-    id: 'act-2',
-    produto: 'BRAHMA CHOPP GFA VD 1L',
-    lote: 'BR-9842',
-    acao: 'Identificar ruas com erro físico de endereçamento e relocar lotes antigos',
-    responsavel: 'Thiago (Depósito)',
-    dataAbertura: '20/06/2026',
-    dataPrevista: '30/06/2026',
-    status: 'Em Andamento'
-  },
-  {
-    id: 'act-3',
-    produto: 'STELLA ARTOIS LT 269ML',
-    lote: 'ST-5512',
-    acao: 'Emissão de bonificação estratégica para atingimento de meta de volume',
-    responsavel: 'Aline (Comercial)',
-    dataAbertura: '15/06/2026',
-    dataPrevista: '22/06/2026',
-    dataConclusao: '21/06/2026',
-    status: 'Concluído'
-  },
-  {
-    id: 'act-4',
-    produto: 'GUARANA CHP ANTARCTICA PET 2L',
-    lote: 'GU-8821',
-    acao: 'Fazer repick acelerado e liberar na frente de carregamento do turno 1',
-    responsavel: 'Cleiton (Supervisor)',
-    dataAbertura: '24/06/2026',
-    dataPrevista: '28/06/2026',
-    status: 'Pendente'
-  }
-];
-
-const SEED_STOCK_TRANSFERS: StockTransfer[] = [
-  { ruaOrigem: 'A1', ruaDestino: 'A4', produto: 'SKOL 600ML', lote: 'SK-2026A', validade: '12/07/2026', quantidade: 140, motivo: 'Consolidação de Lote Antigo (FEFO)', data: '26/06/2026' },
-  { ruaOrigem: 'B2', ruaDestino: 'B4', produto: 'BRAHMA CHOPP GFA VD 1L', lote: 'BR-9842', validade: '22/07/2026', quantidade: 80, motivo: 'Correção de Endereçamento de Bloco', data: '25/06/2026' },
-  { ruaOrigem: 'A3', ruaDestino: 'C1', produto: 'ORIGINAL 600ML', lote: 'OR-3310', validade: '18/08/2026', quantidade: 120, motivo: 'Reorganização do Blocado de Alto Giro', data: '27/06/2026' },
-  { ruaOrigem: 'C2', ruaDestino: 'B1', produto: 'PEPSI COLA PET 2L', lote: 'PE-4100', validade: '05/09/2026', quantidade: 200, motivo: 'Ajuste de Paletes de Lastro Duplo', data: '24/06/2026' },
-  { ruaOrigem: 'A2', ruaDestino: 'C4', produto: 'BUDWEISER 600ML', lote: 'BU-80', validade: '15/07/2026', quantidade: 90, motivo: 'Desvio de Fluxo Corrigido', data: '26/06/2026' },
-  { ruaOrigem: 'B3', ruaDestino: 'A1', produto: 'SKOL GFA VD 1L', lote: 'SK-12', validade: '01/08/2026', quantidade: 70, motivo: 'Remontagem de Palete Danificado', data: '27/06/2026' }
-];
-
-const SEED_PICKING_COMP: PickingComparison[] = [
-  { produto: 'SKOL 600ML', lote: 'SK-2026A', validade: '12/07/2026', qtdEstoque: 500, qtdPicking: 50, diferenca: 450, status: 'Desvio Crítico' },
-  { produto: 'BRAHMA CHOPP GFA VD 1L', lote: 'BR-9842', validade: '22/07/2026', qtdEstoque: 320, qtdPicking: 280, diferenca: 40, status: 'Atenção' },
-  { produto: 'STELLA ARTOIS LT 269ML', lote: 'ST-5512', validade: '25/08/2026', qtdEstoque: 150, qtdPicking: 145, diferenca: 5, status: 'Conforme' },
-  { produto: 'GUARANA CHP ANTARCTICA PET 2L', lote: 'GU-8821', validade: '10/08/2026', qtdEstoque: 800, qtdPicking: 50, diferenca: 750, status: 'Desvio Crítico' },
-  { produto: 'ORIGINAL 600ML', lote: 'OR-3310', validade: '18/08/2026', qtdEstoque: 410, qtdPicking: 395, diferenca: 15, status: 'Conforme' },
-  { produto: 'BUDWEISER 600ML', lote: 'BU-80', validade: '15/07/2026', qtdEstoque: 280, qtdPicking: 220, diferenca: 60, status: 'Atenção' },
-  { produto: 'PEPSI COLA PET 2L', lote: 'PE-4100', validade: '05/09/2026', qtdEstoque: 600, qtdPicking: 580, diferenca: 20, status: 'Conforme' }
-];
+// Dados reais são carregados exclusivamente do armazenamento operacional (sem seeds sintéticos)
 
 const CustomScatterTooltip = ({ active, payload }: any) => {
   if (active && payload && payload.length) {
@@ -334,23 +239,23 @@ interface BlockData {
   };
 }
 
-const BLOCKS_DATA: Record<string, BlockData> = {
-  A1: { id: 'A1', avgValidity: 105, menorValidade: 98, skuCount: 14, pallets: 160, criticalPct: 3, riskIndex: 15, ranges: { critical: 5, alertMedium: 15, alertLow: 30, safe: 110 } },
-  A2: { id: 'A2', avgValidity: 95, menorValidade: 91, skuCount: 18, pallets: 170, criticalPct: 5, riskIndex: 25, ranges: { critical: 8, alertMedium: 22, alertLow: 45, safe: 95 } },
-  A3: { id: 'A3', avgValidity: 72, menorValidade: 65, skuCount: 22, pallets: 180, criticalPct: 14, riskIndex: 48, ranges: { critical: 25, alertMedium: 35, alertLow: 80, safe: 40 } },
-  A4: { id: 'A4', avgValidity: 25, menorValidade: 12, skuCount: 28, pallets: 155, criticalPct: 61, riskIndex: 94, ranges: { critical: 95, alertMedium: 40, alertLow: 15, safe: 5 } },
-  A5: { id: 'A5', avgValidity: 110, menorValidade: 100, skuCount: 12, pallets: 140, criticalPct: 2, riskIndex: 12, ranges: { critical: 2, alertMedium: 10, alertLow: 28, safe: 100 } },
-  A6: { id: 'A6', avgValidity: 125, menorValidade: 115, skuCount: 10, pallets: 130, criticalPct: 0, riskIndex: 8, ranges: { critical: 0, alertMedium: 8, alertLow: 22, safe: 100 } },
-  A7: { id: 'A7', avgValidity: 118, menorValidade: 108, skuCount: 11, pallets: 135, criticalPct: 1, riskIndex: 10, ranges: { critical: 1, alertMedium: 9, alertLow: 25, safe: 100 } },
-  A8: { id: 'A8', avgValidity: 122, menorValidade: 110, skuCount: 9, pallets: 125, criticalPct: 0, riskIndex: 7, ranges: { critical: 0, alertMedium: 7, alertLow: 18, safe: 100 } },
-  B1: { id: 'B1', avgValidity: 115, menorValidade: 104, skuCount: 12, pallets: 167, criticalPct: 1, riskIndex: 10, ranges: { critical: 2, alertMedium: 10, alertLow: 25, safe: 130 } },
-  B2: { id: 'B2', avgValidity: 68, menorValidade: 62, skuCount: 24, pallets: 168, criticalPct: 12, riskIndex: 45, ranges: { critical: 20, alertMedium: 48, alertLow: 65, safe: 35 } },
-  B3: { id: 'B3', avgValidity: 42, menorValidade: 38, skuCount: 26, pallets: 165, criticalPct: 27, riskIndex: 65, ranges: { critical: 45, alertMedium: 60, alertLow: 40, safe: 20 } },
-  B4: { id: 'B4', avgValidity: 85, menorValidade: 70, skuCount: 15, pallets: 150, criticalPct: 6, riskIndex: 30, ranges: { critical: 10, alertMedium: 30, alertLow: 60, safe: 50 } },
-  C1: { id: 'C1', avgValidity: 120, menorValidade: 112, skuCount: 10, pallets: 166, criticalPct: 1, riskIndex: 8, ranges: { critical: 1, alertMedium: 5, alertLow: 15, safe: 145 } },
-  C2: { id: 'C2', avgValidity: 92, menorValidade: 92, skuCount: 16, pallets: 190, criticalPct: 5, riskIndex: 28, ranges: { critical: 10, alertMedium: 25, alertLow: 70, safe: 85 } },
-  C3: { id: 'C3', avgValidity: 78, menorValidade: 64, skuCount: 20, pallets: 175, criticalPct: 17, riskIndex: 55, ranges: { critical: 30, alertMedium: 55, alertLow: 60, safe: 30 } },
-  C4: { id: 'C4', avgValidity: 95, menorValidade: 80, skuCount: 14, pallets: 160, criticalPct: 4, riskIndex: 22, ranges: { critical: 8, alertMedium: 20, alertLow: 52, safe: 80 } }
+const STANDARD_BLOCKS_LIST = ['A1', 'A2', 'A3', 'A4', 'A5', 'A6', 'A7', 'A8', 'B1', 'B2', 'B3', 'B4', 'C1', 'C2', 'C3', 'C4'];
+
+const buildEmptyBlocksMap = (): Record<string, BlockData> => {
+  const empty: Record<string, BlockData> = {};
+  STANDARD_BLOCKS_LIST.forEach(id => {
+    empty[id] = {
+      id,
+      avgValidity: 0,
+      menorValidade: 0,
+      skuCount: 0,
+      pallets: 0,
+      criticalPct: 0,
+      riskIndex: 0,
+      ranges: { critical: 0, alertMedium: 0, alertLow: 0, safe: 0 }
+    };
+  });
+  return empty;
 };
 
 const getDaysInMonth = (year: number, month: number) => {
@@ -416,6 +321,16 @@ export default function FefoDashboard({
     rawDoc?: any;
     motivo?: string;
   } | null>(null);
+
+  // Modal não-bloqueante para confirmações de exclusão na tela FEFO
+  const [fefoActionConfirmModal, setFefoActionConfirmModal] = useState<{
+    title: string;
+    message: string;
+    confirmLabel: string;
+    onConfirm: () => Promise<void> | void;
+  } | null>(null);
+
+  const explicitDeselectRef = useRef(false);
 
   // Estado da modal de Lixeira / Itens Excluídos para Recuperação
   const [showLixeiraModal, setShowLixeiraModal] = useState(false);
@@ -1094,9 +1009,10 @@ export default function FefoDashboard({
       setValidadesUpdateTrigger(v => v + 1);
     });
 
-    // 2. Escuta alternância global da coleta de validades na nuvem (refletindo para todos os colaboradores em tempo real)
+    // 2. Escuta alternância global da coleta de validades na nuvem (ignora seleções vazias para não apagar a tabela)
     const unsubSharedSel = subscribeSharedValidadesSelection(companyId, (remoteKeys, _updatedBy) => {
-      if (remoteKeys && remoteKeys.size >= 0) {
+      if (remoteKeys && remoteKeys.size > 0) {
+        explicitDeselectRef.current = false;
         setSelectedValidadesKeys(remoteKeys);
         setHasInitializedSelection(true);
       }
@@ -1138,10 +1054,35 @@ export default function FefoDashboard({
     };
   }, [companyId]);
 
+  // Helper determinístico de correspondência de chaves (compatível com chaves antigas com sufixo numérico _0, _1)
+  const isValidadeKeyMatch = (item: ValidadeRow, keys: Set<string>, adj?: any): boolean => {
+    if (!keys || keys.size === 0) return false;
+    const cod = String(item.codigo || '').replace(/^0+/, '').trim();
+    const valBR = formatDateToBR(item.validade || '');
+    const stripIdx = (k: string) => String(k).replace(/_\d+$/, '');
+    const key = getValidadeUniqueId(item);
+    const baseKey = stripIdx(key);
+
+    if (keys.has(key) || keys.has(baseKey)) return true;
+    if ((item as any)._uniqueKey) {
+      const uk = String((item as any)._uniqueKey);
+      if (keys.has(uk) || keys.has(stripIdx(uk))) return true;
+    }
+    if (item._docId && keys.has(item._docId)) return true;
+    if (item.id !== undefined && item.id !== null && keys.has(String(item.id))) return true;
+    if (keys.has(`adj_${cod}_${valBR}`)) return true;
+    if (adj?.validadeOriginal && keys.has(`adj_${cod}_${adj.validadeOriginal}`)) return true;
+
+    for (const sk of keys) {
+      if (stripIdx(sk) === baseKey) return true;
+    }
+    return false;
+  };
+
   // Lista de datas de coletas disponíveis ordenadas da mais recente para a mais antiga
   const availableColetaDates = useMemo(() => {
     const datesMap = new Map<string, { key: string; label: string; count: number }>();
-    (actualValidades || []).forEach((item, idx) => {
+    (actualValidades || []).forEach((item) => {
       const { isoDate, displayDate } = getValidadeDateInfo(item);
       if (isoDate) {
         if (!datesMap.has(isoDate)) {
@@ -1153,12 +1094,20 @@ export default function FefoDashboard({
     return Array.from(datesMap.values()).sort((a, b) => b.key.localeCompare(a.key));
   }, [actualValidades]);
 
-  // Inicializar seleção: por padrão, sincroniza automaticamente com a ÚLTIMA COLETA DO CONFERENTE (mais recente)
+  // Inicializar seleção ou recuperar caso todas as chaves salvas estejam órfãs (sem correspondência)
   useEffect(() => {
-    if (!hasInitializedSelection && actualValidades.length > 0) {
+    if (actualValidades.length === 0) return;
+    if (!hasInitializedSelection) {
       handleSelectLatestValidadesOnly();
+      return;
     }
-  }, [actualValidades, companyId, hasInitializedSelection]);
+    if (!explicitDeselectRef.current && selectedValidadesKeys.size > 0) {
+      const anyMatches = actualValidades.some(item => isValidadeKeyMatch(item, selectedValidadesKeys));
+      if (!anyMatches) {
+        handleSelectLatestValidadesOnly();
+      }
+    }
+  }, [actualValidades, companyId, hasInitializedSelection, selectedValidadesKeys]);
 
   // Identificador do modo de filtro de coleta atualmente ativo
   const currentColetaFilterValue = useMemo(() => {
@@ -1170,14 +1119,8 @@ export default function FefoDashboard({
 
     const selectedDateSet = new Set<string>();
     let selectedItemsCount = 0;
-    actualValidades.forEach((item, idx) => {
-      const k = getValidadeUniqueId(item, idx);
-      const isSel =
-        selectedValidadesKeys.has(k) ||
-        ((item as any)._uniqueKey && selectedValidadesKeys.has((item as any)._uniqueKey)) ||
-        (item._docId && selectedValidadesKeys.has(item._docId)) ||
-        (item.id && selectedValidadesKeys.has(String(item.id)));
-      if (isSel) {
+    actualValidades.forEach((item) => {
+      if (isValidadeKeyMatch(item, selectedValidadesKeys)) {
         selectedItemsCount += 1;
         selectedDateSet.add(getValidadeDateInfo(item).isoDate);
       }
@@ -1196,17 +1139,21 @@ export default function FefoDashboard({
   }, [availableColetaDates, selectedValidadesKeys, actualValidades]);
 
   const handleToggleValidadeKey = (key: string) => {
-    const next = new Set(selectedValidadesKeys);
-    if (next.has(key)) next.delete(key);
-    else next.add(key);
-    setSelectedValidadesKeys(next);
-    saveSharedValidadesSelection(companyId, next, user?.nome || 'Colaborador');
+    setSelectedValidadesKeys(prev => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      explicitDeselectRef.current = next.size === 0;
+      saveSharedValidadesSelection(companyId, next, user?.nome || 'Colaborador');
+      return next;
+    });
   };
 
   const handleSelectAllValidades = () => {
+    explicitDeselectRef.current = false;
     const allKeys = new Set<string>();
-    actualValidades.forEach((item, idx) => {
-      allKeys.add(getValidadeUniqueId(item, idx));
+    actualValidades.forEach((item) => {
+      allKeys.add(getValidadeUniqueId(item));
     });
     setSelectedValidadesKeys(allKeys);
     setHasInitializedSelection(true);
@@ -1215,6 +1162,7 @@ export default function FefoDashboard({
   };
 
   const handleDeselectAllValidades = () => {
+    explicitDeselectRef.current = true;
     const empty = new Set<string>();
     setSelectedValidadesKeys(empty);
     setHasInitializedSelection(true);
@@ -1223,32 +1171,36 @@ export default function FefoDashboard({
   };
 
   const handleSelectDateValidades = (dateKey: string, select: boolean) => {
+    explicitDeselectRef.current = false;
     const next = new Set(selectedValidadesKeys);
-    actualValidades.forEach((item, idx) => {
+    actualValidades.forEach((item) => {
       const { isoDate } = getValidadeDateInfo(item);
       if (isoDate === dateKey) {
-        const k = getValidadeUniqueId(item, idx);
+        const k = getValidadeUniqueId(item);
         if (select) next.add(k);
         else next.delete(k);
       }
     });
+    if (next.size === 0) explicitDeselectRef.current = true;
     setSelectedValidadesKeys(next);
     setHasInitializedSelection(true);
     saveSharedValidadesSelection(companyId, next, user?.nome || 'Colaborador');
     setValidadesUpdateTrigger(v => v + 1);
   };
 
-  const handleSelectMultipleDates = (dateKeys: string[], select: boolean) => {
+  const handleSelectMultipleDates = (dateKeys: string[], select: boolean, replaceExisting: boolean = false) => {
+    explicitDeselectRef.current = false;
     const datesSet = new Set(dateKeys);
-    const next = new Set(selectedValidadesKeys);
-    actualValidades.forEach((item, idx) => {
+    const next = replaceExisting ? new Set<string>() : new Set(selectedValidadesKeys);
+    actualValidades.forEach((item) => {
       const { isoDate } = getValidadeDateInfo(item);
       if (datesSet.has(isoDate)) {
-        const k = getValidadeUniqueId(item, idx);
+        const k = getValidadeUniqueId(item);
         if (select) next.add(k);
         else next.delete(k);
       }
     });
+    if (next.size === 0) explicitDeselectRef.current = true;
     setSelectedValidadesKeys(next);
     setHasInitializedSelection(true);
     saveSharedValidadesSelection(companyId, next, user?.nome || 'Colaborador');
@@ -1256,15 +1208,16 @@ export default function FefoDashboard({
   };
 
   const handleSelectLatestValidadesOnly = () => {
+    explicitDeselectRef.current = false;
     const dateKeys = availableColetaDates.map(c => c.key);
     const latestDate = dateKeys[0];
 
     const next = new Set<string>();
     if (latestDate) {
-      actualValidades.forEach((item, idx) => {
+      actualValidades.forEach((item) => {
         const { isoDate } = getValidadeDateInfo(item);
         if (isoDate === latestDate) {
-          next.add(getValidadeUniqueId(item, idx));
+          next.add(getValidadeUniqueId(item));
         }
       });
     }
@@ -1275,11 +1228,12 @@ export default function FefoDashboard({
   };
 
   const handleSelectOnlyThisDate = (dateKey: string) => {
+    explicitDeselectRef.current = false;
     const next = new Set<string>();
-    actualValidades.forEach((item, idx) => {
+    actualValidades.forEach((item) => {
       const { isoDate } = getValidadeDateInfo(item);
       if (isoDate === dateKey) {
-        next.add(getValidadeUniqueId(item, idx));
+        next.add(getValidadeUniqueId(item));
       }
     });
     setSelectedValidadesKeys(next);
@@ -1289,6 +1243,7 @@ export default function FefoDashboard({
   };
 
   const handleSelectOnlyThisKey = (key: string) => {
+    explicitDeselectRef.current = false;
     const next = new Set<string>([key]);
     setSelectedValidadesKeys(next);
     setHasInitializedSelection(true);
@@ -1376,11 +1331,15 @@ export default function FefoDashboard({
     const combinedValidades = removeLegacySeedValidades(Array.from(map.values()), companyId);
     const normalizedValidades = combinedValidades
       .filter(v => !isValidadeDeleted(v, companyId) && getValidadeQty(v) > 0)
-      .map((v, i) => {
+      .map((v) => {
         const dtInfo = getValidadeDateInfo(v);
         const cod = String(v.codigo || '').replace(/^0+/, '').trim();
         const valBR = formatDateToBR(v.validade || '');
-        const uniqueKey = `val_${cod}_${valBR}_${v.bloco || ''}_${v.localizacao || ''}_${(v as any).lote || ''}_${dtInfo.isoDate}_${i}`;
+        const uniqueKey = v._docId
+          ? String(v._docId)
+          : (v.id !== undefined && v.id !== null && String(v.id).trim() !== ''
+              ? String(v.id)
+              : `val_${cod}_${valBR}_${v.bloco || ''}_${v.localizacao || ''}_${(v as any).lote || ''}_${dtInfo.isoDate}`);
         return {
           ...v,
           _uniqueKey: String(uniqueKey)
@@ -1672,9 +1631,9 @@ export default function FefoDashboard({
   const dynamicBlocksData = useMemo(() => {
     const result: Record<string, BlockData> = {};
 
-    // If no real collections exist at all, return default initial blocks
+    // Se nenhuma coleta existir, retorna todos os blocos zerados (sem dados inventados)
     if (compiledValidades.length === 0) {
-      return { ...BLOCKS_DATA };
+      return buildEmptyBlocksMap();
     }
 
     // Initialize all standard warehouse blocks (A1..A8, B1..B4, C1..C4) with 0 stats
@@ -1795,7 +1754,7 @@ export default function FefoDashboard({
   // Lista de actualValidades filtrada estritamente pela seleção de validades ativa e persistente
   const validadesFiltradas = useMemo(() => {
     const adjustments = getDashboardAdjustments(companyId);
-    return actualValidades.filter((item, idx) => {
+    return actualValidades.filter((item) => {
       if (isValidadeDeleted(item, companyId)) return false;
       const cod = String(item.codigo || '').replace(/^0+/, '').trim();
       const valBR = formatDateToBR(item.validade || '');
@@ -1818,15 +1777,9 @@ export default function FefoDashboard({
       if (selectedValidadesKeys.size === 0 && !hasInitializedSelection) return true;
       if (selectedValidadesKeys.size === 0) return false;
 
-      const key = getValidadeUniqueId(item, idx);
-      if (selectedValidadesKeys.has(key)) return true;
-      if ((item as any)._uniqueKey && selectedValidadesKeys.has((item as any)._uniqueKey)) return true;
-      if (item._docId && selectedValidadesKeys.has(item._docId)) return true;
-      if (item.id !== undefined && item.id !== null && selectedValidadesKeys.has(String(item.id))) return true;
-      if (selectedValidadesKeys.has(`adj_${cod}_${valBR}`)) return true;
-      if (adj?.validadeOriginal && selectedValidadesKeys.has(`adj_${cod}_${adj.validadeOriginal}`)) return true;
+      if (isValidadeKeyMatch(item, selectedValidadesKeys, adj)) return true;
 
-      // Fallback seguro: se o item foi recontado (bloco/localizacao/índice mudou), preserva visibilidade na coleta correspondente
+      // Fallback seguro: se o item foi recontado (bloco/localizacao mudou), preserva visibilidade na coleta correspondente
       if (hasAdj) {
         const itemColetaIso = getValidadeDateInfo(item).isoDate;
         const origVal = adj?.validadeOriginal || '';
@@ -2060,23 +2013,20 @@ export default function FefoDashboard({
 
   const kpiSummary = useMemo(() => {
     const totalItensCount = validadesRecolhidasDeduplicadas.length;
+    const months = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
     if (totalItensCount === 0) {
       return {
         stockAgeAtual: 0,
-        faixaStockAge: 'ok',
+        faixaStockAge: 'ok' as const,
         criticoSkusCount: 0,
         criticoCaixasCount: 0,
         valorationCritico: 0,
         valorationTotal: 0,
         hectolitroTotal: 0,
         quebrasFefoTotal: 0,
-        aderenciaGiroPct: 100,
-        monthlyChartData: [
-          { mes: 'Jan', index: 85 }, { mes: 'Fev', index: 82 }, { mes: 'Mar', index: 78 },
-          { mes: 'Abr', index: 80 }, { mes: 'Mai', index: 75 }, { mes: 'Jun', index: 72 },
-          { mes: 'Jul', index: 70 }, { mes: 'Ago', index: 74 }, { mes: 'Set', index: 0 },
-          { mes: 'Out', index: 0 }, { mes: 'Nov', index: 0 }, { mes: 'Dez', index: 0 }
-        ]
+        quebrasResolvidasTotal: 0,
+        aderenciaGiroPct: 0,
+        monthlyChartData: months.map(mes => ({ mes, index: 0 }))
       };
     }
 
@@ -2117,25 +2067,38 @@ export default function FefoDashboard({
     const doneDemands = fefoDemands.filter(d => d.status === 'done').length;
     const totalDemands = fefoDemands.length;
 
-    // Quebras ativas / pendentes: quando os empilhadores (Ronildo & Marivaldo) concluem os giros, as quebras são sanadas (0 pendentes)
     const quebrasFefoTotal = pendingDemands.length;
-    const quebrasResolvidasTotal = doneDemands > 0 ? doneDemands : totalQuebrasDetectadas;
+    const quebrasResolvidasTotal = doneDemands;
 
-    // Obter taxa do histórico consolidado de aderência
+    // Aderência calculada estritamente sobre demandas reais ou auditoria gravada
     const historicoAderencia = getStoredAderenciaHistorico(companyId);
-    const taxaHistoricoRecente = historicoAderencia.length > 0 ? historicoAderencia[historicoAderencia.length - 1].aderenciaPct : 100.0;
-    const aderenciaGiroPct = totalDemands > 0 ? Math.round((doneDemands / totalDemands) * 100) : (totalQuebrasDetectadas > 0 && pendingDemands.length === 0 ? 100 : taxaHistoricoRecente);
+    const taxaHistoricoRecente = historicoAderencia.length > 0 ? historicoAderencia[historicoAderencia.length - 1].aderenciaPct : 0;
+    const aderenciaGiroPct = totalDemands > 0
+      ? Math.round((doneDemands / totalDemands) * 100)
+      : (totalQuebrasDetectadas > 0 && pendingDemands.length === 0 ? 100 : taxaHistoricoRecente);
 
-    const months = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
-    const monthlyChartData = months.map((m, idx) => {
-      // De Setembro (idx >= 8) em diante: ZERADO (0) pois não há registros/coletas
-      if (idx >= 8) {
-        return { mes: m, index: 0 };
+    // Stock Age mensal calculado exclusivamente a partir das coletas reais agrupadas por mês
+    const monthBuckets: Record<number, number[]> = {};
+    actualValidades.forEach(v => {
+      const mInfo = getValidadeDateInfo(v);
+      const mIdx = Number((mInfo.monthKey || '').split('-')[1] || 0) - 1;
+      if (mIdx >= 0 && mIdx < 12) {
+        const calc = calculateStockAgeIndex({
+          codigo: v.codigo,
+          descricao: v.descricao,
+          quantidade: getValidadeQty(v),
+          validade: v.validade
+        }, empresaData.produtos);
+        if (!monthBuckets[mIdx]) monthBuckets[mIdx] = [];
+        monthBuckets[mIdx].push(calc.stockAgeIndex);
       }
-      let val = avgStockAge;
-      if (idx < 6) val = Math.min(100, Math.max(35, avgStockAge + (6 - idx) * 3 - (idx % 2 === 0 ? 4 : -2)));
-      else if (idx === 6 || idx === 7) val = Math.min(100, Math.max(35, avgStockAge + (idx - 6) * 2));
-      return { mes: m, index: Math.round(val) };
+    });
+
+    const monthlyChartData = months.map((m, idx) => {
+      const vals = monthBuckets[idx];
+      if (!vals || vals.length === 0) return { mes: m, index: 0 };
+      const avg = vals.reduce((s, x) => s + x, 0) / vals.length;
+      return { mes: m, index: Math.round(avg) };
     });
 
     return {
@@ -2151,28 +2114,37 @@ export default function FefoDashboard({
       aderenciaGiroPct,
       monthlyChartData
     };
-  }, [validadesRecolhidasDeduplicadas, actualValidades, companyId]);
+  }, [validadesRecolhidasDeduplicadas, validadesFiltradas, actualValidades, companyId, empresaData.produtos]);
 
-  const handleDeleteAllValidades = async () => {
-    if (!window.confirm('⚠️ Tem certeza que deseja EXCLUIR TODA A BASE DE VALIDADES?\nEsta ação apagará permanentemente todos os registros coletados para que você possa reimportar do zero.')) {
-      return;
-    }
-    try {
-      for (const item of actualValidades) {
-        if (item._docId) {
-          try { await ValidadesRepository.delete(item._docId, companyId); } catch(e){}
+  const handleDeleteAllValidades = () => {
+    setFefoActionConfirmModal({
+      title: 'Excluir Toda a Base de Validades',
+      message: 'Tem certeza que deseja EXCLUIR TODA A BASE DE VALIDADES? Esta ação apagará os registros coletados para que você possa reimportar do zero.',
+      confirmLabel: 'Excluir Tudo',
+      onConfirm: async () => {
+        try {
+          for (const item of actualValidades) {
+            if (item._docId) {
+              try { await ValidadesRepository.delete(item._docId, companyId); } catch(e){}
+            }
+          }
+          setActualValidades([]);
+          localStorage.setItem(`validades_cleared_${companyId}`, 'true');
+          localStorage.removeItem(`validades_${companyId}`);
+          localStorage.removeItem(`armazem_validades_${companyId}`);
+          localStorage.removeItem(`fefo_demands_${companyId}`);
+          window.dispatchEvent(new Event('fefo_demands_updated'));
+          window.dispatchEvent(new Event('validades_updated'));
+          window.dispatchEvent(new Event('app_data_updated'));
+          window.dispatchEvent(new Event('local_data_changed'));
+          setFeedbackToast({ message: 'Toda a Base de Validades foi excluída com sucesso.', type: 'success' });
+          setTimeout(() => setFeedbackToast(null), 5000);
+        } catch (e) {
+          setFeedbackToast({ message: 'Erro ao excluir base de validades: ' + e, type: 'error' });
+          setTimeout(() => setFeedbackToast(null), 5000);
         }
       }
-      setActualValidades([]);
-      localStorage.removeItem(`validades_${companyId}`);
-      localStorage.removeItem(`fefo_demands_${companyId}`);
-      window.dispatchEvent(new Event('fefo_demands_updated'));
-      window.dispatchEvent(new Event('app_data_updated'));
-      window.dispatchEvent(new Event('local_data_changed'));
-      alert('✅ Toda a Base de Validades foi excluída com sucesso!');
-    } catch (e) {
-      alert('Erro ao excluir base de validades: ' + e);
-    }
+    });
   };
 
   const handleExportValidadesExcel = async () => {
@@ -2396,9 +2368,14 @@ export default function FefoDashboard({
   };
 
   const handleDeleteAction = (id: string) => {
-    if (confirm('Excluir esta ação preventiva RLP?')) {
-      saveActions(actionPoints.filter(a => a.id !== id));
-    }
+    setFefoActionConfirmModal({
+      title: 'Excluir Ação Preventiva RLP',
+      message: 'Deseja realmente excluir esta ação preventiva RLP?',
+      confirmLabel: 'Excluir Ação',
+      onConfirm: () => {
+        saveActions(actionPoints.filter(a => a.id !== id));
+      }
+    });
   };
 
   const handleToggleActionStatus = (id: string) => {
@@ -2550,14 +2527,25 @@ export default function FefoDashboard({
     'Estoque Regular': val.seguro
   }));
 
-  // Trend evolution data helper (last 6 weeks)
-  const trendData = [
-    { week: 'Semana 1', risco: totalRiscoUnities * 1.25, aderencia: aderenciaFEFO - 4 },
-    { week: 'Semana 2', risco: totalRiscoUnities * 1.15, aderencia: aderenciaFEFO - 2 },
-    { week: 'Semana 3', risco: totalRiscoUnities * 1.10, aderencia: aderenciaFEFO - 1 },
-    { week: 'Semana 4', risco: totalRiscoUnities * 0.95, aderencia: aderenciaFEFO },
-    { week: 'Semana 5', risco: totalRiscoUnities,       aderencia: aderenciaFEFO }
-  ];
+  // Trend evolution data strictly from real collected dates (empty when no collections)
+  const trendData = useMemo(() => {
+    if (compiledValidades.length === 0) return [];
+    const byDate = new Map<string, { label: string; risco: number }>();
+    compiledValidades.forEach(v => {
+      const info = getValidadeDateInfo(v);
+      const key = info.isoDate || 'sem-data';
+      if (!byDate.has(key)) byDate.set(key, { label: info.displayDate || key, risco: 0 });
+      if (v.days <= 30) byDate.get(key)!.risco += v.totalUnities;
+    });
+    return Array.from(byDate.entries())
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .slice(-6)
+      .map(([, val]) => ({
+        week: val.label,
+        risco: Math.round(val.risco * 100) / 100,
+        aderencia: aderenciaFEFO
+      }));
+  }, [compiledValidades, aderenciaFEFO]);
 
   // Calendar generator for custom datepicker
   const calendarDays = useMemo(() => {
@@ -2617,7 +2605,8 @@ export default function FefoDashboard({
 
   // Apply predefined shortcut dates
   const applyShortcut = (shortcut: string) => {
-    const today = new Date('2026-07-18T00:00:00');
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
     let start = new Date(today);
     let end = new Date(today);
     
@@ -2710,55 +2699,28 @@ export default function FefoDashboard({
         }
       }
 
-      // 4. Filter by Collaborator (Colaborador)
+      // 4. Filter by Collaborator (Colaborador real do registro)
       if (epColaborador !== 'todos') {
-        const pColab = p.produto.includes('SKOL') || p.produto.includes('ORIGINAL') ? 'Marcos' :
-                       p.produto.includes('BRAHMA') || p.produto.includes('BUDWEISER') ? 'Thiago' :
-                       p.produto.includes('STELLA') ? 'Aline' :
-                       p.produto.includes('GUARANA') ? 'Cleiton' : 'Carlos';
-        if (pColab.toLowerCase() !== epColaborador.toLowerCase()) return false;
+        const realActor = String((p as any).responsavel || (p as any).operador || '').trim().toLowerCase();
+        if (!realActor || !realActor.includes(epColaborador.toLowerCase())) return false;
       }
 
       return true;
     });
   }, [effectivePickingComp, epEmbalagem, epMeta, epStartDate, epEndDate, epColaborador]);
 
-  // 4 New Operational Charts Datasets for ESTOQUE x PICKING
+  // Operational Charts Datasets for ESTOQUE x PICKING (zero fallback offsets)
   const fefoEstoquePickingData = useMemo(() => {
     return filteredPickingComp.map(p => {
       const days = getDaysRemaining(p.validade);
-      // Clean up product name for short SKU
       let shortSku = p.produto;
-      if (p.produto.includes('SKOL')) shortSku = 'SKOL 600';
-      else if (p.produto.includes('BRAHMA')) shortSku = 'BRAHMA 1L';
-      else if (p.produto.includes('STELLA')) shortSku = 'STELLA 269';
-      else if (p.produto.includes('GUARANA')) shortSku = 'GUARANÁ 2L';
-      else if (p.produto.includes('ORIGINAL')) shortSku = 'ORIGINAL 600';
-      else if (p.produto.includes('BUDWEISER')) shortSku = 'BUD 600';
-      else if (p.produto.includes('PEPSI')) shortSku = 'PEPSI 2L';
-      else if (p.produto.length > 18) {
+      if (p.produto.length > 18) {
         shortSku = p.produto.split(' ').slice(0, 3).join(' ');
       }
 
-      let pickingDays = p.pickingDays;
-      let estoqueDays = p.estoqueDays;
-      let gap = p.gap;
-
-      if (pickingDays === undefined || estoqueDays === undefined || gap === undefined) {
-        if (p.status === 'Desvio Crítico') {
-          pickingDays = days + 35;
-          estoqueDays = days;
-          gap = 35;
-        } else if (p.status === 'Atenção' && p.qtdPicking > 0 && p.qtdEstoque > 0) {
-          pickingDays = days + 15;
-          estoqueDays = days;
-          gap = 15;
-        } else {
-          pickingDays = days;
-          estoqueDays = days + 30;
-          gap = -30;
-        }
-      }
+      const pickingDays = p.pickingDays !== undefined ? p.pickingDays : (p.qtdPicking > 0 ? days : 0);
+      const estoqueDays = p.estoqueDays !== undefined ? p.estoqueDays : (p.qtdEstoque > 0 ? days : 0);
+      const gap = p.gap !== undefined ? p.gap : 0;
 
       return {
         sku: shortSku,
@@ -2796,18 +2758,25 @@ export default function FefoDashboard({
   }, [fefoEstoquePickingData]);
 
   const conformidadeData = useMemo(() => {
+    const historico = getStoredAderenciaHistorico(companyId).map(h => ({
+      mes: `${h.mesNome}/${h.ano}`,
+      conformes: h.conformeFefoCx,
+      naoConformes: h.desviosCx,
+      percentual: Math.round(h.aderenciaPct),
+      meta: 98
+    }));
     const currentConformes = filteredPickingComp.filter(p => p.status === 'Conforme').length;
     const currentDesvios = filteredPickingComp.filter(p => p.status === 'Desvio Crítico' || p.status === 'Atenção').length;
-    const currentPct = filteredPickingComp.length > 0 ? Math.round((currentConformes / filteredPickingComp.length) * 100) : 100;
+    const currentPct = filteredPickingComp.length > 0 ? Math.round((currentConformes / filteredPickingComp.length) * 100) : 0;
+    const currentMonthLabel = new Date().toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
+    const formattedCurrentLabel = `${currentMonthLabel.charAt(0).toUpperCase() + currentMonthLabel.slice(1)} (Atual)`;
 
+    if (filteredPickingComp.length === 0) return historico;
     return [
-      { mes: 'Março/2026', conformes: 14, naoConformes: 6, percentual: 70, meta: 98 },
-      { mes: 'Abril/2026', conformes: 16, naoConformes: 4, percentual: 80, meta: 98 },
-      { mes: 'Maio/2026', conformes: 19, naoConformes: 3, percentual: 86, meta: 98 },
-      { mes: 'Junho/2026', conformes: 22, naoConformes: 2, percentual: 91, meta: 98 },
-      { mes: 'Julho/2026 (Atual)', conformes: currentConformes, naoConformes: currentDesvios, percentual: currentPct, meta: 98 }
+      ...historico,
+      { mes: formattedCurrentLabel, conformes: currentConformes, naoConformes: currentDesvios, percentual: currentPct, meta: 98 }
     ];
-  }, [filteredPickingComp]);
+  }, [filteredPickingComp, companyId]);
 
   return (
     <div id="fefo-dashboard-wrapper" className="flex flex-col gap-3 bg-[#f8fafc] text-[#0f172a] p-4 rounded-xl shadow-sm border border-gray-200/80 w-full">
@@ -3107,7 +3076,13 @@ export default function FefoDashboard({
             </div>
             <div className="text-[9px] text-slate-600 font-bold mt-2 border-t border-emerald-200/80 pt-1.5 flex justify-between">
               <span>Operação Empilhadores:</span>
-              <span className="text-emerald-700 font-black">100% Giros Concluídos</span>
+              <span className={actualValidades.length === 0 ? 'text-slate-500 font-bold' : kpiSummary.quebrasFefoTotal === 0 ? 'text-emerald-700 font-black' : 'text-amber-700 font-black'}>
+                {actualValidades.length === 0
+                  ? 'Sem Dados'
+                  : kpiSummary.quebrasFefoTotal === 0
+                  ? 'Giros Concluídos'
+                  : `${kpiSummary.quebrasFefoTotal} Giro(s) Pendente(s)`}
+              </span>
             </div>
           </div>
 
@@ -5007,6 +4982,43 @@ export default function FefoDashboard({
                   Fechar
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL NÃO-BLOQUEANTE DE CONFIRMAÇÃO DE AÇÃO / EXCLUSÃO */}
+      {fefoActionConfirmModal && (
+        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center p-4 z-50 font-sans">
+          <div className="bg-white rounded-2xl max-w-md w-full border border-slate-200 shadow-2xl p-6 flex flex-col gap-4">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-rose-100 text-rose-600 flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="font-black text-slate-900 text-sm uppercase">{fefoActionConfirmModal.title}</h3>
+                <p className="text-xs text-slate-600 mt-1">{fefoActionConfirmModal.message}</p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setFefoActionConfirmModal(null)}
+                className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-xl cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const fn = fefoActionConfirmModal.onConfirm;
+                  setFefoActionConfirmModal(null);
+                  await fn();
+                }}
+                className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white font-black text-xs uppercase rounded-xl cursor-pointer shadow-xs"
+              >
+                {fefoActionConfirmModal.confirmLabel}
+              </button>
             </div>
           </div>
         </div>

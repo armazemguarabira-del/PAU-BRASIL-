@@ -80,7 +80,7 @@ interface ShiftHistoryRecord {
 
 export default function AjudantePanel({ user, empresa, theme = 'dark' }: AjudantePanelProps) {
   const empresaId = empresa?.id || 'demo';
-  const empresaData = useEmpresaData(['repack', 'despejo', 'colaboradores']);
+  const empresaData = useEmpresaData(['repack', 'despejo', 'quebras', 'colaboradores']);
   const shiftStorageKey = `ajudante_shift_${empresaId}_${user.uid || user.nome}`;
   const historyStorageKey = `ajudante_history_${empresaId}_${user.uid || user.nome}`;
 
@@ -337,7 +337,10 @@ export default function AjudantePanel({ user, empresa, theme = 'dark' }: Ajudant
     totalDespejoMetaMins: 0,
     totalDespejoRealMins: 0,
     hasMissedDespejoMeta: false,
-    overallMetaMet: true
+    overallMetaMet: true,
+    monthWqiPct: null as number | null,
+    monthQuebrasCount: 0,
+    monthOpsCount: 0
   });
 
   const {
@@ -350,7 +353,10 @@ export default function AjudantePanel({ user, empresa, theme = 'dark' }: Ajudant
     totalDespejoMetaMins,
     totalDespejoRealMins,
     hasMissedDespejoMeta,
-    overallMetaMet
+    overallMetaMet,
+    monthWqiPct,
+    monthQuebrasCount,
+    monthOpsCount
   } = metrics;
 
   useEffect(() => {
@@ -487,6 +493,62 @@ export default function AjudantePanel({ user, empresa, theme = 'dark' }: Ajudant
       const dMissed = userDespejoFiltered.length > 0 && dRealMins > dMetaMins;
       const metaAll = !rMissed && !dMissed;
 
+      // 3. Qualidade & WQI real do mês (baseado em Quebras, Repack e Despejo do mês corrente)
+      const currentMonthPrefix = todayISO.substring(0, 7); // YYYY-MM
+      const userClean = String(user.nome || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').split('(')[0].trim().toUpperCase();
+
+      const allMonthRepack = (empresaData.repack || []).filter(r => String(r.dataISO || '').startsWith(currentMonthPrefix));
+      const allMonthDespejo = (empresaData.despejo || []).filter(d => String(d.dataISO || '').startsWith(currentMonthPrefix));
+      const monthOpsTotal = allMonthRepack.length + allMonthDespejo.length + userRepackFiltered.length + userDespejoFiltered.length;
+
+      let monthQuebrasRaw: any[] = [];
+      try {
+        const storedCustom = localStorage.getItem(`quebras_manual_entries_${companyId}`) || localStorage.getItem(`custom_quebras_${companyId}`);
+        if (storedCustom) {
+          const parsed = JSON.parse(storedCustom);
+          if (Array.isArray(parsed)) monthQuebrasRaw.push(...parsed);
+        }
+      } catch (_) {}
+      if (Array.isArray(empresaData.quebras)) {
+        monthQuebrasRaw.push(...empresaData.quebras);
+      }
+
+      const seenQIds = new Set<string>();
+      const monthQuebrasFiltered = monthQuebrasRaw.filter(q => {
+        if (!q) return false;
+        const idKey = String(q._docId || q.id || `${q.dataISO || q.data}_${q.codProduto}_${q.quantidade}`);
+        if (seenQIds.has(idKey)) return false;
+        seenQIds.add(idKey);
+        const iso = String(q.dataISO || '').startsWith(currentMonthPrefix);
+        if (!iso && q.data) {
+          const parts = String(q.data).split('/');
+          if (parts.length === 3) {
+            return `${parts[2]}-${parts[1].padStart(2, '0')}` === currentMonthPrefix;
+          }
+        }
+        return iso;
+      });
+
+      const userOrTeamQuebrasCount = monthQuebrasFiltered.filter(q => {
+        if (!userClean) return true;
+        const actor = String(q.colaborador || q.colaboradorQuebrou || q.responsavel || q.fiscal || q.operador || '')
+          .normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
+        return !actor || actor.includes(userClean) || userClean.includes(actor);
+      }).length || monthQuebrasFiltered.length;
+
+      let computedMonthWqi: number | null = null;
+      if (monthOpsTotal > 0 || monthQuebrasFiltered.length > 0) {
+        const opsPool = [...allMonthRepack, ...allMonthDespejo];
+        const opsWithin = opsPool.filter(o => {
+          const res = String((o as any).resultado || (o as any).status || '').toUpperCase();
+          return res.includes('META BATIDA') || res.includes('DENTRO');
+        }).length;
+        const opsConformity = opsPool.length > 0 ? (opsWithin / opsPool.length) * 100 : (metaAll ? 100 : 90);
+        const avariaPenalty = Math.min(40, userOrTeamQuebrasCount * 1.5);
+        const rawScore = Math.max(0, Math.min(100, (opsConformity * 0.4) + ((100 - avariaPenalty) * 0.6)));
+        computedMonthWqi = Math.round(rawScore * 10) / 10;
+      }
+
       if (!cancelLoad) {
         setTodayRepackEntries(userRepackFiltered);
         setTodayDespejoEntries(userDespejoFiltered);
@@ -498,9 +560,12 @@ export default function AjudantePanel({ user, empresa, theme = 'dark' }: Ajudant
           repackRitmoCxHora: rCxHora,
           isGatilhoRepack10CxAtivo: rGatilho,
           totalDespejoMetaMins: dMetaMins,
-          totalDespejoRealMins: dRealMins,
+          totalDespejoRealMins: dMetaMins > 0 ? dRealMins : dRealMins,
           hasMissedDespejoMeta: dMissed,
-          overallMetaMet: metaAll
+          overallMetaMet: metaAll,
+          monthWqiPct: computedMonthWqi,
+          monthQuebrasCount: monthQuebrasFiltered.length,
+          monthOpsCount: monthOpsTotal
         });
         setIsDataLoading(false);
       }
@@ -516,7 +581,7 @@ export default function AjudantePanel({ user, empresa, theme = 'dark' }: Ajudant
     return () => {
       cancelLoad = true;
     };
-  }, [empresaData.repack, empresaData.despejo, todayISO, todayStr, user.nome, empresa?.id, syncVersion]);
+  }, [empresaData.repack, empresaData.despejo, empresaData.quebras, todayISO, todayStr, user.nome, empresa?.id, syncVersion]);
 
   // State for Operação Ajudante Improvement Suggestions
   const [sugestaoProcesso, setSugestaoProcesso] = useState('Repack');
@@ -876,19 +941,42 @@ export default function AjudantePanel({ user, empresa, theme = 'dark' }: Ajudant
             </div>
 
             <div className="shrink-0">
-              <span className="bg-emerald-100 dark:bg-emerald-500/20 text-emerald-800 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-500/40 font-extrabold text-[9px] sm:text-[10px] uppercase px-2 sm:px-2.5 py-1 rounded-full inline-flex items-center gap-1.5 whitespace-nowrap">
-                <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
-                META ATINGIDA
-              </span>
+              {monthWqiPct === null ? (
+                <span className="border border-slate-300 dark:border-slate-700 text-slate-500 dark:text-slate-400 font-bold text-[9px] sm:text-[10px] uppercase px-2 sm:px-2.5 py-1 rounded-full inline-flex items-center gap-1.5 whitespace-nowrap">
+                  <span className="w-1.5 h-1.5 rounded-full bg-slate-400"></span>
+                  SEM APONTAMENTOS
+                </span>
+              ) : monthWqiPct >= 95.0 ? (
+                <span className="bg-emerald-100 dark:bg-emerald-500/20 text-emerald-800 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-500/40 font-extrabold text-[9px] sm:text-[10px] uppercase px-2 sm:px-2.5 py-1 rounded-full inline-flex items-center gap-1.5 whitespace-nowrap">
+                  <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
+                  META ATINGIDA
+                </span>
+              ) : (
+                <span className="bg-rose-50 dark:bg-rose-500/10 text-rose-700 dark:text-rose-400 border border-rose-300 dark:border-rose-500/30 font-extrabold text-[9px] sm:text-[10px] uppercase px-2 sm:px-2.5 py-1 rounded-full inline-flex items-center gap-1.5 whitespace-nowrap">
+                  <span className="w-2 h-2 rounded-full bg-rose-500"></span>
+                  ABAIXO DA META
+                </span>
+              )}
             </div>
           </div>
 
           <div className="flex items-baseline justify-end my-1">
-            <span className="text-2xl font-black text-emerald-600 dark:text-emerald-400">98.2%</span>
+            <span className={`text-2xl font-black ${
+              monthWqiPct === null
+                ? 'text-slate-400 dark:text-slate-500'
+                : monthWqiPct >= 95.0
+                ? 'text-emerald-600 dark:text-emerald-400'
+                : 'text-rose-600 dark:text-rose-400'
+            }`}>
+              {monthWqiPct === null ? '--' : `${monthWqiPct.toFixed(1)}%`}
+            </span>
           </div>
 
-          <div className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">
+          <div className="text-[11px] text-slate-500 dark:text-slate-400 font-medium flex items-center justify-between gap-2">
             <span>Meta do Mês: ≥ 95.0%</span>
+            <span className="text-[10px] font-bold">
+              {monthQuebrasCount} quebras · {monthOpsCount} apont.
+            </span>
           </div>
         </div>
       </div>

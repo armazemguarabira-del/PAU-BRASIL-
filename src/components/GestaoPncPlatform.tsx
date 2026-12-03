@@ -116,6 +116,15 @@ export const GestaoPncPlatform: React.FC<GestaoPncPlatformProps> = ({
   const [sortField, setSortField] = useState<keyof PncRecord>('data_do_bloqueio');
   const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('desc');
 
+  // Confirmação não-bloqueante (evita bloqueio do window.confirm em iFrames)
+  const [pncConfirmModal, setPncConfirmModal] = useState<{
+    title: string;
+    message: string;
+    confirmLabel?: string;
+    tone?: 'danger' | 'warning';
+    onConfirm: () => void;
+  } | null>(null);
+
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Opções de filtro extraídas dinamicamente da base ativa
@@ -363,22 +372,28 @@ export const GestaoPncPlatform: React.FC<GestaoPncPlatformProps> = ({
 
   const handleDirectDespejo = (n_bloqueio: string, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
-    if (window.confirm(`Confirma o encaminhamento do Bloqueio Nº ${n_bloqueio} para DESPEJO imediato (>30 dias no PNC)?`)) {
-      const res = encaminharParaDespejo(n_bloqueio, empresaId);
-      if (res.success) {
-        setRecords(res.records);
-        if (selectedRecord && selectedRecord.n_bloqueio === n_bloqueio) {
-          setSelectedRecord(prev => prev ? {
-            ...prev,
-            status: 'DESPEJO',
-            a_o: 'ENCAMINHADO PARA DESPEJO (>30 DIAS PNC)',
-            data_da_libera_o: new Date().toISOString().substring(0, 10),
-            data_saida: new Date().toISOString().substring(0, 10)
-          } : null);
+    setPncConfirmModal({
+      title: 'Encaminhar para Despejo Imediato',
+      message: `Confirma o encaminhamento do Bloqueio Nº ${n_bloqueio} para DESPEJO imediato (>30 dias no PNC)?`,
+      confirmLabel: 'Confirmar Despejo',
+      tone: 'danger',
+      onConfirm: () => {
+        const res = encaminharParaDespejo(n_bloqueio, empresaId);
+        if (res.success) {
+          setRecords(res.records);
+          if (selectedRecord && selectedRecord.n_bloqueio === n_bloqueio) {
+            setSelectedRecord(prev => prev ? {
+              ...prev,
+              status: 'DESPEJO',
+              a_o: 'ENCAMINHADO PARA DESPEJO (>30 DIAS PNC)',
+              data_da_libera_o: new Date().toISOString().substring(0, 10),
+              data_saida: new Date().toISOString().substring(0, 10)
+            } : null);
+          }
+          showToast(`Item Nº ${n_bloqueio} encaminhado para DESPEJO com sucesso!`, 'alert');
         }
-        showToast(`Item Nº ${n_bloqueio} encaminhado para DESPEJO com sucesso!`, 'alert');
       }
-    }
+    });
   };
 
   // Manipulação de seleção múltipla para exclusão
@@ -405,53 +420,65 @@ export const GestaoPncPlatform: React.FC<GestaoPncPlatformProps> = ({
 
   const handleDeleteSingle = (n_bloqueio: string, desc: string, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
-    if (window.confirm(`Tem certeza que deseja excluir o item ${n_bloqueio} (${desc}) do PNC? Esta ação removerá o registro da base.`)) {
-      try {
-        const updatedList = deletePncRecord(n_bloqueio, empresaId);
-        setRecords(updatedList);
-        setSelectedBloqueios(prev => {
-          const next = new Set(prev);
-          next.delete(n_bloqueio);
-          return next;
-        });
-        if (selectedRecord && selectedRecord.n_bloqueio === n_bloqueio) {
-          setSelectedRecord(null);
+    setPncConfirmModal({
+      title: 'Excluir Item do PNC',
+      message: `Tem certeza que deseja excluir o item ${n_bloqueio} (${desc}) do PNC? Esta ação removerá o registro da base.`,
+      confirmLabel: 'Excluir Registro',
+      tone: 'danger',
+      onConfirm: () => {
+        try {
+          const updatedList = deletePncRecord(n_bloqueio, empresaId);
+          setRecords(updatedList);
+          setSelectedBloqueios(prev => {
+            const next = new Set(prev);
+            next.delete(n_bloqueio);
+            return next;
+          });
+          if (selectedRecord && selectedRecord.n_bloqueio === n_bloqueio) {
+            setSelectedRecord(null);
+          }
+          if (editingNfTarget && editingNfTarget.n_bloqueio === n_bloqueio) {
+            setEditingNfTarget(null);
+          }
+          if (editingTreatmentTarget && editingTreatmentTarget.n_bloqueio === n_bloqueio) {
+            setEditingTreatmentTarget(null);
+          }
+          showToast(`Item ${n_bloqueio} excluído com sucesso!`, 'success');
+        } catch (err: any) {
+          showToast(`Erro ao excluir item: ${err?.message || 'Falha'}`, 'alert');
         }
-        if (editingNfTarget && editingNfTarget.n_bloqueio === n_bloqueio) {
-          setEditingNfTarget(null);
-        }
-        if (editingTreatmentTarget && editingTreatmentTarget.n_bloqueio === n_bloqueio) {
-          setEditingTreatmentTarget(null);
-        }
-        showToast(`Item ${n_bloqueio} excluído com sucesso!`, 'success');
-      } catch (err: any) {
-        showToast(`Erro ao excluir item: ${err?.message || 'Falha'}`, 'alert');
       }
-    }
+    });
   };
 
   const handleDeleteSelected = () => {
     if (selectedBloqueios.size === 0) return;
     const count = selectedBloqueios.size;
-    if (window.confirm(`Tem certeza que deseja excluir os ${count} itens selecionados do PNC? Esta ação removerá os registros da base.`)) {
-      try {
-        const updatedList = deletePncRecordsBulk(Array.from(selectedBloqueios), empresaId);
-        setRecords(updatedList);
-        if (selectedRecord && selectedBloqueios.has(selectedRecord.n_bloqueio)) {
-          setSelectedRecord(null);
+    setPncConfirmModal({
+      title: 'Excluir Itens Selecionados',
+      message: `Tem certeza que deseja excluir os ${count} itens selecionados do PNC? Esta ação removerá os registros da base.`,
+      confirmLabel: `Excluir ${count} Itens`,
+      tone: 'danger',
+      onConfirm: () => {
+        try {
+          const updatedList = deletePncRecordsBulk(Array.from(selectedBloqueios), empresaId);
+          setRecords(updatedList);
+          if (selectedRecord && selectedBloqueios.has(selectedRecord.n_bloqueio)) {
+            setSelectedRecord(null);
+          }
+          if (editingNfTarget && selectedBloqueios.has(editingNfTarget.n_bloqueio)) {
+            setEditingNfTarget(null);
+          }
+          if (editingTreatmentTarget && selectedBloqueios.has(editingTreatmentTarget.n_bloqueio)) {
+            setEditingTreatmentTarget(null);
+          }
+          setSelectedBloqueios(new Set());
+          showToast(`${count} itens foram excluídos com sucesso da base PNC!`, 'success');
+        } catch (err: any) {
+          showToast(`Erro ao excluir itens em lote: ${err?.message || 'Falha'}`, 'alert');
         }
-        if (editingNfTarget && selectedBloqueios.has(editingNfTarget.n_bloqueio)) {
-          setEditingNfTarget(null);
-        }
-        if (editingTreatmentTarget && selectedBloqueios.has(editingTreatmentTarget.n_bloqueio)) {
-          setEditingTreatmentTarget(null);
-        }
-        setSelectedBloqueios(new Set());
-        showToast(`${count} itens foram excluídos com sucesso da base PNC!`, 'success');
-      } catch (err: any) {
-        showToast(`Erro ao excluir itens em lote: ${err?.message || 'Falha'}`, 'alert');
       }
-    }
+    });
   };
 
   // Contagem de filtros ativos
@@ -533,11 +560,18 @@ export const GestaoPncPlatform: React.FC<GestaoPncPlatformProps> = ({
   };
 
   const handleResetToOfficial = () => {
-    if (window.confirm('Deseja restaurar a base oficial de PNC do arquivo JSON padrão?')) {
-      const reset = resetPncToOfficial(empresaId);
-      setRecords(reset);
-      setFilters(INITIAL_FILTERS);
-    }
+    setPncConfirmModal({
+      title: 'Restaurar Base Oficial de PNC',
+      message: 'Deseja restaurar a base oficial de PNC do arquivo JSON padrão?',
+      confirmLabel: 'Restaurar Base',
+      tone: 'warning',
+      onConfirm: () => {
+        const reset = resetPncToOfficial(empresaId);
+        setRecords(reset);
+        setFilters(INITIAL_FILTERS);
+        showToast('Base oficial de PNC restaurada.', 'success');
+      }
+    });
   };
 
   const handleToggleSupplier = (supplier: string) => {
@@ -2576,6 +2610,51 @@ export const GestaoPncPlatform: React.FC<GestaoPncPlatformProps> = ({
                 </div>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL DE CONFIRMAÇÃO NÃO-BLOQUEANTE */}
+      {pncConfirmModal && (
+        <div className="fixed inset-0 z-[70] bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-[#151b23] border border-slate-200 dark:border-[#222d3a] rounded-2xl max-w-md w-full shadow-2xl p-6 flex flex-col gap-4">
+            <div className="flex items-start gap-3">
+              <div className={`p-2.5 rounded-xl shrink-0 ${
+                pncConfirmModal.tone === 'danger' ? 'bg-rose-500/15 text-rose-500' : 'bg-amber-500/15 text-amber-500'
+              }`}>
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div className="flex-1 min-w-0">
+                <h4 className="text-sm font-black uppercase text-slate-900 dark:text-white tracking-wider">
+                  {pncConfirmModal.title}
+                </h4>
+                <p className="text-xs text-slate-600 dark:text-slate-300 mt-1.5 leading-relaxed">
+                  {pncConfirmModal.message}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-200 dark:border-[#222d3a]">
+              <button
+                type="button"
+                onClick={() => setPncConfirmModal(null)}
+                className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const fn = pncConfirmModal.onConfirm;
+                  setPncConfirmModal(null);
+                  fn();
+                }}
+                className={`px-4 py-2 rounded-xl text-xs font-black uppercase tracking-wider text-white shadow-xs cursor-pointer ${
+                  pncConfirmModal.tone === 'danger' ? 'bg-rose-600 hover:bg-rose-500' : 'bg-amber-600 hover:bg-amber-500'
+                }`}
+              >
+                {pncConfirmModal.confirmLabel || 'Confirmar'}
+              </button>
+            </div>
           </div>
         </div>
       )}

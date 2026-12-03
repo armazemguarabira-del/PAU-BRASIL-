@@ -307,33 +307,31 @@ export default function DespejoPanel({ user, empresa, shiftStarted, onRequireShi
       _criadoEm: today.toISOString()
     };
 
-    try {
-      const added = await DespejoRepository.create(newRow, companyId);
-      const generatedId = added?._docId || added?.id || `despejo_manual_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-      
-      const fullCreatedRow: DespejoRow = {
-        ...newRow,
-        _docId: generatedId,
-        id: generatedId
-      };
+    const generatedId = `despejo_manual_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+    const fullCreatedRow: DespejoRow = {
+      ...newRow,
+      _docId: generatedId,
+      id: generatedId
+    };
 
+    try {
       // 1. Atualiza imediatamente o estado local da tabela
       setDespejoRows(prev => [fullCreatedRow, ...prev.filter(r => r.id !== generatedId && r._docId !== generatedId)]);
 
-      // 2. Persiste em despejo_manual_entries_ e despejo_rows_ para descarregar no dashboard em tempo real
+      // 2. Persiste em despejo_manual_entries_ para descarregar no dashboard em tempo real
       try {
         const savedManual = localStorage.getItem(`despejo_manual_entries_${companyId}`);
         const manualList: DespejoRow[] = savedManual ? JSON.parse(savedManual) : [];
         const updatedManual = [fullCreatedRow, ...manualList.filter(m => (m.id || m._docId) !== generatedId)];
         localStorage.setItem(`despejo_manual_entries_${companyId}`, JSON.stringify(updatedManual));
-      } catch (e) {}
+      } catch (_) {}
 
       // 3. Notifica todos os módulos, abas e o DespejoDashboard em tempo real
       window.dispatchEvent(new CustomEvent('despejo-updated', { detail: { record: fullCreatedRow, companyId } }));
       window.dispatchEvent(new CustomEvent('despejo-db-updated', { detail: { record: fullCreatedRow, companyId } }));
       window.dispatchEvent(new CustomEvent('empresa-data-reload', { detail: { collection: 'despejo' } }));
       window.dispatchEvent(new CustomEvent('despejo_tasks_updated', { detail: { companyId } }));
-      window.dispatchEvent(new CustomEvent('storage'));
+      window.dispatchEvent(new Event('storage'));
 
       // Se esse registro veio de uma tarefa ativa, conclui a tarefa
       if (activeTask) {
@@ -350,8 +348,11 @@ export default function DespejoPanel({ user, empresa, shiftStarted, onRequireShi
       setActiveTab('hist');
       setDraftRestored(false);
       localStorage.removeItem(draftKey);
-    } catch (e) {
-      alert('Erro ao registrar despejo: ' + e);
+
+      // 4. Sincronização não-bloqueante em background
+      DespejoRepository.create(fullCreatedRow, companyId, generatedId).catch(err => {
+        console.warn('[DespejoPanel] Sincronização em background:', err);
+      });
     } finally {
       setRegistering(false);
     }

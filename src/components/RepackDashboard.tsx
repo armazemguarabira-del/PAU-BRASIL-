@@ -127,110 +127,6 @@ const formatSecToHMSHelper = (tot: number): string => {
   return [h, m, s].map(v => v < 10 ? '0' + v : v).join(':');
 };
 
-// Seed highly polished starting data for realistic analytics when no data is registered
-const generateSeedRepackRows = (empresaId: string): RepackRow[] => {
-  const list: RepackRow[] = [];
-  const operators = ['Ozenildo Silva', 'Matheus Barbosa', 'Paulo Pereira', 'Cleiton Souza'];
-  const packKeys = Object.keys(EMBALAGENS_CONFIG);
-  
-  // Create entries for the last 12 days to ensure charts are beautifully populated
-  for (let i = 11; i >= 0; i--) {
-    const dateObj = new Date();
-    dateObj.setDate(dateObj.getDate() - i);
-    const dateISO = dateObj.toISOString().split('T')[0];
-    const dateBr = dateObj.toLocaleDateString('pt-BR');
-    
-    // 2-3 entries per day
-    const entriesCount = i === 0 ? 1 : Math.floor(Math.random() * 2) + 2;
-    
-    for (let j = 0; j < entriesCount; j++) {
-      const op = operators[(i + j) % operators.length];
-      const emb = packKeys[(i * 3 + j) % packKeys.length];
-      const config = EMBALAGENS_CONFIG[emb] || { metaSec: 240 };
-      
-      const qty = Math.floor(Math.random() * 11) + 12; // 12 to 22 boxes
-      const expectedTotalSec = config.metaSec * qty;
-      
-      // efficiency between 90% and 122%
-      const efficiency = 0.90 + Math.random() * 0.32;
-      const actualTotalSec = Math.round(expectedTotalSec / efficiency);
-      
-      const startHour = 8 + j * 3;
-      const startMin = Math.floor(Math.random() * 60);
-      const startStr = `${startHour.toString().padStart(2, '0')}:${startMin.toString().padStart(2, '0')}`;
-      
-      const endHour = startHour + Math.floor(actualTotalSec / 3600);
-      const endMin = startMin + Math.floor((actualTotalSec % 3600) / 60);
-      const finalMin = endMin % 60;
-      const finalHour = endHour + Math.floor(endMin / 60);
-      const endStr = `${finalHour.toString().padStart(2, '0')}:${finalMin.toString().padStart(2, '0')}`;
-      
-      const durH = Math.floor(actualTotalSec / 3600);
-      const durM = Math.floor((actualTotalSec % 3600) / 60);
-      const durS = actualTotalSec % 60;
-      const durStr = `${durH.toString().padStart(2, '0')}:${durM.toString().padStart(2, '0')}:${durS.toString().padStart(2, '0')}`;
-      
-      const isWithinMeta = actualTotalSec <= expectedTotalSec;
-      
-      list.push({
-        _docId: `seed-${i}-${j}`,
-        empresaId: empresaId,
-        data: dateBr,
-        dataISO: dateISO,
-        embalagem: emb,
-        quantidade: qty,
-        inicio: startStr,
-        fim: endStr,
-        duracao: durStr,
-        meta: formatSecToHMSHelper(expectedTotalSec),
-        resultado: isWithinMeta ? 'Dentro da Meta' : 'Fora da Meta',
-        operador: op,
-        _criadoEm: dateObj.toISOString()
-      });
-    }
-  }
-  
-  return list.sort((a, b) => b.dataISO.localeCompare(a.dataISO) || b.inicio.localeCompare(a.inicio));
-};
-
-const generateSeedActionPlans = (empresaId: string): RepackActionPlan[] => {
-  return [
-    {
-      _docId: 'seed-ap-1',
-      empresaId: empresaId,
-      descricao: 'Treinamento prático de reembalagem rápida para Lata 350ml visando reduzir tempo médio de 04:30 para 04:00.',
-      causaRaiz4M: 'Mão de Obra',
-      responsavel: 'Matheus Barbosa',
-      prazo: '15/07/2026',
-      status: 'Em Andamento',
-      dataCriacaoISO: new Date(Date.now() - 3 * 24 * 3600 * 1000).toISOString().split('T')[0],
-      _criadoEm: new Date(Date.now() - 3 * 24 * 3600 * 1000).toISOString()
-    },
-    {
-      _docId: 'seed-ap-2',
-      empresaId: empresaId,
-      descricao: 'Substituição das caixas organizadoras danificadas na bancada de reembalagem do corredor 4.',
-      causaRaiz4M: 'Material',
-      responsavel: 'Ozenildo Silva',
-      prazo: '10/07/2026',
-      status: 'Pendente',
-      dataCriacaoISO: new Date(Date.now() - 5 * 24 * 3600 * 1000).toISOString().split('T')[0],
-      _criadoEm: new Date(Date.now() - 5 * 24 * 3600 * 1000).toISOString()
-    },
-    {
-      _docId: 'seed-ap-3',
-      empresaId: empresaId,
-      descricao: 'Padronização do checklist de inspeção de paletes retrabalhados de PET 2L (Procedimento VPO 14).',
-      causaRaiz4M: 'Método',
-      responsavel: 'Paulo Pereira',
-      prazo: '05/07/2026',
-      status: 'Concluído',
-      dataCriacaoISO: new Date(Date.now() - 8 * 24 * 3600 * 1000).toISOString().split('T')[0],
-      _criadoEm: new Date(Date.now() - 8 * 24 * 3600 * 1000).toISOString()
-    }
-  ];
-};
-
 // Colors scheme matching the platform design templates
 const COLORS = {
   bg: '#07090d',      // var(--ink)
@@ -675,41 +571,6 @@ export default function RepackDashboard({ user, empresa, onBack, theme = 'light'
     setActualActionPlans(plans);
   }, [empresaData.repackActionPlans]);
 
-  // A3 Board helpers and fallback seed
-  const fallbackSeedBoard = useMemo<RepackA3Board>(() => {
-    return {
-      _docId: 'seed-board-1',
-      empresaId: empresa?.id || 'demo',
-      titulo: 'Redução do Tempo de Repack de Lata 350ml - Guarabira',
-      dataCriacaoISO: new Date().toISOString().split('T')[0],
-      problemaDesc: 'O tempo médio de reembalagem da Lata 350ml está em 04:30 minutos, o que excede a nossa meta operacional estabelecida pelo VPO de 04:00 minutos por caixa, causando gargalos no fluxo de expedição.',
-      problemaImpacto: 'Atrasos recorrentes no carregamento das rotas de distribuição urbana de Guarabira, gerando horas extras para os conferentes e insatisfação no cliente final devido à perda do horário de recebimento.',
-      problemaCausa: '1. Desorganização do layout de insumos (caixas novas a 5 metros de distância).\n2. Operadores não treinados no novo padrão de dobra das divisórias (Procedimento SOP-04).\n3. Falta de suporte adequado para posicionamento do rolo de fita plástica.',
-      problemaEvidencias: 'Relatório de produtividade do BI do Repack mostrando eficiência de 88% na média semanal da Lata 350ml e 4 ocorrências de atraso de saída de rota registradas em Junho.',
-      recursos: '1. Cavalete portátil para suporte de fita adesiva (custo estimado R$120).\n2. 2 horas de liberação dos operadores para reciclagem de SOP.',
-      comentarios: 'Acompanhamento diário no Matinal de 5 minutos. Equipe engajada na solução. Ozenildo dando suporte.',
-      concluidas: '1. Criação do cavalete de fita portátil por manutenção preventiva.\n2. Treinamento prático em bancada da SOP-04 para todos os operadores do turno.',
-      aprendizados: 'O layout de posicionamento de insumos impacta em até 15% no tempo de ciclo. Pequenas melhorias ergonômicas eliminam movimentos desnecessários.',
-      padronizacao: 'Inclusão do novo layout de bancada padrão no Checklist de 5S semanal e atualização da folha de instrução de trabalho (LPP) na bancada 1.',
-      resultadosDesc: 'Redução significativa do tempo de ciclo após as ações corretivas. A meta de 04:00 foi atingida e estabilizada.',
-      impactoNegocio: 'Eliminação de 100% das reclamações de atraso de carregamento e redução de horas extras operacionais em cerca de R$1.800/mês.',
-      proximosPassos: 'Replicar o mesmo layout de bancada e o suporte de fita para as demais linhas de PET e Vidro no próximo ciclo de PDCA.',
-      dataRevisao: '2026-07-20',
-      actions: [
-        { acao: 'Fabricar suporte portátil para rolo de fita plástica', responsavel: 'Ozenildo Silva', prazo: '10/07/2026', status: 'Concluído', pct: 100 },
-        { acao: 'Treinar operadores no padrão de dobra SOP-04', responsavel: 'Matheus Barbosa', prazo: '12/07/2026', status: 'Concluído', pct: 100 },
-        { acao: 'Reorganizar layout da bancada (aproximar caixas)', responsavel: 'Paulo Pereira', prazo: '08/07/2026', status: 'Concluído', pct: 100 },
-        { acao: 'Realizar cronometragem de validação do tempo de ciclo', responsavel: 'Matheus Barbosa', prazo: '15/07/2026', status: 'Em Andamento', pct: 60 },
-        { acao: 'Padronizar o novo checklist de 5S na rotina', responsavel: 'Paulo Pereira', prazo: '20/07/2026', status: 'Pendente', pct: 0 }
-      ],
-      indicadores: [
-        { indicador: 'Tempo ciclo Lata 350ml', antes: '04:30', depois: '03:55', variacao: '-13.0%' },
-        { indicador: 'Eficiência do Repack', antes: '88%', depois: '102%', variacao: '+15.9%' },
-        { indicador: 'Atrasos de Rota por Repack', antes: '4', depois: '0', variacao: '-100.0%' }
-      ]
-    };
-  }, [empresa?.id]);
-
   const getEmptyBoard = (empresaId: string, titulo: string): Omit<RepackA3Board, '_docId'> => ({
     empresaId,
     dashboard: 'repack',
@@ -752,15 +613,11 @@ export default function RepackDashboard({ user, empresa, onBack, theme = 'light'
   // Handle active A3 board selection
   useEffect(() => {
     if (activeSubTab === 'boarda3') {
-      if (!activeBoard) {
-        if (boards.length > 0) {
-          setActiveBoard(boards[0]);
-        } else {
-          setActiveBoard(fallbackSeedBoard);
-        }
+      if (!activeBoard && boards.length > 0) {
+        setActiveBoard(boards[0]);
       }
     }
-  }, [activeSubTab, boards, activeBoard, fallbackSeedBoard]);
+  }, [activeSubTab, boards, activeBoard]);
 
   const distinctOperadores = useMemo(() => {
     const ops = new Set<string>();
@@ -1294,24 +1151,15 @@ export default function RepackDashboard({ user, empresa, onBack, theme = 'light'
     };
   }, [filteredRows, activeStartDate, activeEndDate]);
 
-  // Ranking Embalagens
+  // Ranking Embalagens (100% dados reais)
   const chartRankingEmbalagens = useMemo(() => {
     const map: Record<string, number> = {};
     filteredRows.forEach(r => { map[r.embalagem] = (map[r.embalagem] || 0) + (Number(r.quantidade) || 0); });
     const sorted = Object.entries(map).map(([name, value]) => ({ name, value })).sort((a, b) => b.value - a.value);
-    if (sorted.length === 0) {
-      return [
-        { name: 'PET 500ml', value: 148 },
-        { name: 'Lata 250ml', value: 124 },
-        { name: 'PET 2L', value: 86 },
-        { name: 'Lata 473ml', value: 62 },
-        { name: '300 OW', value: 36 }
-      ];
-    }
     return sorted.slice(0, 5);
   }, [filteredRows]);
 
-  // Comparativo Meta x Real (caixas)
+  // Comparativo Meta x Real (minutos reais)
   const chartComparativoMetaReal = useMemo(() => {
     const map: Record<string, { meta: number; real: number }> = {};
     filteredRows.forEach(r => {
@@ -1325,78 +1173,28 @@ export default function RepackDashboard({ user, empresa, onBack, theme = 'light'
       Meta: Math.round(v.meta / 60),
       Real: Math.round(v.real / 60)
     }));
-    if (result.length === 0) {
-      return [
-        { name: 'Lata 250', Meta: 100, Real: 85 },
-        { name: 'PET 500ml', Meta: 100, Real: 120 }
-      ];
-    }
     return result.slice(0, 4);
-  }, [filteredRows]);
+  }, [filteredRows, embalagensConfig]);
 
-  // Heatmap static mock / real matrix with produced quantities
+  // Heatmap 100% baseado nos registros reais filtrados (sem células simuladas)
   const heatmapData = useMemo(() => {
-    const baseMap: Record<string, Record<string, { level: 'green' | 'yellow' | 'red'; qty: number; he: number }>> = {
-      '08h': {
-        SEG: { level: 'green', qty: 185, he: 25.0 },
-        TER: { level: 'green', qty: 192, he: 25.9 },
-        QUA: { level: 'green', qty: 178, he: 24.0 },
-        QUI: { level: 'green', qty: 205, he: 27.7 },
-        SEX: { level: 'yellow', qty: 110, he: 14.8 }
-      },
-      '09h': {
-        SEG: { level: 'green', qty: 190, he: 25.6 },
-        TER: { level: 'green', qty: 180, he: 24.3 },
-        QUA: { level: 'yellow', qty: 115, he: 15.5 },
-        QUI: { level: 'green', qty: 195, he: 26.3 },
-        SEX: { level: 'red', qty: 45, he: 6.1 }
-      },
-      '10h': {
-        SEG: { level: 'green', qty: 175, he: 23.6 },
-        TER: { level: 'green', qty: 188, he: 25.4 },
-        QUA: { level: 'green', qty: 165, he: 22.3 },
-        QUI: { level: 'green', qty: 170, he: 23.0 },
-        SEX: { level: 'red', qty: 38, he: 5.1 }
-      },
-      '11h': {
-        SEG: { level: 'red', qty: 42, he: 5.7 },
-        TER: { level: 'yellow', qty: 105, he: 14.2 },
-        QUA: { level: 'yellow', qty: 98, he: 13.2 },
-        QUI: { level: 'yellow', qty: 112, he: 15.1 },
-        SEX: { level: 'yellow', qty: 95, he: 12.8 }
-      },
-      '12h': {
-        SEG: { level: 'yellow', qty: 100, he: 13.5 },
-        TER: { level: 'yellow', qty: 108, he: 14.6 },
-        QUA: { level: 'yellow', qty: 115, he: 15.5 },
-        QUI: { level: 'green', qty: 160, he: 21.6 },
-        SEX: { level: 'red', qty: 35, he: 4.7 }
-      }
-    };
-
-    if (filteredRows.length === 0) {
-      return baseMap;
-    }
-
     const dayMapKeys = ['DOM', 'SEG', 'TER', 'QUA', 'QUI', 'SEX', 'SAB'];
-    const realAcc: Record<string, Record<string, number>> = {};
     const hourKeys = ['08h', '09h', '10h', '11h', '12h'];
+    const realAcc: Record<string, Record<string, number>> = {};
 
     hourKeys.forEach(h => {
       realAcc[h] = { SEG: 0, TER: 0, QUA: 0, QUI: 0, SEX: 0 };
     });
 
-    let hasRealHits = false;
-
     filteredRows.forEach(r => {
       let dObj: Date | null = null;
-      if (r.data) {
+      if (r.dataISO) {
+        dObj = new Date(r.dataISO + 'T00:00:00');
+      } else if (r.data) {
         const parts = r.data.split('/');
         if (parts.length === 3) {
           dObj = new Date(Number(parts[2]), Number(parts[1]) - 1, Number(parts[0]));
         }
-      } else if (r.dataISO) {
-        dObj = new Date(r.dataISO);
       }
 
       if (!dObj || isNaN(dObj.getTime())) return;
@@ -1404,16 +1202,16 @@ export default function RepackDashboard({ user, empresa, onBack, theme = 'light'
       if (!['SEG', 'TER', 'QUA', 'QUI', 'SEX'].includes(dayStr)) return;
 
       let hourNum = -1;
-      if (r.hora) {
-        const hParts = r.hora.split(':');
-        hourNum = parseInt(hParts[0], 10);
+      const startTime = r.hora || r.inicio;
+      if (startTime && String(startTime).includes(':')) {
+        hourNum = parseInt(String(startTime).split(':')[0], 10);
       } else {
         hourNum = dObj.getHours();
       }
 
-      if (hourNum < 0) return;
+      if (isNaN(hourNum) || hourNum < 0) return;
 
-      let hourKey = '';
+      let hourKey = '08h';
       if (hourNum <= 8) hourKey = '08h';
       else if (hourNum === 9) hourKey = '09h';
       else if (hourNum === 10) hourKey = '10h';
@@ -1422,26 +1220,17 @@ export default function RepackDashboard({ user, empresa, onBack, theme = 'light'
 
       if (realAcc[hourKey] && dayStr in realAcc[hourKey]) {
         realAcc[hourKey][dayStr] += (Number(r.quantidade) || 0);
-        hasRealHits = true;
       }
     });
 
-    if (!hasRealHits) {
-      return baseMap;
-    }
-
-    const result: typeof baseMap = {};
+    const result: Record<string, Record<string, { level: 'green' | 'yellow' | 'red'; qty: number; he: number }>> = {};
     hourKeys.forEach(h => {
       result[h] = {};
       ['SEG', 'TER', 'QUA', 'QUI', 'SEX'].forEach(d => {
         const sum = realAcc[h][d];
-        if (sum > 0) {
-          const level: 'green' | 'yellow' | 'red' = sum >= 140 ? 'green' : sum >= 70 ? 'yellow' : 'red';
-          const he = Math.round((sum * 0.135) * 10) / 10;
-          result[h][d] = { level, qty: sum, he };
-        } else {
-          result[h][d] = baseMap[h][d];
-        }
+        const level: 'green' | 'yellow' | 'red' = sum === 0 ? 'green' : sum >= 140 ? 'green' : sum >= 70 ? 'yellow' : 'red';
+        const he = Math.round((sum * 0.135) * 10) / 10;
+        result[h][d] = { level, qty: sum, he };
       });
     });
 
@@ -1504,14 +1293,9 @@ export default function RepackDashboard({ user, empresa, onBack, theme = 'light'
       });
 
       if (rowsInWeek.length === 0) {
-        // Se a semana não tiver dados específicos, gera uma variação realista ao redor da eficiência média
-        const hash = week.name.charCodeAt(1) * 7;
-        const variance = (hash % 11) - 5; // -5% a +5% de variação
-        const base = eficienciaMedia > 0 ? eficienciaMedia : 100;
-        const value = Math.max(70, Math.min(150, Math.round(base + variance)));
         return {
           name: week.name,
-          Eficiencia: value
+          Eficiencia: 0
         };
       }
 
@@ -1892,17 +1676,7 @@ export default function RepackDashboard({ user, empresa, onBack, theme = 'light'
         empresaId: companyId
       };
       
-      if (activeBoard._docId === 'seed-board-1') {
-        const { _docId, ...cleanPayload } = payload;
-        const created = await repackA3BoardsRepo.create({
-          ...cleanPayload,
-          _criadoEm: new Date().toISOString()
-        } as any, companyId);
-        setActiveBoard({
-          ...activeBoard,
-          _docId: created._docId || created.id
-        });
-      } else if (activeBoard._docId) {
+      if (activeBoard._docId) {
         const { _docId, ...saveData } = activeBoard;
         await repackA3BoardsRepo.update(_docId, saveData as any, companyId);
       } else {
@@ -1950,11 +1724,6 @@ export default function RepackDashboard({ user, empresa, onBack, theme = 'light'
 
   const handleDeleteBoard = async () => {
     if (!activeBoard) return;
-    if (activeBoard._docId === 'seed-board-1') {
-      setActiveBoard(null);
-      return;
-    }
-    
     const confirmDelete = window.confirm(`Deseja realmente excluir o quadro "${activeBoard.titulo}"? Esta operação é irreversível.`);
     if (!confirmDelete) return;
     
@@ -3119,18 +2888,15 @@ export default function RepackDashboard({ user, empresa, onBack, theme = 'light'
               </label>
               <div className="flex items-center gap-2 w-full sm:w-auto">
                 <select
-                  value={activeBoard._docId || 'seed-board-1'}
+                  value={activeBoard._docId || ''}
                   onChange={(e) => {
                     const selected = boards.find(b => b._docId === e.target.value);
                     if (selected) {
                       setActiveBoard(selected);
-                    } else if (e.target.value === 'seed-board-1') {
-                      setActiveBoard(fallbackSeedBoard);
                     }
                   }}
                   className="bg-[#f8fafc] border border-gray-200 text-[#032b5e] font-sans font-bold text-xs rounded-xl px-3 py-2 focus:border-[#032b5e] outline-none min-w-[200px] max-w-full"
                 >
-                  <option value="seed-board-1">💡 Exemplo: {fallbackSeedBoard.titulo}</option>
                   {boards.map((b, bIdx) => (
                     <option key={`repack-board-opt-${b._docId || bIdx}-${bIdx}`} value={b._docId}>
                       📋 {b.titulo}

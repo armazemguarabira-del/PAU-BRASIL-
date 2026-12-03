@@ -51,7 +51,7 @@ import { CadastrosLembretesManager } from './CadastrosLembretesManager';
 import { autoAssignRoleFromCargo, getDefaultModulesForCargo } from '../utils/permissions';
 import { PaginationControls } from './common/PaginationControls';
 import { validateProductRegistration, validateProductCatalogList } from '../utils/productValidation';
-import { PRODUCT_CATALOG_DETAILS, recalculatePosicaoPalletItem, resolvePalletAndLastro, saveCustomSkuOverride, getProductMeta } from '../utils/productCatalogData';
+import { PRODUCT_CATALOG_DETAILS, recalculatePosicaoPalletItem, resolvePalletAndLastro, saveCustomSkuOverride, getProductMeta, lookupProductByCode } from '../utils/productCatalogData';
 import { getPosicaoPallet021101Itens, savePosicaoPallet021101Itens } from '../utils/estoqueStorage';
 
 interface CadastrosPanelProps {
@@ -296,6 +296,7 @@ export default function CadastrosPanel({
   const [acessoStatusFilter, setAcessoStatusFilter] = useState('TODOS');
   const [savingAcesso, setSavingAcesso] = useState<string | null>(null);
   const [matrixColab, setMatrixColab] = useState<ColaboradorMaster | null>(null);
+  const [roleOverrides, setRoleOverrides] = useState<Record<string, { cargo: string; papel: string; modulosPermitidos: string[] }>>({});
 
   // Consolidated master list combining Firestore, LocalStorage and Official Base
   const allColaboradores = useMemo(() => {
@@ -342,11 +343,32 @@ export default function CadastrosPanel({
     // Add Firestore entries (highest priority)
     firestoreList.forEach(c => {
       const key = String(c.matricula || c.nome || '').trim().toUpperCase();
-      if (key) map.set(key, c);
+      if (key) {
+        const prev = map.get(key);
+        map.set(key, {
+          ...(prev || {}),
+          ...c,
+          cargo: c.cargo || prev?.cargo || '',
+          senha: (c as any).senha || (prev as any)?.senha
+        });
+      }
+    });
+
+    // Apply optimistic role overrides so select never flickers back during sync
+    Object.entries(roleOverrides).forEach(([matKey, override]) => {
+      const existing = map.get(matKey);
+      if (existing) {
+        map.set(matKey, {
+          ...existing,
+          cargo: override.cargo,
+          papel: override.papel,
+          modulosPermitidos: override.modulosPermitidos
+        } as ColaboradorMaster);
+      }
     });
 
     return Array.from(map.values());
-  }, [empresaData.colaboradores, empresaId, localVersion]);
+  }, [empresaData.colaboradores, empresaId, localVersion, roleOverrides]);
 
   // Modal Login State
   const [showLoginModal, setShowLoginModal] = useState(false);
@@ -362,7 +384,7 @@ export default function CadastrosPanel({
   const openCreateLoginModal = (colab?: ColaboradorMaster) => {
     if (colab) {
       setEditingLoginColab(colab);
-      const roleType = autoAssignRoleFromCargo(colab.cargo);
+      const roleType = autoAssignRoleFromCargo(colab.cargo || (colab as any).papel);
       const tipoLabel = roleType === 'admin' ? 'Administrativo' :
                         roleType === 'conferente' ? 'Conferente' :
                         roleType === 'empilhador' ? 'Operador de Empilhadeira' : 'Ajudante';
@@ -401,7 +423,14 @@ export default function CadastrosPanel({
       'Operador de Empilhadeira': 'Operador de Empilhadeira',
       'Ajudante': 'Ajudante de Armazém'
     };
+    const papelMap: Record<string, string> = {
+      'Administrativo': 'admin',
+      'Conferente': 'conferente',
+      'Operador de Empilhadeira': 'empilhador',
+      'Ajudante': 'ajudante'
+    };
     const newCargo = cargoMap[loginForm.tipoAcesso] || 'Ajudante de Armazém';
+    const newPapel = papelMap[loginForm.tipoAcesso] || 'ajudante';
     const defaultMods = getDefaultModulesForCargo(newCargo);
 
     let updatedColab: ColaboradorMaster;
@@ -411,40 +440,69 @@ export default function CadastrosPanel({
         ...colabTarget,
         matricula: mat,
         cargo: newCargo,
+        papel: newPapel,
         senha: loginForm.senha.trim() || 'Ambev10',
         ativo: loginForm.ativo,
         modulosPermitidos: defaultMods,
         primeiroAcesso: false
-      };
+      } as ColaboradorMaster;
     } else {
       updatedColab = {
         matricula: mat,
         nome: `Colaborador ${mat}`,
         cargo: newCargo,
+        papel: newPapel,
         turno: 'Turno 1',
         senha: loginForm.senha.trim() || 'Ambev10',
         ativo: loginForm.ativo,
         modulosPermitidos: defaultMods,
         primeiroAcesso: false
-      };
+      } as ColaboradorMaster;
     }
 
+    setRoleOverrides(prev => ({
+      ...prev,
+      [mat]: { cargo: newCargo, papel: newPapel, modulosPermitidos: defaultMods }
+    }));
+
     try {
-      if (updatedColab._docId && !updatedColab._docId.startsWith('local_') && !updatedColab._docId.startsWith('official_')) {
+      const matchingFirestoreDocs = (empresaData.colaboradores || []).filter(
+        col => String(col.matricula || '').trim().toUpperCase() === mat &&
+               col._docId &&
+               !col._docId.startsWith('local_') &&
+               !col._docId.startsWith('official_')
+      );
+
+      if (matchingFirestoreDocs.length > 0) {
+        for (const docItem of matchingFirestoreDocs) {
+          await ColaboradoresRepository.update(docItem._docId!, {
+            matricula: updatedColab.matricula,
+            cargo: updatedColab.cargo,
+            papel: newPapel,
+            senha: updatedColab.senha,
+            ativo: updatedColab.ativo,
+            modulosPermitidos: defaultMods,
+            primeiroAcesso: false
+          } as any, empresaId);
+        }
+        updatedColab._docId = matchingFirestoreDocs[matchingFirestoreDocs.length - 1]._docId;
+      } else if (updatedColab._docId && !updatedColab._docId.startsWith('local_') && !updatedColab._docId.startsWith('official_')) {
         await ColaboradoresRepository.update(updatedColab._docId, {
           matricula: updatedColab.matricula,
           cargo: updatedColab.cargo,
+          papel: newPapel,
           senha: updatedColab.senha,
           ativo: updatedColab.ativo,
           modulosPermitidos: defaultMods,
           primeiroAcesso: false
-        }, empresaId);
-      } else if (!updatedColab._docId || updatedColab._docId.startsWith('official_')) {
+        } as any, empresaId);
+      } else {
         const docRef = await ColaboradoresRepository.create({
           empresaId,
           matricula: updatedColab.matricula,
           nome: updatedColab.nome,
           cargo: updatedColab.cargo,
+          papel: newPapel,
           turno: updatedColab.turno || 'Turno 1',
           senha: updatedColab.senha,
           ativo: updatedColab.ativo,
@@ -503,7 +561,7 @@ export default function CadastrosPanel({
         c.nome.toLowerCase().includes(q) ||
         (c.cargo && c.cargo.toLowerCase().includes(q));
 
-      const roleType = autoAssignRoleFromCargo(c.cargo);
+      const roleType = autoAssignRoleFromCargo(c.cargo || (c as any).papel);
       const matchesRole = acessoRoleFilter === 'TODOS' ||
         (acessoRoleFilter === 'admin' && roleType === 'admin') ||
         (acessoRoleFilter === 'conferente' && roleType === 'conferente') ||
@@ -549,26 +607,84 @@ export default function CadastrosPanel({
       'Operador de Empilhadeira': 'Operador de Empilhadeira',
       'Ajudante': 'Ajudante de Armazém'
     };
+    const papelMap: Record<string, string> = {
+      'Administrativo': 'admin',
+      'Conferente': 'conferente',
+      'Operador de Empilhadeira': 'empilhador',
+      'Ajudante': 'ajudante'
+    };
     const newCargo = cargoMap[newTipoAcesso] || 'Ajudante de Armazém';
+    const newPapel = papelMap[newTipoAcesso] || 'ajudante';
     const defaultMods = getDefaultModulesForCargo(newCargo);
+    const matKey = String(c.matricula || '').trim().toUpperCase();
 
-    const updated = { ...c, cargo: newCargo, modulosPermitidos: defaultMods };
+    const updated: ColaboradorMaster & { papel?: string } = {
+      ...c,
+      cargo: newCargo,
+      papel: newPapel,
+      modulosPermitidos: defaultMods
+    };
 
-    if (c._docId && !c._docId.startsWith('local_') && !c._docId.startsWith('official_')) {
-      try {
-        await ColaboradoresRepository.update(c._docId, { cargo: newCargo, modulosPermitidos: defaultMods }, empresaId);
-      } catch (e) {
-        console.warn('Repository update error:', e);
-      }
+    // Atualização otimista imediata na UI antes mesmo da resposta do Firestore
+    if (matKey) {
+      setRoleOverrides(prev => ({
+        ...prev,
+        [matKey]: { cargo: newCargo, papel: newPapel, modulosPermitidos: defaultMods }
+      }));
     }
 
     const key = `colaboradores_${empresaId}`;
     const map = new Map<string, ColaboradorMaster>();
     allColaboradores.forEach(col => map.set(col.matricula.trim().toUpperCase(), col));
-    map.set(c.matricula.trim().toUpperCase(), updated);
+    map.set(matKey, updated);
     localStorage.setItem(key, JSON.stringify(Array.from(map.values())));
-
+    localStorage.setItem(`colaboradores_custom_base_${empresaId}`, 'true');
     setLocalVersion(v => v + 1);
+
+    try {
+      const matchingFirestoreDocs = (empresaData.colaboradores || []).filter(
+        col => String(col.matricula || '').trim().toUpperCase() === matKey &&
+               col._docId &&
+               !col._docId.startsWith('local_') &&
+               !col._docId.startsWith('official_')
+      );
+
+      if (matchingFirestoreDocs.length > 0) {
+        for (const docItem of matchingFirestoreDocs) {
+          await ColaboradoresRepository.update(docItem._docId!, {
+            cargo: newCargo,
+            papel: newPapel,
+            modulosPermitidos: defaultMods
+          } as any, empresaId);
+        }
+      } else if (c._docId && !c._docId.startsWith('local_') && !c._docId.startsWith('official_')) {
+        await ColaboradoresRepository.update(c._docId, {
+          cargo: newCargo,
+          papel: newPapel,
+          modulosPermitidos: defaultMods
+        } as any, empresaId);
+      } else {
+        const docRef = await ColaboradoresRepository.create({
+          empresaId,
+          matricula: matKey || c.matricula,
+          nome: c.nome,
+          cargo: newCargo,
+          papel: newPapel,
+          turno: c.turno || 'Turno 1',
+          senha: (c as any).senha || 'Ambev10',
+          ativo: c.ativo !== false,
+          modulosPermitidos: defaultMods,
+          primeiroAcesso: false,
+          _criadoEm: new Date().toISOString()
+        } as any, empresaId);
+        updated._docId = docRef._docId || docRef.id;
+        map.set(matKey, updated);
+        localStorage.setItem(key, JSON.stringify(Array.from(map.values())));
+        setLocalVersion(v => v + 1);
+      }
+    } catch (e) {
+      console.warn('Repository update error:', e);
+    }
   };
 
   // Seed default product catalogue if collection is empty and base NOT explicitly cleared by user
@@ -1250,22 +1366,34 @@ export default function CadastrosPanel({
 
     setSavingColab(true);
     try {
-      const payload: Omit<ColaboradorMaster, '_docId'> = {
+      const payload: Omit<ColaboradorMaster, '_docId'> & { papel?: string } = {
         empresaId,
         matricula: colabForm.matricula.trim().toUpperCase(),
         nome: colabForm.nome.trim(),
         cpf: colabForm.cpf ? colabForm.cpf.replace(/\D/g, '') : '',
         cargo: colabForm.cargo.trim(),
+        papel: autoAssignRoleFromCargo(colabForm.cargo.trim()),
         turno: colabForm.turno.trim(),
         _criadoEm: new Date().toISOString()
       };
 
+      const matKey = payload.matricula;
+      const matchingFirestoreDocs = (empresaData.colaboradores || []).filter(
+        col => String(col.matricula || '').trim().toUpperCase() === matKey &&
+               col._docId &&
+               !col._docId.startsWith('local_') &&
+               !col._docId.startsWith('official_')
+      );
+
       let savedDocId = editingColab?._docId;
 
-      if (editingColab && editingColab._docId) {
-        if (!editingColab._docId.startsWith('local_')) {
-          await ColaboradoresRepository.update(editingColab._docId, payload as any, empresaId);
+      if (matchingFirestoreDocs.length > 0) {
+        for (const docItem of matchingFirestoreDocs) {
+          await ColaboradoresRepository.update(docItem._docId!, payload as any, empresaId);
         }
+        savedDocId = matchingFirestoreDocs[matchingFirestoreDocs.length - 1]._docId;
+      } else if (editingColab && editingColab._docId && !editingColab._docId.startsWith('local_') && !editingColab._docId.startsWith('official_')) {
+        await ColaboradoresRepository.update(editingColab._docId, payload as any, empresaId);
       } else {
         try {
           const docRef = await ColaboradoresRepository.create(payload as any, empresaId);
@@ -1291,6 +1419,13 @@ export default function CadastrosPanel({
       mapLocal.set(payload.matricula, { _docId: savedDocId, ...payload });
 
       localStorage.setItem(key, JSON.stringify(Array.from(mapLocal.values())));
+
+      setRoleOverrides(prev => {
+        if (!prev[payload.matricula]) return prev;
+        const next = { ...prev };
+        delete next[payload.matricula];
+        return next;
+      });
 
       // Clear deletion filter if previously deleted
       const updatedDeleted = deletedMatriculas.filter(
@@ -2780,7 +2915,7 @@ export default function CadastrosPanel({
                     </tr>
                   ) : (
                     pagedColaboradores.map((c, idx) => {
-                      const roleType = autoAssignRoleFromCargo(c.cargo);
+                      const roleType = autoAssignRoleFromCargo(c.cargo || (c as any).papel);
                       const isSelected = selectedColabMatriculas.includes(c.matricula);
 
                       return (
@@ -3023,7 +3158,7 @@ export default function CadastrosPanel({
             <div className="bg-[#111a30] border border-purple-500/30 p-4 rounded-xl space-y-1 bg-purple-950/10">
               <span className="text-[10px] font-bold text-purple-300 uppercase tracking-wider block">Acesso Admin</span>
               <span className="text-2xl font-black font-mono text-purple-300">
-                {allColaboradores.filter(c => autoAssignRoleFromCargo(c.cargo) === 'admin').length}
+                {allColaboradores.filter(c => autoAssignRoleFromCargo(c.cargo || (c as any).papel) === 'admin').length}
               </span>
             </div>
           </div>
@@ -3113,7 +3248,7 @@ export default function CadastrosPanel({
                     </tr>
                   ) : (
                     filteredLogins.map((c, idx) => {
-                      const roleType = autoAssignRoleFromCargo(c.cargo);
+                      const roleType = autoAssignRoleFromCargo(c.cargo || (c as any).papel);
                       const isAtivo = c.ativo !== false;
                       const senhaExibida = (c as any).senha || 'Ambev10';
 
@@ -3243,7 +3378,7 @@ export default function CadastrosPanel({
                     onChange={(e) => {
                       const mat = e.target.value;
                       const c = allColaboradores.find(col => col.matricula === mat);
-                      const roleType = c ? autoAssignRoleFromCargo(c.cargo) : 'ajudante';
+                      const roleType = c ? autoAssignRoleFromCargo(c.cargo || (c as any).papel) : 'ajudante';
                       const tipoLabel = roleType === 'admin' ? 'Administrativo' :
                                         roleType === 'conferente' ? 'Conferente' :
                                         roleType === 'empilhador' ? 'Operador de Empilhadeira' : 'Ajudante';
@@ -3386,7 +3521,26 @@ export default function CadastrosPanel({
                   <input
                     type="text"
                     value={prodForm.codigo}
-                    onChange={(e) => setProdForm({ ...prodForm, codigo: e.target.value })}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      const match = !editingProduto ? lookupProductByCode(val, empresaId) : null;
+                      setProdForm((prev) => ({
+                        ...prev,
+                        codigo: val,
+                        ...(match
+                          ? {
+                              descricao: match.descricao,
+                              fator: match.fator || prev.fator,
+                              fatorPallet: match.caixasPallet || prev.fatorPallet,
+                              lastro: match.lastro || prev.lastro,
+                              camadas: match.camadas || prev.camadas,
+                              valor: match.preco || prev.valor,
+                              fatorHecto: match.fatorHecto || prev.fatorHecto,
+                              grupo: match.grupo || prev.grupo
+                            }
+                          : {})
+                      }));
+                    }}
                     placeholder="Ex: 982"
                     className="w-full bg-[#0b1222] border border-slate-800 rounded-xl p-2.5 text-white focus:outline-none focus:border-emerald-500 font-mono"
                   />

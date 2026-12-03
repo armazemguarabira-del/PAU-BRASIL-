@@ -48,7 +48,6 @@ import {
 } from '../utils/hybridJsonDatabase';
 import { isRealtimePermitido } from '../utils/realtimeClassification';
 import { monitoringService } from './monitoringService';
-import { sanitizeData } from '../security/JsonSecuritySanitizer';
 
 export interface QueryFilter<T = any> {
   field: keyof T | string;
@@ -574,6 +573,26 @@ export class DatabaseRouter {
     }
   }
 
+  private stripUndefined<V>(input: V): V {
+    if (input === null || input === undefined) return input;
+    if (Array.isArray(input)) {
+      return input.map(item => this.stripUndefined(item)) as unknown as V;
+    }
+    if (typeof input === 'object') {
+      if (input instanceof Date || typeof (input as any).toDate === 'function' || '_methodName' in (input as any)) {
+        return input;
+      }
+      const clean: Record<string, any> = {};
+      for (const [k, v] of Object.entries(input as Record<string, any>)) {
+        if (v !== undefined) {
+          clean[k] = this.stripUndefined(v);
+        }
+      }
+      return clean as V;
+    }
+    return input;
+  }
+
   /**
    * Cria novo documento: Salva no Firestore e espelha no JSON/Cache local
    */
@@ -583,13 +602,13 @@ export class DatabaseRouter {
     empresaId = 'demo',
     customDocId?: string
   ): Promise<T> {
-    const sanitizedData = sanitizeData(data);
+    const cleanData = this.stripUndefined(data);
     const targetEmpresaId = (!empresaId || empresaId === 'emp_dono') ? 'demo' : empresaId;
     const payload = {
-      ...sanitizedData,
-      empresaId: (sanitizedData as any).empresaId || targetEmpresaId,
+      ...cleanData,
+      empresaId: (cleanData as any).empresaId || targetEmpresaId,
       atualizadoEm: serverTimestamp(),
-      criadoEm: (sanitizedData as any).criadoEm || new Date().toISOString()
+      criadoEm: (cleanData as any).criadoEm || new Date().toISOString()
     };
 
     let docId = customDocId || (data as any).id || (data as any)._docId;
@@ -609,19 +628,21 @@ export class DatabaseRouter {
       atualizadoEm: new Date().toISOString()
     } as unknown as T;
 
-    // 1. Persiste no Firestore diretamente no banco de dados
-    try {
-      const docRef = doc(db, collectionName, strDocId);
-      await setDoc(docRef, { ...payload, id: strDocId, _docId: strDocId }, { merge: true });
-    } catch (e) {
-      console.warn(`[DatabaseRouter] Persistência em background em ${collectionName}:`, e);
-    }
-
-    // 2. Atualiza imediatamente o JSON Database e invalida cache (resposta instantânea)
+    // 1. Atualiza imediatamente o JSON Database e invalida cache (resposta instantânea)
     try {
       await upsertJsonRecord(targetEmpresaId, collectionName, createdRecord as any);
       await invalidateHybridCache(`col:${targetEmpresaId}:${collectionName}`);
     } catch (_) {}
+
+    // 2. Persiste no Firestore em background (não bloqueia UI se offline/bloqueado)
+    try {
+      const docRef = doc(db, collectionName, strDocId);
+      setDoc(docRef, { ...payload, id: strDocId, _docId: strDocId }, { merge: true }).catch((e) => {
+        console.warn(`[DatabaseRouter] Persistência em background em ${collectionName}:`, e);
+      });
+    } catch (e) {
+      console.warn(`[DatabaseRouter] Persistência em background em ${collectionName}:`, e);
+    }
 
     // 3. Se for repack, sincroniza também com a API de banco do servidor
     if (collectionName === 'repack' && typeof window !== 'undefined') {
@@ -650,16 +671,16 @@ export class DatabaseRouter {
     const strDocId = String(docId);
     const targetEmpresaId = (!empresaId || empresaId === 'emp_dono') ? 'demo' : empresaId;
 
-    const sanitizedData = sanitizeData(partialData);
+    const cleanData = this.stripUndefined(partialData);
     const payload = {
-      ...sanitizedData,
-      empresaId: (sanitizedData as any).empresaId || targetEmpresaId,
+      ...cleanData,
+      empresaId: (cleanData as any).empresaId || targetEmpresaId,
       atualizadoEm: serverTimestamp()
     };
 
     // Atualiza imediatamente o JSON Database e invalida cache (resposta instantânea)
     await upsertJsonRecord(targetEmpresaId, collectionName, {
-      ...sanitizedData,
+      ...cleanData,
       id: docId,
       _docId: docId,
       atualizadoEm: new Date().toISOString()
@@ -737,9 +758,21 @@ export class DatabaseRouter {
   ): Promise<void> {
     if (!items || items.length === 0) return;
 
-    const sanitizedItems = sanitizeData(items);
+    const sanitizedItems = this.stripUndefined(items);
 
-    // Particionamento em chunks de 450 para respeitar o limite de 500 do Firestore
+    // 1. Atualiza imediatamente tabela JSON e invalida cache local
+    try {
+      const current = await getJsonTable<T>(empresaId, collectionName);
+      const map = new Map<string, T>();
+      current.forEach(c => map.set(String(c.id || c._docId)!, c));
+      sanitizedItems.forEach(i => map.set(String(i.id || i._docId)!, i));
+      await saveJsonTable(empresaId, collectionName, Array.from(map.values()));
+      await invalidateHybridCache(`col:${empresaId}:${collectionName}`);
+    } catch (e) {
+      console.warn(`[DatabaseRouter] Erro ao atualizar tabela local para ${collectionName}:`, e);
+    }
+
+    // 2. Particionamento em chunks de 450 com sincronização Firestore não-bloqueante (timeout 1.5s)
     const CHUNK_SIZE = 450;
     for (let i = 0; i < sanitizedItems.length; i += CHUNK_SIZE) {
       const chunk = sanitizedItems.slice(i, i + CHUNK_SIZE);
@@ -756,22 +789,13 @@ export class DatabaseRouter {
             }, { merge: true });
           }
         }
-        await batch.commit();
+        await Promise.race([
+          batch.commit(),
+          new Promise(resolve => setTimeout(resolve, 1500))
+        ]);
       } catch (e) {
         console.warn(`[DatabaseRouter] Erro no batch Firestore (chunk ${i / CHUNK_SIZE + 1}) para ${collectionName}:`, e);
       }
-    }
-
-    // Atualiza tabela JSON e invalida cache
-    try {
-      const current = await getJsonTable<T>(empresaId, collectionName);
-      const map = new Map<string, T>();
-      current.forEach(c => map.set(String(c.id || c._docId)!, c));
-      sanitizedItems.forEach(i => map.set(String(i.id || i._docId)!, i));
-      await saveJsonTable(empresaId, collectionName, Array.from(map.values()));
-      await invalidateHybridCache(`col:${empresaId}:${collectionName}`);
-    } catch (e) {
-      console.warn(`[DatabaseRouter] Erro ao atualizar tabela local para ${collectionName}:`, e);
     }
   }
 

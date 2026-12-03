@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { ShelfItem, PncItem, getProductConversionData, saveShelfItem, savePncItem, enrichPncItem } from '../utils/pncManager';
+import React, { useState, useEffect, useRef } from 'react';
+import { ShelfItem, PncItem, getProductConversionData, saveShelfItem, importShelfItemsBulk, savePncItem, enrichPncItem } from '../utils/pncManager';
 import { PRODUCTS } from '../planosData';
 import { PRODUCT_MASTER_DATA } from '../data/productMasterData';
 import { 
@@ -52,16 +52,50 @@ export const NewShelfItemModal: React.FC<NewShelfItemModalProps> = ({
   // Auto-calculated fields
   const [fatorHectoPorUnidade, setFatorHectoPorUnidade] = useState<number>(0.0035);
   const [precoUnitario, setPrecoUnitario] = useState<number>(2.50);
+  const [formError, setFormError] = useState<string>('');
+  const manualDescEditedRef = useRef<boolean>(false);
 
-  // Recalcular dados quando o SKU muda
+  // Limpa formulário sempre que o modal abre
   useEffect(() => {
-    if (codigo) {
-      const conv = getProductConversionData(codigo, descricao);
-      setDescricao(conv.descricao);
-      setFatorHectoPorUnidade(conv.fatorHectoPorUnidade);
-      setPrecoUnitario(conv.precoUnitario);
+    if (isOpen) {
+      const freshToday = new Date().toISOString().substring(0, 10);
+      setData(freshToday);
+      setValidade(freshToday);
+      setCodigo('');
+      setDescricao('');
+      setQuantidadeUnidades('');
+      setLote('');
+      setStatusDespejo('Pendente');
+      setObservacoes('');
+      setFatorHectoPorUnidade(0.0035);
+      setPrecoUnitario(2.50);
+      setFormError('');
+      manualDescEditedRef.current = false;
     }
-  }, [codigo]);
+  }, [isOpen]);
+
+  // Recalcular dados automaticamente quando o SKU muda (sem passar descrição placeholder "Produto 1")
+  useEffect(() => {
+    if (!isOpen) return;
+    const codClean = codigo.trim();
+    if (!codClean) {
+      if (!manualDescEditedRef.current) {
+        setDescricao('');
+      }
+      return;
+    }
+
+    const conv = getProductConversionData(codClean, undefined, empresaId);
+    const currentIsPlaceholder = /^(produto|sku)\s+[a-z0-9_-]+$/i.test(descricao.trim());
+    if (conv.encontradoNoCadastro) {
+      manualDescEditedRef.current = false;
+      setDescricao(conv.descricao);
+    } else if (!manualDescEditedRef.current || currentIsPlaceholder || !descricao.trim()) {
+      setDescricao(conv.descricao);
+    }
+    setFatorHectoPorUnidade(conv.fatorHectoPorUnidade);
+    setPrecoUnitario(conv.precoUnitario);
+  }, [codigo, isOpen, empresaId]);
 
   if (!isOpen) return null;
 
@@ -71,15 +105,22 @@ export const NewShelfItemModal: React.FC<NewShelfItemModalProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!codigo || qtdNum <= 0) {
-      alert('Por favor, informe o SKU e a quantidade em unidades.');
+    if (!codigo.trim() || qtdNum <= 0) {
+      setFormError('Por favor, informe o código SKU e a quantidade em unidades.');
       return;
     }
+    setFormError('');
+
+    const conv = getProductConversionData(codigo.trim(), descricao, empresaId);
+    const finalDesc =
+      descricao.trim() && !/^(produto|sku)\s+[a-z0-9_-]+$/i.test(descricao.trim())
+        ? descricao.trim()
+        : conv.descricao;
 
     const saved = saveShelfItem({
       data,
-      codigo,
-      descricao: descricao || `Produto ${codigo}`,
+      codigo: codigo.trim(),
+      descricao: finalDesc || `Produto ${codigo.trim()}`,
       quantidadeUnidades: qtdNum,
       codigoMotivo,
       departamento,
@@ -139,7 +180,15 @@ export const NewShelfItemModal: React.FC<NewShelfItemModalProps> = ({
                 list="shelf-products-list"
                 required
                 value={codigo}
-                onChange={(e) => setCodigo(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setCodigo(val);
+                  setFormError('');
+                  if (!val.trim()) {
+                    manualDescEditedRef.current = false;
+                    setDescricao('');
+                  }
+                }}
                 placeholder="Ex: 4293, 19321, 29580, 2008..."
                 className="w-full px-3.5 py-2 rounded-xl text-xs bg-slate-50 dark:bg-[#0d1117] border border-slate-200 dark:border-[#222d3a] text-slate-900 dark:text-white font-mono focus:ring-2 focus:ring-red-500 outline-hidden"
               />
@@ -175,8 +224,12 @@ export const NewShelfItemModal: React.FC<NewShelfItemModalProps> = ({
               <input
                 type="text"
                 value={descricao}
-                onChange={(e) => setDescricao(e.target.value)}
-                placeholder="Descrição completa do produto"
+                onChange={(e) => {
+                  const v = e.target.value;
+                  manualDescEditedRef.current = v.trim().length > 0;
+                  setDescricao(v);
+                }}
+                placeholder="Descrição completa do produto (preenchimento automático pelo SKU)"
                 className="w-full px-3.5 py-2 rounded-xl text-xs bg-slate-50 dark:bg-[#0d1117] border border-slate-200 dark:border-[#222d3a] text-slate-900 dark:text-white focus:ring-2 focus:ring-red-500 outline-hidden"
               />
             </div>
@@ -304,6 +357,13 @@ export const NewShelfItemModal: React.FC<NewShelfItemModalProps> = ({
             />
           </div>
 
+          {formError && (
+            <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-rose-600 dark:text-rose-400 text-xs font-medium flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <span>{formError}</span>
+            </div>
+          )}
+
           <div className="pt-3 border-t border-slate-200 dark:border-[#222d3a] flex items-center justify-end gap-2">
             <button
               type="button"
@@ -345,6 +405,14 @@ export const ImportShelfBulkModal: React.FC<ImportShelfBulkModalProps> = ({
   const [pasteText, setPasteText] = useState<string>('');
   const [parsedItems, setParsedItems] = useState<Partial<ShelfItem>[]>([]);
   const [errorMsg, setErrorMsg] = useState<string>('');
+
+  useEffect(() => {
+    if (isOpen) {
+      setPasteText('');
+      setParsedItems([]);
+      setErrorMsg('');
+    }
+  }, [isOpen]);
 
   const sampleFormat = `18/01/2026\t4293\tPEPSI BLACK PET 200ML SH C/12\t144\t533 ARMAZEM PRODUTO VENCIDO - ARMAZEM\t1.04\t149.74\t0.2880\n11/02/2026\t19321\tGUARANA ANTARCTICA ZERO PET 200ML SH C/12\t144\t533 ARMAZEM PRODUTO VENCIDO - ARMAZEM\t1.07\t154.14\t0.2880\n17/02/2026\t29580\tSTELLA ARTOIS PURE GOLD LONG NECK 330ML SP SH C/4\t14\t533 ARMAZEM PRODUTO VENCIDO - ARMAZEM\t4.46\t62.39\t0.0462\n21/02/2026\t2008\tANTARCTICA SUBZERO LATA 350ML SH C/12 NPAL\t12\t533 ARMAZEM PRODUTO VENCIDO - ARMAZEM\t2.25\t27.01\t0.0420\n22/02/2026\t2008\tANTARCTICA SUBZERO LATA 350ML SH C/12 NPAL\t4\t533 ARMAZEM PRODUTO VENCIDO - ARMAZEM\t2.25\t9.00\t0.0140`;
 
@@ -393,7 +461,7 @@ export const ImportShelfBulkModal: React.FC<ImportShelfBulkModalProps> = ({
 
         // Limpar números
         const qtdUn = Number(rawQtd.replace(/[^0-9]/g, '')) || 0;
-        const conv = getProductConversionData(rawCod, rawDesc);
+        const conv = getProductConversionData(rawCod, rawDesc, empresaId);
         
         const cleanPrice = rawPreco ? Number(rawPreco.replace('R$', '').replace(/\./g, '').replace(',', '.').trim()) : conv.precoUnitario;
         const cleanValor = rawValor ? Number(rawValor.replace('R$', '').replace(/\./g, '').replace(',', '.').trim()) : Number((qtdUn * cleanPrice).toFixed(2));
@@ -429,12 +497,9 @@ export const ImportShelfBulkModal: React.FC<ImportShelfBulkModalProps> = ({
 
   const handleImportAll = () => {
     if (parsedItems.length === 0) return;
-    
-    parsedItems.forEach(item => {
-      saveShelfItem(item, empresaId);
-    });
 
-    onSuccess(parsedItems.length);
+    const result = importShelfItemsBulk(parsedItems, empresaId);
+    onSuccess(result.importedCount);
     onClose();
   };
 
@@ -587,6 +652,14 @@ export const ImportPncBulkModal: React.FC<ImportPncBulkModalProps> = ({
   const [pasteText, setPasteText] = useState<string>('');
   const [parsedItems, setParsedItems] = useState<Partial<PncItem>[]>([]);
   const [errorMsg, setErrorMsg] = useState<string>('');
+
+  useEffect(() => {
+    if (isOpen) {
+      setPasteText('');
+      setParsedItems([]);
+      setErrorMsg('');
+    }
+  }, [isOpen]);
 
   const handleParse = () => {
     if (!pasteText.trim()) {

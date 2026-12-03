@@ -1,5 +1,4 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { syncSeptOctQuebras } from '../utils/septOctQuebrasSync';
 import { isCustomFirebaseConnected } from '../firebase';
 import { QuebrasRepository } from '../db';
 import { Usuario, Empresa, QuebraRow } from '../types';
@@ -13,7 +12,15 @@ import { triggerAutoAcaoCorretiva } from '../utils/simulacaoAcoesUtils';
 import { LISTA_COLABORADORES_OFICIAIS } from './RankingModule';
 import { safeSetLocalStorage } from '../utils/safeLocalStorage';
 import { PaginationControls } from './common/PaginationControls';
-import { buildOfficialQuebrasRows } from '../utils/retroactiveQuebrasParser';
+import {
+  getUnifiedQuebrasSync,
+  loadUnifiedQuebras,
+  saveManualQuebraRecord,
+  updateQuebraRecordInStore,
+  deleteQuebraRecordFromStore,
+  normalizeActorName,
+  extractQuebraDateISO
+} from '../utils/quebrasUnifiedStore';
 import { smartParseQuebrasText } from '../utils/quebrasImportParser';
 import { getProductMeta } from '../utils/productCatalogData';
 import { CustomDateExportModal, isDateWithinInterval } from './common/CustomDateExportModal';
@@ -404,9 +411,7 @@ export default function QuebrasPanel({ user, empresa, shiftStarted, onRequireShi
       safeSetLocalStorage(`local_quebras_${companyId}`, JSON.stringify(mergedCustom));
 
       // 3. Atualiza estado local do painel
-      const officialRows = buildOfficialQuebrasRows(companyId);
-      const combinedAll = [...mergedCustom, ...officialRows];
-      combinedAll.sort((a, b) => (b.dataISO || '').localeCompare(a.dataISO || ''));
+      const combinedAll = getUnifiedQuebrasSync({ empresaId: companyId, firestoreRows: rowsData });
       setQuebras(combinedAll);
 
       // 4. Dispara eventos globais para atualização reativa instantânea de todas as telas e painéis
@@ -554,87 +559,44 @@ export default function QuebrasPanel({ user, empresa, shiftStarted, onRequireShi
     }
   }, [draftKey]);
 
-  // Sync with empresaData (scoped to company)
+  // Sync with empresaData + unified store (scoped to company, zero reload loops)
   useEffect(() => {
     const companyId = empresa?.id || 'demo';
     let updateDebounceTimer: any = null;
     let cancelLoad = false;
 
-    const refreshQuebras = (isImmediate = false) => {
-      syncSeptOctQuebras(companyId).then(() => {
-        const doLoad = () => {
-          if (cancelLoad) return;
-          const officialRows = buildOfficialQuebrasRows(companyId);
-          const hasLiveDb = Array.isArray(empresaData.quebras) && empresaData.quebras.length > 0;
-          const baseRows: QuebraRow[] = hasLiveDb ? empresaData.quebras : officialRows;
-          const seenIds = new Set(baseRows.map(r => String(r.id || r._docId)));
-
-          const customRows: QuebraRow[] = [];
-          const seenKeys = new Set<string>();
-
-          baseRows.forEach(r => {
-            const key = `${r.dataISO || r.data || ''}_${r.codProduto || ''}_${(r.colaborador || r.colaboradorQuebrou || r.responsavel || '').toUpperCase()}_${(r.area || '').toUpperCase()}_${r.quantidade || 0}_${r.codQuebra || ''}_${(r.motivo || '').toUpperCase()}`;
-            seenKeys.add(key);
-          });
-
-          const addCustomIfNew = (item: QuebraRow) => {
-            if (!item) return;
-            const idStr = String(item.id || item._docId || '');
-            if (idStr && (seenIds.has(idStr) || idStr.startsWith('qb-retro-'))) return;
-            const itemKey = `${item.dataISO || item.data || ''}_${item.codProduto || ''}_${(item.colaborador || item.colaboradorQuebrou || item.responsavel || '').toUpperCase()}_${(item.area || '').toUpperCase()}_${item.quantidade || 0}_${item.codQuebra || ''}_${(item.motivo || '').toUpperCase()}`;
-            if (seenKeys.has(itemKey)) return;
-            seenKeys.add(itemKey);
-            customRows.push(item);
-          };
-
-          if (!hasLiveDb && empresaData.quebras && empresaData.quebras.length > 0) {
-            empresaData.quebras.forEach(addCustomIfNew);
-          }
-
-          const lsKeys = [
-            `custom_quebras_${companyId}`,
-            `quebras_${companyId}`,
-            `quebras_records_${companyId}`,
-            `local_quebras_${companyId}`
-          ];
-          lsKeys.forEach(k => {
-            const savedCustom = localStorage.getItem(k);
-            if (savedCustom) {
-              try {
-                const parsed = JSON.parse(savedCustom);
-                if (Array.isArray(parsed)) parsed.forEach(addCustomIfNew);
-              } catch (_) {}
-            }
-          });
-
-          const combined = customRows.length > 0 ? [...customRows, ...baseRows] : [...baseRows];
-          combined.sort((a, b) => (b.dataISO || '').localeCompare(a.dataISO || ''));
-          if (!cancelLoad) {
-            setQuebras(combined);
-            setIsDataLoading(false);
-          }
-        };
-
-        if (isImmediate) {
-          doLoad();
-        } else {
-          setIsDataLoading(true);
-          if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
-            (window as any).requestIdleCallback(() => doLoad(), { timeout: 150 });
-          } else {
-            setTimeout(doLoad, 16);
-          }
-        }
+    const refreshQuebras = async () => {
+      if (cancelLoad) return;
+      // Leitura síncrona imediata para exibir todos os registros salvos sem esperar rede
+      const syncRows = getUnifiedQuebrasSync({
+        empresaId: companyId,
+        firestoreRows: empresaData.quebras
       });
+      if (!cancelLoad) {
+        setQuebras(syncRows);
+        setIsDataLoading(false);
+      }
+
+      // Complementa assincronamente com IndexedDB + CSV Sept/Out em cache
+      try {
+        const fullRows = await loadUnifiedQuebras({
+          empresaId: companyId,
+          firestoreRows: empresaData.quebras
+        });
+        if (!cancelLoad) {
+          setQuebras(fullRows);
+          setIsDataLoading(false);
+        }
+      } catch (_) {}
     };
 
-    refreshQuebras(false);
+    refreshQuebras();
 
     const handleUpdated = () => {
       if (updateDebounceTimer) clearTimeout(updateDebounceTimer);
       updateDebounceTimer = setTimeout(() => {
-        refreshQuebras(true);
-      }, 150);
+        refreshQuebras();
+      }, 120);
     };
 
     window.addEventListener('quebras-db-updated', handleUpdated);
@@ -666,7 +628,17 @@ export default function QuebrasPanel({ user, empresa, shiftStarted, onRequireShi
       return;
     }
 
-    if (!selectedProd || !quantidade || Number(quantidade) <= 0 || !area || !turno || !motivoCod) {
+    let prodToUse = selectedProd;
+    if (!prodToUse && produtoBusca.trim()) {
+      const qText = produtoBusca.trim().toLowerCase();
+      const matched = PRODUCTS.find(p => String(p.codigo) === qText || p.descricao.toLowerCase().includes(qText));
+      if (matched) {
+        prodToUse = matched;
+        setSelectedProd(matched);
+      }
+    }
+
+    if (!prodToUse || !quantidade || Number(quantidade) <= 0 || !area || !turno || !motivoCod) {
       alert('Selecione o produto, digite uma quantidade válida e insira o motivo.');
       return;
     }
@@ -685,6 +657,8 @@ export default function QuebrasPanel({ user, empresa, shiftStarted, onRequireShi
     const chosenMotive = motivosDisponiveis.find(m => m.cod === motivoCod)?.motivo || String(motivoCod);
     const companyId = empresa?.id || 'demo';
     const genId = `qb-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
+    const actorName = user.nome || 'Fiscal';
+    const respColab = colaboradorQuebrou.trim();
 
     const newRow: QuebraRow & { empresaId: string; _criadoEm?: string } = {
       id: genId,
@@ -693,38 +667,37 @@ export default function QuebrasPanel({ user, empresa, shiftStarted, onRequireShi
       data: dataStr,
       dataISO,
       _criadoEm: today.toISOString(),
-      fiscal: user.nome || 'Fiscal',
-      codProduto: String(selectedProd.codigo),
-      descricao: selectedProd.descricao,
+      fiscal: actorName,
+      operador: actorName,
+      codProduto: String(prodToUse!.codigo),
+      descricao: prodToUse!.descricao,
       quantidade: Number(quantidade),
       area,
       turno,
       codQuebra: String(motivoCod),
       motivo: chosenMotive,
-      ...(isQuebraMovimentacao || colaboradorQuebrou ? { colaboradorQuebrou: colaboradorQuebrou.trim(), colaborador: colaboradorQuebrou.trim(), responsavel: colaboradorQuebrou.trim() } : {})
+      origem: 'AJUDANTE_OPERACAO',
+      recolhidoAjudante: true,
+      ...(isQuebraMovimentacao || respColab
+        ? {
+            colaboradorQuebrou: respColab,
+            colaborador: respColab || actorName,
+            responsavel: respColab || actorName
+          }
+        : {
+            colaborador: actorName,
+            responsavel: actorName
+          })
     };
 
     try {
-      await QuebrasRepository.create(newRow, companyId);
+      // 1. Persistência local instantânea (preserva todos os registros sem sobrescrever base)
+      saveManualQuebraRecord(newRow, companyId);
 
-      const customKey = `custom_quebras_${companyId}`;
-      const savedCustom = localStorage.getItem(customKey);
-      let existingCustom: QuebraRow[] = [];
-      if (savedCustom) {
-        try {
-          const parsed = JSON.parse(savedCustom);
-          if (Array.isArray(parsed)) existingCustom = parsed;
-        } catch (_) {}
-      }
+      // 2. Atualiza estado imediato
+      setQuebras(prev => [newRow, ...prev.filter(r => String(r.id || r._docId || '') !== genId)]);
 
-      const mergedCustom = [newRow, ...existingCustom];
-      safeSetLocalStorage(customKey, JSON.stringify(mergedCustom));
-      safeSetLocalStorage(`quebras_${companyId}`, JSON.stringify(mergedCustom));
-      safeSetLocalStorage(`quebras_records_${companyId}`, JSON.stringify(mergedCustom));
-      safeSetLocalStorage(`local_quebras_${companyId}`, JSON.stringify(mergedCustom));
-
-      setQuebras(prev => [newRow, ...prev]);
-
+      // 3. Notifica painéis e dashboards em tempo real
       window.dispatchEvent(new CustomEvent('quebras-db-updated', { detail: [newRow] }));
       window.dispatchEvent(new CustomEvent('quebras-updated', { detail: [newRow] }));
       window.dispatchEvent(new CustomEvent('pacote_prejuizo_updated'));
@@ -732,6 +705,7 @@ export default function QuebrasPanel({ user, empresa, shiftStarted, onRequireShi
       window.dispatchEvent(new CustomEvent('empresa-data-reload'));
       window.dispatchEvent(new Event('storage'));
 
+      // 4. Limpa formulário e libera botão instantaneamente
       setProdutoBusca('');
       setSelectedProd(null);
       setQuantidade('');
@@ -740,8 +714,11 @@ export default function QuebrasPanel({ user, empresa, shiftStarted, onRequireShi
       setDraftRestored(false);
       localStorage.removeItem(draftKey);
       setActiveTab('hist');
-    } catch(e) {
-      alert('Erro ao registrar quebra: ' + e);
+
+      // 5. Sincronização em background (não bloqueia UI se Firestore estiver offline/lento)
+      QuebrasRepository.create(newRow, companyId, genId).catch(err => {
+        console.warn('[QuebrasPanel] Sincronização em background:', err);
+      });
     } finally {
       setRegistering(false);
     }
@@ -764,25 +741,20 @@ export default function QuebrasPanel({ user, empresa, shiftStarted, onRequireShi
   const handleDelete = async (docId?: string) => {
     if (!docId) return;
     const companyId = empresa?.id || 'demo';
-    try {
-      await QuebrasRepository.delete(docId, companyId);
-    } catch (e) {
-      console.error(e);
-    } finally {
-      const remaining = quebras.filter(r => r._docId !== docId && (r as any).id !== docId);
-      setQuebras(remaining);
-      safeSetLocalStorage(`quebras_${companyId}`, JSON.stringify(remaining));
-      safeSetLocalStorage(`custom_quebras_${companyId}`, JSON.stringify(remaining));
-      safeSetLocalStorage(`quebras_records_${companyId}`, JSON.stringify(remaining));
-      safeSetLocalStorage(`local_quebras_${companyId}`, JSON.stringify(remaining));
 
-      window.dispatchEvent(new CustomEvent('quebras-db-updated'));
-      window.dispatchEvent(new CustomEvent('quebras-updated'));
-      window.dispatchEvent(new CustomEvent('pacote_prejuizo_updated'));
-      window.dispatchEvent(new CustomEvent('retroactive-data-updated'));
-      window.dispatchEvent(new CustomEvent('empresa-data-reload'));
-      window.dispatchEvent(new Event('storage'));
-    }
+    deleteQuebraRecordFromStore(docId, companyId);
+    setQuebras(prev => prev.filter(r => r._docId !== docId && (r as any).id !== docId));
+
+    window.dispatchEvent(new CustomEvent('quebras-db-updated'));
+    window.dispatchEvent(new CustomEvent('quebras-updated'));
+    window.dispatchEvent(new CustomEvent('pacote_prejuizo_updated'));
+    window.dispatchEvent(new CustomEvent('retroactive-data-updated'));
+    window.dispatchEvent(new CustomEvent('empresa-data-reload'));
+    window.dispatchEvent(new Event('storage'));
+
+    QuebrasRepository.delete(docId, companyId).catch(e => {
+      console.warn('[QuebrasPanel] Erro na exclusão em background:', e);
+    });
   };
 
   const handleStartEdit = (q: QuebraRow) => {
@@ -843,17 +815,13 @@ export default function QuebrasPanel({ user, empresa, shiftStarted, onRequireShi
     };
 
     try {
-      const idToUpdate = editingRow._docId || editingRow.id;
+      const idToUpdate = String(editingRow._docId || editingRow.id || '');
       if (idToUpdate) {
-        await QuebrasRepository.update(idToUpdate, updatedFields, companyId);
+        updateQuebraRecordInStore(idToUpdate, updatedFields, companyId);
       }
 
-      const nextQuebras = quebras.map(r => ((r._docId === idToUpdate || r.id === idToUpdate) ? { ...r, ...updatedFields } : r));
+      const nextQuebras = quebras.map(r => ((String(r._docId || '') === idToUpdate || String(r.id || '') === idToUpdate) ? { ...r, ...updatedFields } : r));
       setQuebras(nextQuebras);
-      safeSetLocalStorage(`quebras_${companyId}`, JSON.stringify(nextQuebras));
-      safeSetLocalStorage(`custom_quebras_${companyId}`, JSON.stringify(nextQuebras));
-      safeSetLocalStorage(`quebras_records_${companyId}`, JSON.stringify(nextQuebras));
-      safeSetLocalStorage(`local_quebras_${companyId}`, JSON.stringify(nextQuebras));
 
       window.dispatchEvent(new CustomEvent('quebras-db-updated', { detail: nextQuebras }));
       window.dispatchEvent(new CustomEvent('quebras-updated', { detail: nextQuebras }));
@@ -863,8 +831,12 @@ export default function QuebrasPanel({ user, empresa, shiftStarted, onRequireShi
       window.dispatchEvent(new Event('storage'));
 
       setEditingRow(null);
-    } catch (e) {
-      alert('Erro ao atualizar lançamento: ' + e);
+
+      if (idToUpdate) {
+        QuebrasRepository.update(idToUpdate, updatedFields, companyId).catch(err => {
+          console.warn('[QuebrasPanel] Erro na atualização em background:', err);
+        });
+      }
     } finally {
       setSavingEdit(false);
     }
@@ -875,8 +847,20 @@ export default function QuebrasPanel({ user, empresa, shiftStarted, onRequireShi
   }, [quebras, user]);
 
   const todayQuebras = useMemo(() => {
-    const today = new Date().toLocaleDateString('pt-BR');
-    return quebras.filter(r => r.data === today && (r.fiscal === user.nome || r.responsavel === user.nome || (r as any).fiscal === user.nome));
+    const now = new Date();
+    const todayISO = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const todayBR = now.toLocaleDateString('pt-BR');
+    const userNorm = normalizeActorName(user.nome);
+    return quebras.filter(r => {
+      const rowISO = extractQuebraDateISO(r);
+      const isToday = rowISO === todayISO || r.data === todayBR;
+      if (!isToday) return false;
+      if (!userNorm) return true;
+      const actors = [r.fiscal, r.responsavel, r.operador, r.colaborador, r.colaboradorQuebrou]
+        .map(a => normalizeActorName(a))
+        .filter(Boolean);
+      return actors.some(a => a === userNorm || a.includes(userNorm) || userNorm.includes(a));
+    });
   }, [quebras, user.nome]);
 
   const todayQuebrasStats = useMemo(() => {

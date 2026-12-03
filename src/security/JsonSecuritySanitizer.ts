@@ -49,6 +49,35 @@ export const BANNED_SENSITIVE_KEYS = [
   'remuneracao'
 ];
 
+// Tokens curtos/ambíguos que só devem bloquear quando aparecem como palavra/token isolado
+const EXACT_TOKEN_SENSITIVE_KEYS = new Set([
+  'rg',
+  'pin',
+  'salt',
+  'cert',
+  'hash'
+]);
+
+const SUBSTRING_SENSITIVE_KEYS = BANNED_SENSITIVE_KEYS.filter(
+  (k) => !EXACT_TOKEN_SENSITIVE_KEYS.has(k)
+);
+
+export function isSensitiveKey(key: string): boolean {
+  if (!key) return false;
+  const tokens = key
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+
+  if (tokens.some((token) => EXACT_TOKEN_SENSITIVE_KEYS.has(token))) {
+    return true;
+  }
+
+  const normalizedKey = key.toLowerCase().replace(/[^a-z0-9]/g, '');
+  return SUBSTRING_SENSITIVE_KEYS.some((banned) => normalizedKey.includes(banned));
+}
+
 export interface SecurityAuditResult {
   passed: boolean;
   totalKeysInspected: number;
@@ -80,10 +109,7 @@ export function sanitizeData<T>(input: T, strippedKeysCount = { count: 0 }): T {
     const sanitizedObj: Record<string, any> = {};
 
     for (const [key, value] of Object.entries(input)) {
-      const normalizedKey = key.toLowerCase().replace(/[^a-z0-9]/g, '');
-      const isSensitive = BANNED_SENSITIVE_KEYS.some(banned => normalizedKey.includes(banned));
-
-      if (isSensitive) {
+      if (isSensitiveKey(key)) {
         strippedKeysCount.count++;
         // Não inclui a chave sensível no objeto final (purge completo)
         continue;
@@ -205,9 +231,7 @@ export function auditJsonSecurity(data: any): SecurityAuditResult {
 
     for (const [k, v] of Object.entries(obj)) {
       totalKeys++;
-      const norm = k.toLowerCase().replace(/[^a-z0-9]/g, '');
-      const isBad = BANNED_SENSITIVE_KEYS.some(b => norm.includes(b));
-      if (isBad) {
+      if (isSensitiveKey(k)) {
         if (!sensitiveKeysFound.includes(k)) {
           sensitiveKeysFound.push(k);
         }

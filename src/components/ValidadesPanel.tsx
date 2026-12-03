@@ -53,6 +53,13 @@ export default function ValidadesPanel({ user, empresa, hideSugerirMelhoria, the
   const empresaId = empresa?.id || 'demo';
   const draftKey = `validades_draft_${empresaId}_${user.nome || 'guest'}`;
   const [showImport030519Modal, setShowImport030519Modal] = useState(false);
+  const [validadesConfirmModal, setValidadesConfirmModal] = useState<{
+    title: string;
+    message: string;
+    confirmLabel?: string;
+    tone?: 'danger' | 'warning';
+    onConfirm: () => void | Promise<void>;
+  } | null>(null);
 
   // Helper to load safe initial state
   const getDraftValue = (key: string, defaultValue: any) => {
@@ -496,7 +503,7 @@ export default function ValidadesPanel({ user, empresa, hideSugerirMelhoria, the
       return true;
     }));
 
-    if (conferenteRows.length === 0) {
+    if (conferenteRows.length === 0 && !localStorage.getItem(`validades_cleared_${empresaId}`)) {
       conferenteRows = getInitialDefaultValidades(empresaId);
     }
 
@@ -618,27 +625,34 @@ export default function ValidadesPanel({ user, empresa, hideSugerirMelhoria, the
     localStorage.removeItem(draftKey);
   };
 
-  const handleDeleteAllValidades = async () => {
-    if (!window.confirm('⚠️ Tem certeza que deseja EXCLUIR TODA A BASE DE VALIDADES?\nEsta ação apagará permanentemente todos os registros coletados para que você possa reimportar do zero.')) {
-      return;
-    }
-    try {
-      for (const item of validadesList) {
-        const idToDel = item._docId || (item as any).id;
-        if (idToDel) {
-          try { await ValidadesRepository.delete(String(idToDel), empresaId); } catch(e){}
-        }
+  const handleDeleteAllValidades = () => {
+    setValidadesConfirmModal({
+      title: 'Excluir Toda a Base de Validades',
+      message: 'Tem certeza que deseja EXCLUIR TODA A BASE DE VALIDADES? Esta ação apagará permanentemente todos os registros coletados para que você possa reimportar do zero.',
+      confirmLabel: 'Excluir Toda a Base',
+      tone: 'danger',
+      onConfirm: () => {
+        const snapshotItems = [...validadesList];
+        setValidadesList([]);
+        try {
+          localStorage.setItem(`validades_cleared_${empresaId}`, 'true');
+          localStorage.setItem(`validades_${empresaId}`, JSON.stringify([]));
+          localStorage.setItem(`armazem_validades_${empresaId}`, JSON.stringify([]));
+          localStorage.removeItem(`fefo_demands_${empresaId}`);
+        } catch (_) {}
+        window.dispatchEvent(new Event('fefo_demands_updated'));
+        window.dispatchEvent(new Event('app_data_updated'));
+        window.dispatchEvent(new Event('local_data_changed'));
+        toast('✅ Toda a Base de Validades foi excluída com sucesso!');
+
+        snapshotItems.forEach(item => {
+          const idToDel = item._docId || (item as any).id;
+          if (idToDel) {
+            ValidadesRepository.delete(String(idToDel), empresaId).catch(() => {});
+          }
+        });
       }
-      setValidadesList([]);
-      localStorage.removeItem(`validades_${empresaId}`);
-      localStorage.removeItem(`fefo_demands_${empresaId}`);
-      window.dispatchEvent(new Event('fefo_demands_updated'));
-      window.dispatchEvent(new Event('app_data_updated'));
-      window.dispatchEvent(new Event('local_data_changed'));
-      alert('✅ Toda a Base de Validades foi excluída com sucesso!');
-    } catch (e) {
-      alert('Erro ao excluir base de validades: ' + e);
-    }
+    });
   };
 
   const handleSave = async () => {
@@ -737,6 +751,7 @@ export default function ValidadesPanel({ user, empresa, hideSugerirMelhoria, the
         // Adiciona o novo lote à lista sem apagar lotes existentes
         updatedListAfterSave = [newRow, ...validadesList];
         setValidadesList(updatedListAfterSave);
+        localStorage.removeItem(`validades_cleared_${empresaId}`);
         localStorage.setItem(`validades_${empresaId}`, JSON.stringify(updatedListAfterSave));
         syncValidadesListToMonthlyColetas(updatedListAfterSave, empresaId);
         toast(`Produto salvo com sucesso! (${semanaColetaInfo.label || `Semana ${semanaNumCalculada}`})`);
@@ -1101,101 +1116,115 @@ export default function ValidadesPanel({ user, empresa, hideSugerirMelhoria, the
     } catch (e) {}
 
     const count = rowsToDelete.length;
-    if (!window.confirm(`Deseja realmente limpar todos os ${count} lote(s) registrados sob a data ${formattedDate}?\n\nEsta ação removerá estes itens da contagem para que o conferente possa registrar uma nova coleta limpa do zero.`)) {
-      return;
-    }
+    setValidadesConfirmModal({
+      title: `Limpar Coleta de ${formattedDate}`,
+      message: `Deseja realmente limpar todos os ${count} lote(s) registrados sob a data ${formattedDate}? Esta ação removerá estes itens da contagem para que o conferente possa registrar uma nova coleta limpa do zero.`,
+      confirmLabel: `Remover ${count} Lote(s)`,
+      tone: 'danger',
+      onConfirm: () => {
+        const idsToDeleteSet = new Set(rowsToDelete.map(r => String(r._docId || (r as any).id)));
+        const remaining = validadesList.filter(item => {
+          const idKey = String(item._docId || (item as any).id);
+          return !idsToDeleteSet.has(idKey);
+        });
 
-    const idsToDeleteSet = new Set(rowsToDelete.map(r => String(r._docId || (r as any).id)));
-    const remaining = validadesList.filter(item => {
-      const idKey = String(item._docId || (item as any).id);
-      return !idsToDeleteSet.has(idKey);
-    });
+        setValidadesList(remaining);
+        if (remaining.length === 0) {
+          localStorage.setItem(`validades_cleared_${empresaId}`, 'true');
+        }
+        localStorage.setItem(`validades_${empresaId}`, JSON.stringify(remaining));
+        syncValidadesListToMonthlyColetas(remaining, empresaId);
+        toast(`Lotes da data ${formattedDate} removidos com sucesso!`);
 
-    setValidadesList(remaining);
-    localStorage.setItem(`validades_${empresaId}`, JSON.stringify(remaining));
-    syncValidadesListToMonthlyColetas(remaining, empresaId);
-    toast(`Lotes da data ${formattedDate} removidos com sucesso!`);
+        rowsToDelete.forEach(r => {
+          const idToDel = r._docId || (r as any).id;
+          if (idToDel) {
+            ValidadesRepository.delete(String(idToDel), empresaId).catch(console.error);
+          }
+        });
 
-    // Sincroniza em segundo plano no Firestore
-    rowsToDelete.forEach(r => {
-      const idToDel = r._docId || (r as any).id;
-      if (idToDel) {
-        ValidadesRepository.delete(String(idToDel), empresaId).catch(console.error);
+        fetch('/api/validades', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ validades: remaining, empresaId })
+        }).catch(err => console.warn('[Validades API Group Delete Sync]', err));
       }
     });
-
-    // Sincroniza exclusão com o servidor central
-    fetch('/api/validades', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ validades: remaining, empresaId })
-    }).catch(err => console.warn('[Validades API Group Delete Sync]', err));
   };
 
-  const handleSendRowToPnc = async (r: ValidadeRow) => {
+  const handleSendRowToPnc = (r: ValidadeRow) => {
     const qtdCx = r.quantidade || r.totalUnities || 0;
-    if (!confirm(`Deseja encaminhar o item "${r.descricao}" (${qtdCx} cx) para a Guia de PNC para Tratativa?\n\nO item sairá da lista de estoque normal e será gerenciado pelo PNC.`)) {
-      return;
-    }
-
-    try {
-      encaminharItemParaPnc({
-        codigo: r.codigo,
-        descricao: r.descricao,
-        validade: r.validade,
-        quantidade: qtdCx,
-        qtde_bloq_cx: qtdCx,
-        motivo: 'Encaminhado da Guia de Validades / Coleta',
-        responsavel: user?.nome || 'Conferente FEFO',
-        localizacaoAnterior: r.localizacao === 'picking' ? 'Picking' : `Armazém Central (${r.bloco || 'Geral'})`,
-        empresaId
-      }, empresaId);
-
-      const updated = validadesList.map(item => (item.id === r.id || (r._docId && item._docId === r._docId)) ? { ...item, localizacao: 'pnc' } : item);
-      setValidadesList(updated);
-      localStorage.setItem(`validades_${empresaId}`, JSON.stringify(updated));
-
-      const idToUpd = r._docId || (r as any).id;
-      if (idToUpd) {
+    setValidadesConfirmModal({
+      title: 'Encaminhar para Guia de PNC',
+      message: `Deseja encaminhar o item "${r.descricao}" (${qtdCx} cx) para a Guia de PNC para Tratativa? O item sairá da lista de estoque normal e será gerenciado pelo PNC.`,
+      confirmLabel: 'Encaminhar ao PNC',
+      tone: 'warning',
+      onConfirm: () => {
         try {
-          await ValidadesRepository.update(String(idToUpd), { localizacao: 'pnc' } as any, empresaId);
-        } catch (e) {}
-      }
+          encaminharItemParaPnc({
+            codigo: r.codigo,
+            descricao: r.descricao,
+            validade: r.validade,
+            quantidade: qtdCx,
+            qtde_bloq_cx: qtdCx,
+            motivo: 'Encaminhado da Guia de Validades / Coleta',
+            responsavel: user?.nome || 'Conferente FEFO',
+            localizacaoAnterior: r.localizacao === 'picking' ? 'Picking' : `Armazém Central (${r.bloco || 'Geral'})`,
+            empresaId
+          }, empresaId);
 
-      window.dispatchEvent(new CustomEvent('pnc-records-updated'));
-      window.dispatchEvent(new Event('pnc_updated'));
-      window.dispatchEvent(new Event('local_data_changed'));
-      toast(`✅ Item "${r.descricao}" encaminhado para a Guia de PNC para tratativa com sucesso!`);
-    } catch (err) {
-      alert('Erro ao encaminhar para PNC: ' + err);
-    }
-  };
+          const updated = validadesList.map(item => (item.id === r.id || (r._docId && item._docId === r._docId)) ? { ...item, localizacao: 'pnc' } : item);
+          setValidadesList(updated);
+          localStorage.setItem(`validades_${empresaId}`, JSON.stringify(updated));
 
-  const handleClearAll = async () => {
-    if (!confirm('Deseja realmente ZERAR toda a lista de estoque e iniciar uma nova coleta de validades com o conferente? Todos os lotes atuais serão removidos.')) return;
-    try {
-      for (const item of validadesList) {
-        const idToDel = item._docId || (item as any).id;
-        if (idToDel) {
-          try { await ValidadesRepository.delete(String(idToDel), empresaId); } catch(e){}
+          const idToUpd = r._docId || (r as any).id;
+          if (idToUpd) {
+            ValidadesRepository.update(String(idToUpd), { localizacao: 'pnc' } as any, empresaId).catch(() => {});
+          }
+
+          window.dispatchEvent(new CustomEvent('pnc-records-updated'));
+          window.dispatchEvent(new Event('pnc_updated'));
+          window.dispatchEvent(new Event('local_data_changed'));
+          toast(`✅ Item "${r.descricao}" encaminhado para a Guia de PNC para tratativa com sucesso!`);
+        } catch (err) {
+          toast('Erro ao encaminhar para PNC: ' + err);
         }
       }
-      setValidadesList([]);
-      localStorage.setItem(`validades_${empresaId}`, JSON.stringify([]));
-      localStorage.setItem(`armazem_validades_${empresaId}`, JSON.stringify([]));
-      localStorage.removeItem(`workstation_custom_quantities_${empresaId}`);
-      window.dispatchEvent(new Event('local_data_changed'));
-      toast('Lista de estoque zerada com sucesso!');
+    });
+  };
 
-      // Sincroniza zeramento com a API central
-      fetch('/api/validades', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ validades: [], empresaId })
-      }).catch(err => console.warn('[Validades API Clear Sync]', err));
-    } catch (e) {
-      alert('Erro ao excluir registros: ' + e);
-    }
+  const handleClearAll = () => {
+    setValidadesConfirmModal({
+      title: 'Zerar Lista de Estoque',
+      message: 'Deseja realmente ZERAR toda a lista de estoque e iniciar uma nova coleta de validades com o conferente? Todos os lotes atuais serão removidos.',
+      confirmLabel: 'Zerar Estoque',
+      tone: 'danger',
+      onConfirm: () => {
+        const snapshotItems = [...validadesList];
+        setValidadesList([]);
+        try {
+          localStorage.setItem(`validades_cleared_${empresaId}`, 'true');
+          localStorage.setItem(`validades_${empresaId}`, JSON.stringify([]));
+          localStorage.setItem(`armazem_validades_${empresaId}`, JSON.stringify([]));
+          localStorage.removeItem(`workstation_custom_quantities_${empresaId}`);
+        } catch (_) {}
+        window.dispatchEvent(new Event('local_data_changed'));
+        toast('Lista de estoque zerada com sucesso!');
+
+        snapshotItems.forEach(item => {
+          const idToDel = item._docId || (item as any).id;
+          if (idToDel) {
+            ValidadesRepository.delete(String(idToDel), empresaId).catch(() => {});
+          }
+        });
+
+        fetch('/api/validades', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ validades: [], empresaId })
+        }).catch(err => console.warn('[Validades API Clear Sync]', err));
+      }
+    });
   };
 
   const toast = (m: string) => {
@@ -3574,9 +3603,47 @@ export default function ValidadesPanel({ user, empresa, hideSugerirMelhoria, the
         onClose={() => setShowImport030519Modal(false)}
         companyId={empresaId}
         onSuccess={(msg) => {
-          alert(msg);
+          toast(msg);
         }}
       />
+
+      {/* MODAL DE CONFIRMAÇÃO NÃO-BLOQUEANTE */}
+      {validadesConfirmModal && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-[#151b23] border border-[#222d3a] rounded-2xl max-w-md w-full p-6 shadow-2xl flex flex-col gap-4">
+            <div>
+              <h4 className="text-sm font-black uppercase text-white tracking-wider">
+                {validadesConfirmModal.title}
+              </h4>
+              <p className="text-xs text-[#9cb2c9] mt-1.5 leading-relaxed">
+                {validadesConfirmModal.message}
+              </p>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-3 border-t border-[#222d3a]">
+              <button
+                type="button"
+                onClick={() => setValidadesConfirmModal(null)}
+                className="px-4 py-2 rounded-xl text-xs font-bold text-[#9cb2c9] hover:bg-[#1f2937] cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const fn = validadesConfirmModal.onConfirm;
+                  setValidadesConfirmModal(null);
+                  fn();
+                }}
+                className={`px-4 py-2 rounded-xl text-xs font-black uppercase tracking-wider text-white cursor-pointer ${
+                  validadesConfirmModal.tone === 'danger' ? 'bg-rose-600 hover:bg-rose-500' : 'bg-amber-600 hover:bg-amber-500'
+                }`}
+              >
+                {validadesConfirmModal.confirmLabel || 'Confirmar'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -821,22 +821,22 @@ export default function DashboardOverview({
       }
     }
     const criticosFefo = validadesRows.filter(v => Number(v.diasParaVencer || 99) <= 15).length;
-    let fefoCompliancePct = 99.8;
+    let fefoCompliancePct = 0;
     if (validadesRows.length > 0) {
       fefoCompliancePct = Math.round(((validadesRows.length - criticosFefo) / validadesRows.length) * 1000) / 10;
     }
 
     // 5. Ressuprimento (from empresaData.tarefas filter tipo ressuprimento)
     const ressuprimentoTasks = pickingTarefas.filter(t => (t.descricao || '').toLowerCase().includes('ressuprimento'));
-    let ressuprimentoTempo = 16.5;
+    let ressuprimentoTempo = 0;
     if (ressuprimentoTasks.length > 0) {
-      const avgTempo = ressuprimentoTasks.reduce((sum, t) => sum + Number(t.tempoExecucao || 15), 0) / ressuprimentoTasks.length;
+      const avgTempo = ressuprimentoTasks.reduce((sum, t) => sum + Number(t.tempoExecucao || 0), 0) / ressuprimentoTasks.length;
       ressuprimentoTempo = Math.round(avgTempo * 10) / 10;
     }
 
     // 6. Capacidade (from empresaData.armazem)
     const armazemRows = empresaData.armazem || [];
-    let capacidadePct = 84.2;
+    let capacidadePct = 0;
     if (armazemRows.length > 0) {
       const ocupadas = armazemRows.filter(a => a.status === 'Ocupada' || a.ocupado).length;
       capacidadePct = Math.round((ocupadas / armazemRows.length) * 1000) / 10;
@@ -844,17 +844,30 @@ export default function DashboardOverview({
 
     // 7. Despejo (from empresaData.despejo)
     const despejoRows = empresaData.despejo || [];
-    let despejoAproveitamento = 94.5;
+    let despejoAproveitamento = 0;
     if (despejoRows.length > 0) {
-      const aproveitados = despejoRows.filter(d => d.status === 'Aproveitado' || d.aproveitado).length;
+      const aproveitados = despejoRows.filter(d => {
+        const res = String((d as any).resultado || d.status || '').toUpperCase();
+        return d.status === 'Aproveitado' || d.aproveitado || res.includes('META BATIDA') || res.includes('DENTRO');
+      }).length;
       despejoAproveitamento = Math.round((aproveitados / despejoRows.length) * 1000) / 10;
     }
 
-    // 8. Logística EFC/EFD
-    const logisticaPct = 98.2;
+    // 8. Logística EFC/EFD (derivado de eficiência real ou picking concluído)
+    const logisticaRows = (empresaData as any).eficiencia || [];
+    let logisticaPct = 0;
+    if (Array.isArray(logisticaRows) && logisticaRows.length > 0) {
+      const avgLog = logisticaRows.reduce((s: number, r: any) => s + Number(r.eficiencia || r.efc || 0), 0) / logisticaRows.length;
+      logisticaPct = Math.round(avgLog * 10) / 10;
+    }
 
-    // 9. Eficiência de Montagem
-    const montagemPct = 106.8;
+    // 9. Eficiência de Montagem (derivada de paletes/picking reais)
+    const palletsRows = (empresaData as any).pallets || [];
+    let montagemPct = 0;
+    if (Array.isArray(palletsRows) && palletsRows.length > 0) {
+      const okCount = palletsRows.filter((p: any) => p.dentroMeta || String(p.status || '').toUpperCase().includes('CONCLU')).length;
+      montagemPct = Math.round((okCount / palletsRows.length) * 1000) / 10;
+    }
 
     // Build the 12 processes dynamic status array
     const processes = [

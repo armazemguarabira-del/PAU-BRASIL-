@@ -152,6 +152,7 @@ export interface QuebraRow {
   funcao?: string;
   fiscal?: string;
   wqi?: string;
+  recolhidoAjudante?: boolean;
   _criadoEm?: string;
 }
 
@@ -498,6 +499,7 @@ export interface ActiveRepackTimerState {
   pauseStartMs: number | null;
   pauseStartTimeStr: string;
   pauses: RepackPauseInterval[];
+  updatedAtMs?: number;
 }
 
 export type TmrProcessType = 'Carregamento' | 'Descarregamento';

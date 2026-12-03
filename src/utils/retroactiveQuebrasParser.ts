@@ -2,6 +2,7 @@ import { QuebraRow } from '../types';
 import { RetroactiveRecord } from './dadosRetroativosUtils';
 import { sanitizeData } from '../security/JsonSecuritySanitizer';
 import quebrasDataJson from '../data/quebrasOfficialDataset.json';
+import quebrasMayToAugJson from '../data/quebrasMayToAug2026.json';
 
 export interface RawQuebraJsonItem {
   Data?: string;
@@ -118,7 +119,10 @@ export interface ParsedQuebrasResult {
 /**
  * Exemplo padrão oficial para testes e modelo de importação de Quebras (Ano 2026)
  */
-export const SAMPLE_QUEBRAS_JSON: RawQuebraJsonItem[] = quebrasDataJson as RawQuebraJsonItem[];
+export const SAMPLE_QUEBRAS_JSON: RawQuebraJsonItem[] = [
+  ...(quebrasDataJson as RawQuebraJsonItem[]),
+  ...(quebrasMayToAugJson as RawQuebraJsonItem[])
+];
 
 /**
  * Normaliza e padroniza a data para ISO (YYYY-MM-DD) e formato BR (DD/MM/YYYY)
