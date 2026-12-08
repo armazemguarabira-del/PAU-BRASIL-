@@ -106,10 +106,53 @@ export class DatabaseRouter {
     }
   > = new Map();
 
+  // Cache L1 curto para evitar leituras repetidas em rajadas entre componentes (TTL padrão 45s)
+  private collectionCache: Map<string, { data: any[]; updatedAt: number }> = new Map();
+
   // Métricas de performance em tempo de execução
   private deduplicatedCount = 0;
 
   private constructor() {}
+
+  private normalizeEmpresaId(empresaId?: string): string {
+    return (!empresaId || empresaId === 'emp_dono') ? 'demo' : empresaId;
+  }
+
+  private invalidateCollectionCache(collectionName: string, empresaId?: string): void {
+    const target = this.normalizeEmpresaId(empresaId);
+    for (const key of Array.from(this.collectionCache.keys())) {
+      if (key.endsWith(`:${collectionName}`)) {
+        if (!empresaId || target === 'demo' || key === `col:${target}:${collectionName}` || key.startsWith('col:all:')) {
+          this.collectionCache.delete(key);
+        }
+      }
+    }
+  }
+
+  private applyQueryOptionsLocally<T>(records: T[], options: QueryOptions<T>): T[] {
+    let result = options.filters && options.filters.length > 0
+      ? this.applyLocalFilters(records, options.filters)
+      : [...records];
+
+    if (options.orderByField) {
+      const field = options.orderByField as string;
+      const dir = options.orderDirection === 'desc' ? -1 : 1;
+      result.sort((a, b) => {
+        const valA = (a as any)?.[field];
+        const valB = (b as any)?.[field];
+        if (valA === valB) return 0;
+        if (valA === undefined || valA === null) return 1;
+        if (valB === undefined || valB === null) return -1;
+        return valA > valB ? dir : -dir;
+      });
+    }
+
+    if (options.limitCount && options.limitCount > 0) {
+      result = result.slice(0, options.limitCount);
+    }
+
+    return result;
+  }
 
   public static getInstance(): DatabaseRouter {
     if (!DatabaseRouter.instance) {
@@ -150,6 +193,7 @@ export class DatabaseRouter {
 
   /**
    * Obtém todos os documentos de uma coleção com estratégia híbrida
+   * Reaproveita listeners em tempo real ativos (0 leituras) e cache L1 curto (45s) antes de consultar o Firestore.
    */
   public async getList<T extends { id?: string | number; _docId?: string | number }>(
     collectionName: string,
@@ -159,15 +203,44 @@ export class DatabaseRouter {
     const queryKey = `getList:${empresaId}:${collectionName}:${JSON.stringify(options)}`;
 
     return this.deduplicateQuery<T[]>(queryKey, async () => {
-      const cacheKey = `col:${empresaId}:${collectionName}`;
-      const ttl = options.ttlMs || 1000 * 60 * 30; // 30 minutos
+      const targetEmpresaId = this.normalizeEmpresaId(empresaId);
+      const cacheKey = `col:${targetEmpresaId}:${collectionName}`;
+      const listenerKey = `sub:${targetEmpresaId}:${collectionName}`;
+      const ttl = options.ttlMs || 45 * 1000;
 
-      // Consulta Direta ao Firestore (sem cache conforme solicitado)
+      if (options.useCacheOnly) {
+        const listenerEntry = this.activeCollectionListeners.get(listenerKey);
+        if (listenerEntry?.lastData) {
+          return this.applyQueryOptionsLocally(listenerEntry.lastData as T[], options);
+        }
+        const cached = this.collectionCache.get(cacheKey);
+        if (cached) {
+          return this.applyQueryOptionsLocally(cached.data as T[], options);
+        }
+        const jsonRecords = await getJsonTable<T>(targetEmpresaId, collectionName);
+        return this.applyQueryOptionsLocally(jsonRecords, options);
+      }
+
+      // 1. Se não for forceServer, reaproveita listener em tempo real ativo ou cache L1 fresco
+      if (!options.forceServer) {
+        const activeListener = this.activeCollectionListeners.get(listenerKey);
+        if (activeListener?.lastData && collectionName !== 'repack') {
+          monitoringService.recordJsonHit(activeListener.lastData.length, collectionName);
+          return this.applyQueryOptionsLocally(activeListener.lastData as T[], options);
+        }
+
+        const cached = this.collectionCache.get(cacheKey);
+        if (cached && Date.now() - cached.updatedAt < ttl) {
+          monitoringService.recordJsonHit(cached.data.length, collectionName);
+          return this.applyQueryOptionsLocally(cached.data as T[], options);
+        }
+      }
+
+      // 2. Consulta ao Firestore
       try {
         const colRef = collection(db, collectionName);
         const constraints: QueryConstraint[] = [];
-        
-        const targetEmpresaId = (!empresaId || empresaId === 'emp_dono') ? 'demo' : empresaId;
+
         const targetIds = (targetEmpresaId && targetEmpresaId !== 'all')
           ? (targetEmpresaId === 'demo' ? ['demo', 'emp_dono'] : [targetEmpresaId, 'demo'])
           : null;
@@ -193,15 +266,17 @@ export class DatabaseRouter {
         const q = query(colRef, ...constraints);
         let snap;
 
-        try {
-          snap = await getDocsFromServer(q);
-          recordActualFirestoreReads(snap.docs.length);
-          monitoringService.recordFirestoreRead(snap.docs.length, collectionName, 'getDocs');
-        } catch (_) {
+        if (options.forceServer) {
+          try {
+            snap = await getDocsFromServer(q);
+          } catch (_) {
+            snap = await getDocs(q);
+          }
+        } else {
           snap = await getDocs(q);
-          recordActualFirestoreReads(snap.docs.length);
-          monitoringService.recordFirestoreRead(snap.docs.length, collectionName, 'getDocs');
         }
+        recordActualFirestoreReads(snap.docs.length);
+        monitoringService.recordFirestoreRead(snap.docs.length, collectionName, 'getDocs');
 
         const serverDocs: T[] = snap.docs.map(d => ({
           _docId: d.id,
@@ -229,6 +304,12 @@ export class DatabaseRouter {
           } catch (_) {}
         }
 
+        // Atualiza L1 e JSON Table quando for consulta da coleção completa
+        if ((!options.filters || options.filters.length === 0) && !options.limitCount) {
+          this.collectionCache.set(cacheKey, { data: serverDocs, updatedAt: Date.now() });
+          saveJsonTable(targetEmpresaId, collectionName, serverDocs).catch(() => {});
+        }
+
         return serverDocs;
       } catch (error) {
         console.warn(`[DatabaseRouter] Erro na consulta do Firestore para '${collectionName}':`, error);
@@ -242,6 +323,10 @@ export class DatabaseRouter {
               }
             }
           } catch (_) {}
+        }
+        const fallbackJson = await getJsonTable<T>(targetEmpresaId, collectionName);
+        if (fallbackJson.length > 0) {
+          return this.applyQueryOptionsLocally(fallbackJson, options);
         }
         return [];
       }
@@ -628,8 +713,9 @@ export class DatabaseRouter {
       atualizadoEm: new Date().toISOString()
     } as unknown as T;
 
-    // 1. Atualiza imediatamente o JSON Database e invalida cache (resposta instantânea)
+    // 1. Atualiza imediatamente o JSON Database e invalida cache L1/L2 (resposta instantânea)
     try {
+      this.invalidateCollectionCache(collectionName, targetEmpresaId);
       await upsertJsonRecord(targetEmpresaId, collectionName, createdRecord as any);
       await invalidateHybridCache(`col:${targetEmpresaId}:${collectionName}`);
     } catch (_) {}
@@ -679,6 +765,7 @@ export class DatabaseRouter {
     };
 
     // Atualiza imediatamente o JSON Database e invalida cache (resposta instantânea)
+    this.invalidateCollectionCache(collectionName, targetEmpresaId);
     await upsertJsonRecord(targetEmpresaId, collectionName, {
       ...cleanData,
       id: docId,
@@ -726,6 +813,7 @@ export class DatabaseRouter {
     const targetEmpresaId = (!empresaId || empresaId === 'emp_dono') ? 'demo' : empresaId;
 
     // Remove imediatamente do JSON local e invalida cache
+    this.invalidateCollectionCache(collectionName, targetEmpresaId);
     await deleteJsonRecord(targetEmpresaId, collectionName, strDocId);
     await invalidateHybridCache(`col:${targetEmpresaId}:${collectionName}`);
 
@@ -762,12 +850,14 @@ export class DatabaseRouter {
 
     // 1. Atualiza imediatamente tabela JSON e invalida cache local
     try {
-      const current = await getJsonTable<T>(empresaId, collectionName);
+      const targetEmpresaId = this.normalizeEmpresaId(empresaId);
+      this.invalidateCollectionCache(collectionName, targetEmpresaId);
+      const current = await getJsonTable<T>(targetEmpresaId, collectionName);
       const map = new Map<string, T>();
       current.forEach(c => map.set(String(c.id || c._docId)!, c));
       sanitizedItems.forEach(i => map.set(String(i.id || i._docId)!, i));
-      await saveJsonTable(empresaId, collectionName, Array.from(map.values()));
-      await invalidateHybridCache(`col:${empresaId}:${collectionName}`);
+      await saveJsonTable(targetEmpresaId, collectionName, Array.from(map.values()));
+      await invalidateHybridCache(`col:${targetEmpresaId}:${collectionName}`);
     } catch (e) {
       console.warn(`[DatabaseRouter] Erro ao atualizar tabela local para ${collectionName}:`, e);
     }
@@ -814,8 +904,10 @@ export class DatabaseRouter {
   ): () => void {
     // Consulta direta e inscrição em tempo real no banco de dados Firestore (sem cache)
 
-    // 3. Listener Pooling: se já houver um listener ativo para esta coleção + empresa, reutiliza!
-    const listenerKey = `sub:${empresaId}:${collectionName}`;
+    const targetEmpresaId = this.normalizeEmpresaId(empresaId);
+
+    // 3. Listener Pooling: se já houver um listener ativo para esta coleção + empresa normalizada, reutiliza!
+    const listenerKey = `sub:${targetEmpresaId}:${collectionName}`;
     const existing = this.activeCollectionListeners.get(listenerKey);
 
     if (existing) {
@@ -838,7 +930,6 @@ export class DatabaseRouter {
     }
 
     const colRef = collection(db, collectionName);
-    const targetEmpresaId = (!empresaId || empresaId === 'emp_dono') ? 'demo' : empresaId;
     const targetIds = (targetEmpresaId && targetEmpresaId !== 'all')
       ? (targetEmpresaId === 'demo' ? ['demo', 'emp_dono'] : [targetEmpresaId, 'demo'])
       : null;
@@ -848,24 +939,39 @@ export class DatabaseRouter {
 
     const callbacksSet = new Set<(data: any) => void>([callback]);
     const errorCallbacksSet = new Set<(err: any) => void>(onError ? [onError] : []);
+    let isFirstSnapshot = true;
 
     const firestoreUnsub = onSnapshot(
       q,
       (snapshot) => {
+        const changesCount = snapshot.docChanges().length;
+        if (!isFirstSnapshot && changesCount === 0) {
+          return;
+        }
+        isFirstSnapshot = false;
+
         const docs: T[] = snapshot.docs.map(d => ({
           _docId: d.id,
           id: d.id,
           ...d.data()
         } as unknown as T));
 
-        if (snapshot.docChanges().length > 0) {
-          recordActualFirestoreReads(snapshot.docChanges().length);
+        if (changesCount > 0) {
+          recordActualFirestoreReads(changesCount);
+        } else if (docs.length > 0) {
+          recordActualFirestoreReads(docs.length);
         }
 
         const currentEntry = this.activeCollectionListeners.get(listenerKey);
         if (currentEntry) {
           currentEntry.lastData = docs;
         }
+
+        // Mantém o cache L1 sincronizado em tempo real para consultas getAll subsequentes (0 leituras)
+        this.collectionCache.set(`col:${targetEmpresaId}:${collectionName}`, {
+          data: docs,
+          updatedAt: Date.now()
+        });
 
         callbacksSet.forEach(cb => {
           try {
@@ -875,7 +981,7 @@ export class DatabaseRouter {
           }
         });
 
-        saveJsonTable(empresaId, collectionName, docs).catch(() => {});
+        saveJsonTable(targetEmpresaId, collectionName, docs).catch(() => {});
       },
       (error) => {
         console.warn(`[DatabaseRouter] Erro de snapshot em ${collectionName}:`, error);

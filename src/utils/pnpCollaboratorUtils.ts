@@ -308,10 +308,24 @@ if (typeof window !== 'undefined') {
     'colaboradores_updated',
     'colaboradores-updated',
     'app_data_updated',
-    'local_data_changed',
-    'storage'
+    'local_data_changed'
   ].forEach(evt => {
     window.addEventListener(evt, invalidatePnpSummaryCache);
+  });
+  window.addEventListener('storage', (evt: StorageEvent) => {
+    const k = evt?.key || '';
+    if (
+      !k ||
+      k.startsWith('tmr_') ||
+      k.startsWith('efc_') ||
+      k.startsWith('tasks_') ||
+      k.startsWith('tarefas_') ||
+      k.startsWith('repack') ||
+      k.startsWith('colaboradores_') ||
+      k.startsWith('jornada')
+    ) {
+      invalidatePnpSummaryCache();
+    }
   });
 }
 

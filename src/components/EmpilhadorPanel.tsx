@@ -10,7 +10,7 @@ import {
   EfcEfdVehicle
 } from '../utils/efcEfdManager';
 import { 
-  fetchTmrDemandsSynced,
+  subscribeTmrDemands,
   getStoredTmrDemands, 
   updateTmrDemandStatus 
 } from '../utils/tmrManager';
@@ -29,6 +29,7 @@ import { getStoredTasks } from '../utils/rrManager';
 import {
   ActiveTmrTimerState,
   DailyTmrCarretaGoalEvaluation,
+  FIXED_TMR_CARRETA_PLATES,
   TMR_CARRETA_META_LABEL,
   TMR_CARRETA_META_MINUTES,
   TMR_PRODUCTION_UPDATED_EVENT,
@@ -37,7 +38,8 @@ import {
   addCustomTmrCarretaPlate,
   consolidateTmrByDay,
   evaluateDailyTmrCarretaGoal,
-  fetchTmrProductionSessionsSynced,
+  subscribeTmrProductionSessions,
+  summarizeTmrByCarreta,
   finishTmrProcess,
   formatMinutesToHourMin,
   formatSecondsToClock,
@@ -115,10 +117,10 @@ function TaskTimerWidget({ task }: { task: Tarefa }) {
   };
 
   return (
-    <div className={`p-3 rounded-xl border transition-all flex flex-col gap-1.5 mt-2 ${
+    <div className={`p-3 rounded-xl border transition-colors flex flex-col gap-1.5 mt-2 ${
       isWithinMeta 
         ? 'bg-emerald-950/30 border-emerald-500/50 text-emerald-300' 
-        : 'bg-red-950/40 border-red-500/80 text-red-300 animate-pulse'
+        : 'bg-red-950/40 border-red-500/80 text-red-300'
     }`}>
       <div className="flex items-center justify-between text-xs font-bold">
         <span className="uppercase tracking-wider flex items-center gap-1.5 text-[11px]">
@@ -142,7 +144,7 @@ function TaskTimerWidget({ task }: { task: Tarefa }) {
 
       <div className="w-full bg-slate-800/80 h-2 rounded-full overflow-hidden">
         <div 
-          className={`h-full transition-all duration-500 ${isWithinMeta ? 'bg-emerald-400' : 'bg-red-500'}`}
+          className={`h-full ${isWithinMeta ? 'bg-emerald-400' : 'bg-red-500'}`}
           style={{ width: `${Math.min(100, (elapsedSeconds / (targetSeconds || 1)) * 100)}%` }}
         />
       </div>
@@ -154,6 +156,270 @@ function TaskTimerWidget({ task }: { task: Tarefa }) {
     </div>
   );
 }
+
+// Isolated 1-second live clock component so ticking NEVER re-renders the parent EmpilhadorPanel tree or triggers mobile GPU tile tearing
+interface TmrTimerClockAndActionsProps {
+  activeTmrTimer: ActiveTmrTimerState;
+  selectedCarreta: string;
+  todayTmrDayStats: { totalPausedSeconds?: number } | null;
+  todayTmrGoalEval: DailyTmrCarretaGoalEvaluation;
+  tmrFeedback: string;
+  onRequestAction: (action: 'start' | 'finish' | 'pause' | 'resume') => void;
+  onMissingCarreta: () => void;
+}
+
+const TmrTimerClockAndActions = React.memo(function TmrTimerClockAndActions({
+  activeTmrTimer,
+  selectedCarreta,
+  todayTmrDayStats,
+  todayTmrGoalEval,
+  tmrFeedback,
+  onRequestAction,
+  onMissingCarreta
+}: TmrTimerClockAndActionsProps) {
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    if (activeTmrTimer.status === 'idle') return;
+    setNowMs(Date.now());
+    const timer = setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [activeTmrTimer.status]);
+
+  const currentTmrSessionSec = getCurrentTmrElapsedSeconds(activeTmrTimer, nowMs);
+  const currentTmrPausedSec = getCurrentTmrPausedSeconds(activeTmrTimer, nowMs);
+  const hasSelectedCarreta = Boolean(normalizeCarretaPlate(selectedCarreta || activeTmrTimer.carreta));
+
+  return (
+    <>
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pt-3 border-t border-[#222d3a]">
+        <div className="flex items-start sm:items-center gap-3 min-w-0">
+          <div
+            className={`w-11 h-11 rounded-xl border shrink-0 flex items-center justify-center ${
+              activeTmrTimer.status === 'running'
+                ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-400'
+                : activeTmrTimer.status === 'paused'
+                ? 'bg-amber-500/15 border-amber-500/40 text-amber-400'
+                : 'bg-[#151b23] border-[#222d3a] text-slate-400'
+            }`}
+          >
+            <Clock className="w-5 h-5" />
+          </div>
+
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-[10px] font-black uppercase tracking-widest text-slate-400">
+                Cronômetro TMR Carretas
+              </span>
+              {activeTmrTimer.status === 'running' && (
+                <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-[10px] font-black uppercase">
+                  <span className="inline-flex rounded-full h-2 w-2 bg-emerald-500" />
+                  Em {activeTmrTimer.tipoProcesso}
+                </span>
+              )}
+              {activeTmrTimer.status === 'paused' && (
+                <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-400 text-[10px] font-black uppercase">
+                  ⏸ Pausado ({activeTmrTimer.tipoProcesso})
+                </span>
+              )}
+              {activeTmrTimer.status === 'idle' && (
+                <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-[#151b23] border border-[#222d3a] text-slate-400 text-[10px] font-bold uppercase">
+                  Aguardando Início
+                </span>
+              )}
+            </div>
+
+            <div className="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-baseline gap-2.5 sm:gap-4 mt-2">
+              <div className="flex items-baseline gap-1.5">
+                <span className="text-[10px] font-bold uppercase text-slate-400">Sessão:</span>
+                <span
+                  data-testid="tmr-session-clock"
+                  className={`font-mono text-xl sm:text-3xl font-black tracking-wider tabular-nums ${
+                    activeTmrTimer.status === 'running'
+                      ? 'text-emerald-400'
+                      : activeTmrTimer.status === 'paused'
+                      ? 'text-amber-400'
+                      : 'text-slate-200'
+                  }`}
+                >
+                  {formatSecondsToClock(currentTmrSessionSec)}
+                </span>
+              </div>
+
+              <div className="flex items-baseline gap-1.5 sm:pl-3 sm:border-l sm:border-[#222d3a] flex-wrap">
+                <span className="text-[10px] font-bold uppercase text-slate-400">Média:</span>
+                <span
+                  className={`font-mono text-sm sm:text-base font-black tabular-nums ${
+                    todayTmrGoalEval.carretasCount === 0
+                      ? 'text-slate-400'
+                      : todayTmrGoalEval.atingiuMeta
+                      ? 'text-emerald-400'
+                      : 'text-rose-400'
+                  }`}
+                >
+                  {todayTmrGoalEval.carretasCount > 0 ? todayTmrGoalEval.avgFormattedHHMM : '--:--'} / {TMR_CARRETA_META_LABEL}
+                </span>
+                <span className="text-[10px] font-mono text-slate-400">
+                  ({todayTmrGoalEval.carretasCount})
+                </span>
+              </div>
+
+              <div className="col-span-2 sm:col-span-1 flex items-baseline gap-2 sm:pl-3 sm:border-l sm:border-[#222d3a] text-[10px] font-mono text-slate-300 flex-wrap">
+                <span>
+                  Carreg.: <strong className="text-amber-400">{todayTmrGoalEval.carregamentoCount}</strong>
+                  {todayTmrGoalEval.carregamentoCount > 0 && ` (${todayTmrGoalEval.carregamentoAvgFormattedHHMM})`}
+                </span>
+                <span>·</span>
+                <span>
+                  Descarreg.: <strong className="text-sky-400">{todayTmrGoalEval.descarregamentoCount}</strong>
+                  {todayTmrGoalEval.descarregamentoCount > 0 && ` (${todayTmrGoalEval.descarregamentoAvgFormattedHHMM})`}
+                </span>
+              </div>
+
+              {((todayTmrDayStats?.totalPausedSeconds || 0) > 0 || currentTmrPausedSec > 0) && (
+                <div className="flex items-baseline gap-1.5 sm:pl-3 sm:border-l sm:border-[#222d3a]">
+                  <span className="text-[10px] font-bold uppercase text-slate-400">Pausa:</span>
+                  <span className="font-mono text-xs font-bold text-amber-400 tabular-nums">
+                    {formatSecondsToClock(
+                      activeTmrTimer.status !== 'idle'
+                        ? currentTmrPausedSec
+                        : todayTmrDayStats?.totalPausedSeconds || 0
+                    )}
+                  </span>
+                </div>
+              )}
+            </div>
+
+            {activeTmrTimer.status !== 'idle' && (
+              <p className="text-[11px] text-slate-400 mt-1.5">
+                Início: <strong className="font-mono text-slate-200">{activeTmrTimer.sessionStartTimeStr}</strong>
+                {activeTmrTimer.carreta && (
+                  <>
+                    {' '}· Carreta: <strong className="font-mono text-amber-300">{activeTmrTimer.carreta}</strong>
+                  </>
+                )}
+              </p>
+            )}
+          </div>
+        </div>
+
+        {/* Botões: Iniciar/Finalizar Processo e Pausa/Retomar Processo */}
+        <div className="grid grid-cols-2 sm:flex sm:items-center gap-2.5 sm:gap-3 w-full lg:w-auto shrink-0">
+          <button
+            type="button"
+            aria-disabled={activeTmrTimer.status === 'idle' && !hasSelectedCarreta}
+            onClick={() => {
+              if (activeTmrTimer.status === 'idle') {
+                if (!hasSelectedCarreta) {
+                  onMissingCarreta();
+                  return;
+                }
+                onRequestAction('start');
+              } else {
+                onRequestAction('finish');
+              }
+            }}
+            title={
+              activeTmrTimer.status === 'idle' && !hasSelectedCarreta
+                ? 'Selecione uma das 3 carretas (RLT5J54, RLT5J44 ou RLU5F39) antes de iniciar'
+                : undefined
+            }
+            className={`px-3 sm:px-5 py-3 min-h-[44px] rounded-xl font-black text-[11px] sm:text-xs uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer transition-colors shadow-sm ${
+              activeTmrTimer.status === 'idle'
+                ? hasSelectedCarreta
+                  ? 'bg-emerald-600 hover:bg-emerald-500 text-white border border-emerald-400/50'
+                  : 'bg-[#151b23] text-slate-400 border border-rose-500/45 hover:border-rose-400 shadow-none'
+                : 'bg-rose-600 hover:bg-rose-500 text-white border border-rose-400/50'
+            }`}
+          >
+            {activeTmrTimer.status === 'idle' ? (
+              <>
+                <Play className="w-4 h-4 fill-current shrink-0" />
+                <span>{hasSelectedCarreta ? 'Iniciar Processo' : 'Selecione Carreta'}</span>
+              </>
+            ) : (
+              <>
+                <Square className="w-4 h-4 fill-current shrink-0" />
+                <span>Finalizar Processo</span>
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
+            disabled={activeTmrTimer.status === 'idle'}
+            onClick={() => onRequestAction(activeTmrTimer.status === 'paused' ? 'resume' : 'pause')}
+            title={
+              activeTmrTimer.status === 'idle'
+                ? 'Inicie o processo primeiro para utilizar a pausa'
+                : activeTmrTimer.status === 'paused'
+                ? 'Retomar cronômetro TMR do processo atual'
+                : 'Pausar cronômetro TMR para cumprir outras demandas sem afetar a média'
+            }
+            className={`px-3 sm:px-5 py-3 min-h-[44px] rounded-xl font-black text-[11px] sm:text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition-colors shadow-sm ${
+              activeTmrTimer.status === 'idle'
+                ? 'bg-[#151b23] text-slate-500 border border-[#222d3a] opacity-60 cursor-not-allowed shadow-none'
+                : activeTmrTimer.status === 'paused'
+                ? 'bg-blue-600 hover:bg-blue-500 text-white border border-blue-400/50 cursor-pointer'
+                : 'bg-amber-500 hover:bg-amber-400 text-slate-950 border border-amber-300/60 cursor-pointer'
+            }`}
+          >
+            {activeTmrTimer.status === 'paused' ? (
+              <>
+                <Play className="w-4 h-4 fill-current shrink-0" />
+                <span>Retomar Processo</span>
+              </>
+            ) : (
+              <>
+                <Pause className="w-4 h-4 fill-current shrink-0" />
+                <span>Pausa</span>
+              </>
+            )}
+          </button>
+        </div>
+      </div>
+
+      {activeTmrTimer.status === 'idle' && !hasSelectedCarreta && (
+        <div className="mt-3 px-3.5 py-2 rounded-xl bg-amber-500/10 border border-amber-500/35 text-amber-300 text-[11px] font-bold flex items-center gap-2">
+          <AlertTriangle className="w-4 h-4 shrink-0 text-amber-400" />
+          <span>
+            Seleção obrigatória: escolha uma das 3 carretas ({FIXED_TMR_CARRETA_PLATES.join(', ')}) para liberar o cronômetro e registrar Descarregamento, Carregamento e TMR.
+          </span>
+        </div>
+      )}
+
+      {tmrFeedback && (
+        <div className="mt-3 px-3.5 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs font-bold flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>{tmrFeedback}</span>
+        </div>
+      )}
+    </>
+  );
+});
+
+const TmrModalLiveClockValue = React.memo(function TmrModalLiveClockValue({
+  activeTimer,
+  kind
+}: {
+  activeTimer: ActiveTmrTimerState;
+  kind: 'elapsed' | 'paused';
+}) {
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  useEffect(() => {
+    if (activeTimer.status === 'idle') return;
+    const t = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [activeTimer.status]);
+
+  const sec =
+    kind === 'paused'
+      ? getCurrentTmrPausedSeconds(activeTimer, nowMs)
+      : getCurrentTmrElapsedSeconds(activeTimer, nowMs);
+  return <>{formatSecondsToClock(sec)}</>;
+});
 
 const DEFAULT_SAFETY_CHECKLIST = [
   { id: 1, label: 'Corredor de operação isolado', desc: 'Isolamento com cones ou fitas refletivas nas duas cabeceiras do corredor.', checked: false },
@@ -209,10 +475,7 @@ const EmpilhadorPreOperationChecklist = React.memo(function EmpilhadorPreOperati
           <CheckCircle2 className="w-4 h-4 shrink-0 text-blue-600 dark:text-amber-400" /> CHECKLIST PRÉ-OPERAÇÃO EMPILHADEIRA
         </h3>
         <div className="flex items-center gap-1.5 text-[10px] text-emerald-700 dark:text-[#22c55e] font-bold uppercase tracking-wider bg-emerald-50 dark:bg-[#22c55e]/5 px-3 py-1 rounded-full border border-emerald-200 dark:border-[#22c55e]/15 self-start sm:self-auto">
-          <span className="relative flex h-2 w-2 shrink-0">
-            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-            <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
-          </span>
+          <span className="inline-flex rounded-full h-2 w-2 shrink-0 bg-emerald-500" />
           <span className="truncate">OPERADOR: {operatorName}</span>
         </div>
       </div>
@@ -335,7 +598,7 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
   });
   const [showAddCarretaInput, setShowAddCarretaInput] = useState<boolean>(false);
   const [newCarretaPlateDraft, setNewCarretaPlateDraft] = useState<string>('');
-  const [tmrClockNowMs, setTmrClockNowMs] = useState<number>(() => Date.now());
+  const [carretaSelectionError, setCarretaSelectionError] = useState<boolean>(false);
   const [pendingTmrConfirm, setPendingTmrConfirm] = useState<'start' | 'finish' | 'pause' | 'resume' | null>(null);
   const [tmrFeedback, setTmrFeedback] = useState<string>('');
   const [finishTmrGoalResult, setFinishTmrGoalResult] = useState<
@@ -392,9 +655,14 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
   // Picking Tasks state
   const [tasks, setTasks] = useState<Tarefa[]>([]);
 
-  const empresaData = useEmpresaData(['tarefas', 'validades', 'colaboradores']);
+  // Only subscribe to tarefas & colaboradores (validades was unused and bloated Firestore reads), and only after checklist is unlocked
+  const empilhadorCollections = useMemo(
+    () => (checklistDone ? ['tarefas', 'colaboradores'] : []) as ('tarefas' | 'colaboradores')[],
+    [checklistDone]
+  );
+  const empresaData = useEmpresaData(empilhadorCollections);
 
-  // Load and subscribe to real-time events with debounced FEFO reload
+  // Load and subscribe to real-time events without redundant FEFO sync loops
   useEffect(() => {
     if (!checklistDone) return;
 
@@ -406,30 +674,19 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
       setTmrDemands(getStoredTmrDemands(empresaId));
     };
 
-    let fefoTimer: any = null;
-    const reloadFefoDebounced = () => {
-      if (fefoTimer) clearTimeout(fefoTimer);
-      fefoTimer = setTimeout(() => {
-        try {
-          const savedValidadesStr = localStorage.getItem(`validades_${empresaId}`);
-          const savedValidades = savedValidadesStr ? JSON.parse(savedValidadesStr) : [];
-          setFefoDemands(syncFefoDemandsFromValidades(empresaId, savedValidades));
-        } catch (e) {
-          setFefoDemands(getStoredFefoDemands(empresaId));
-        }
-      }, 300);
+    const reloadFefoStoredOnly = () => {
+      setFefoDemands(getStoredFefoDemands(empresaId));
     };
 
     window.addEventListener('tmr_demands_updated', reloadTmr);
     window.addEventListener('tmr_history_imported', reloadTmr);
-    window.addEventListener('fefo_demands_updated', reloadFefoDebounced);
+    window.addEventListener('fefo_demands_updated', reloadFefoStoredOnly);
 
     return () => {
       unsubEfc();
-      if (fefoTimer) clearTimeout(fefoTimer);
       window.removeEventListener('tmr_demands_updated', reloadTmr);
       window.removeEventListener('tmr_history_imported', reloadTmr);
-      window.removeEventListener('fefo_demands_updated', reloadFefoDebounced);
+      window.removeEventListener('fefo_demands_updated', reloadFefoStoredOnly);
     };
   }, [empresaId, checklistDone]);
 
@@ -547,17 +804,31 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
     setTmrSessions(loadTmrProductionSessionsLocal(empresaId));
     setTmrDemands(getStoredTmrDemands(empresaId));
 
-    fetchTmrProductionSessionsSynced(empresaId).then(synced => {
+    const unsubSessions = subscribeTmrProductionSessions(empresaId, (synced) => {
       setTmrSessions(synced);
     });
-    fetchTmrDemandsSynced(empresaId).then(synced => {
+    const unsubDemands = subscribeTmrDemands(empresaId, (synced) => {
       setTmrDemands(synced);
     });
 
-    const handleTmrSync = () => {
+    const handleTmrSync = (evt?: Event) => {
+      if (evt && typeof StorageEvent !== 'undefined' && evt instanceof StorageEvent) {
+        const k = evt.key || '';
+        if (k && !k.startsWith('tmr_')) return;
+      }
       const nextActive = loadActiveTmrTimerState(empresaId, effectiveOperatorName);
       const nextSticky = loadStickyTmrCarretaPlate(empresaId, effectiveOperatorName);
-      setActiveTmrTimer(nextActive);
+      setActiveTmrTimer(prev =>
+        prev.status === nextActive.status &&
+        prev.carreta === nextActive.carreta &&
+        prev.tipoProcesso === nextActive.tipoProcesso &&
+        prev.sessionStartMs === nextActive.sessionStartMs &&
+        prev.accumulatedPausedMs === nextActive.accumulatedPausedMs &&
+        prev.pauseStartMs === nextActive.pauseStartMs &&
+        (prev.pauses?.length || 0) === (nextActive.pauses?.length || 0)
+          ? prev
+          : nextActive
+      );
       setCarretaPlatesList(loadTmrCarretaPlates(empresaId));
       setCarretaPlacaInput(nextActive.carreta || nextSticky || '');
       setTmrSessions(loadTmrProductionSessionsLocal(empresaId));
@@ -569,22 +840,14 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
     window.addEventListener('tmr_history_imported', handleTmrSync);
     window.addEventListener('storage', handleTmrSync);
     return () => {
+      unsubSessions();
+      unsubDemands();
       window.removeEventListener(TMR_PRODUCTION_UPDATED_EVENT, handleTmrSync);
       window.removeEventListener('tmr_demands_updated', handleTmrSync);
       window.removeEventListener('tmr_history_imported', handleTmrSync);
       window.removeEventListener('storage', handleTmrSync);
     };
   }, [empresaId, effectiveOperatorName]);
-
-  // Live 1s clock while TMR process timer is active
-  useEffect(() => {
-    if (activeTmrTimer.status === 'idle') return;
-    setTmrClockNowMs(Date.now());
-    const timer = setInterval(() => {
-      setTmrClockNowMs(Date.now());
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [activeTmrTimer.status]);
 
   const showTmrTimerFeedback = (msg: string) => {
     setTmrFeedback(msg);
@@ -593,18 +856,14 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
     }, 6000);
   };
 
-  const todayTmrISO = getLocalDateISO(new Date(tmrClockNowMs));
-  const currentTmrSessionSec = getCurrentTmrElapsedSeconds(activeTmrTimer, tmrClockNowMs);
-  const currentTmrPausedSec = getCurrentTmrPausedSeconds(activeTmrTimer, tmrClockNowMs);
+  const todayTmrISO = getLocalDateISO(new Date());
 
   const consolidatedTmrByDay = useMemo(() => {
     return consolidateTmrByDay(tmrSessions, {
-      activeStates: [activeTmrTimer],
-      nowMs: tmrClockNowMs,
       filterOperador: effectiveOperatorName,
       includeActiveInAverages: false
     });
-  }, [tmrSessions, activeTmrTimer, tmrClockNowMs, effectiveOperatorName]);
+  }, [tmrSessions, effectiveOperatorName]);
 
   const todayTmrDayStats = consolidatedTmrByDay[todayTmrISO] || null;
   const todayTmrGoalEval = useMemo(
@@ -612,10 +871,17 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
     [todayTmrDayStats]
   );
 
+  const todayCarretasSummary = useMemo(() => {
+    const todaySessions = tmrSessions.filter(s => s.dataISO === todayTmrISO);
+    const activeList = activeTmrTimer.status !== 'idle' ? [activeTmrTimer] : [];
+    return summarizeTmrByCarreta(todaySessions, activeList, FIXED_TMR_CARRETA_PLATES, TMR_CARRETA_META_MINUTES);
+  }, [tmrSessions, todayTmrISO, activeTmrTimer]);
+
   const handleSelectCarretaPlate = (plate: string) => {
     if (activeTmrTimer.status !== 'idle') return;
     const norm = normalizeCarretaPlate(plate);
     setCarretaPlacaInput(norm);
+    setCarretaSelectionError(false);
     saveStickyTmrCarretaPlate(empresaId, effectiveOperatorName, norm);
     const updatedTimer = { ...activeTmrTimer, empresaId, operador: effectiveOperatorName, carreta: norm };
     setActiveTmrTimer(updatedTimer);
@@ -629,7 +895,22 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
     const updatedTimer = { ...activeTmrTimer, empresaId, operador: effectiveOperatorName, carreta: '' };
     setActiveTmrTimer(updatedTimer);
     saveActiveTmrTimerState(updatedTimer);
-    triggerToast('Placa excluída da seleção. Escolha ou adicione outra carreta.');
+    triggerToast('Placa removida. Selecione uma das 3 carretas para iniciar.');
+  };
+
+  const handleMissingCarreta = () => {
+    setCarretaSelectionError(true);
+    const msg = `Obrigatório selecionar uma das 3 carretas (${FIXED_TMR_CARRETA_PLATES.join(', ')}) para iniciar o cronômetro!`;
+    showTmrTimerFeedback(msg);
+    triggerToast(msg, true);
+  };
+
+  const handleRequestTmrAction = (action: 'start' | 'finish' | 'pause' | 'resume') => {
+    if (action === 'start' && !normalizeCarretaPlate(carretaPlacaInput || activeTmrTimer.carreta)) {
+      handleMissingCarreta();
+      return;
+    }
+    setPendingTmrConfirm(action);
   };
 
   const handleAddCustomCarretaPlate = () => {
@@ -664,9 +945,13 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
     if (!action) return;
 
     const nowMs = Date.now();
-    setTmrClockNowMs(nowMs);
 
     if (action === 'start') {
+      const selectedPlate = normalizeCarretaPlate(carretaPlacaInput || activeTmrTimer.carreta);
+      if (!selectedPlate) {
+        handleMissingCarreta();
+        return;
+      }
       const next = startTmrProcess(
         {
           ...activeTmrTimer,
@@ -675,16 +960,19 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
         },
         {
           tipoProcesso: selectedTipoProcesso,
-          carreta: carretaPlacaInput
+          carreta: selectedPlate
         },
         nowMs
       );
+      if (next.status === 'idle') {
+        handleMissingCarreta();
+        return;
+      }
+      setCarretaSelectionError(false);
       setActiveTmrTimer(next);
       saveActiveTmrTimerState(next);
-      if (next.carreta) {
-        saveStickyTmrCarretaPlate(empresaId, effectiveOperatorName, next.carreta);
-      }
-      const placaMsg = next.carreta ? ` (${next.carreta})` : '';
+      saveStickyTmrCarretaPlate(empresaId, effectiveOperatorName, next.carreta);
+      const placaMsg = ` (${next.carreta})`;
       showTmrTimerFeedback(
         `${next.tipoProcesso} iniciado às ${next.sessionStartTimeStr}${placaMsg}. Meta média por carreta: ≤ ${TMR_CARRETA_META_LABEL} (${TMR_CARRETA_META_MINUTES} min).`
       );
@@ -1639,9 +1927,9 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 bg-[#151b23] border border-[#222d3a] p-2 rounded-xl w-full">
               <button
                 onClick={() => setDemandTab('tmr')}
-                className={`px-2.5 sm:px-3 py-2.5 min-h-[44px] rounded-lg font-sans font-bold text-[11px] sm:text-xs uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                className={`px-2 sm:px-3 py-2.5 min-h-[44px] rounded-lg font-sans font-bold text-[10.5px] sm:text-xs uppercase tracking-normal sm:tracking-wider transition-colors cursor-pointer flex items-center justify-center gap-1 sm:gap-1.5 ${
                   demandTab === 'tmr'
-                    ? 'bg-purple-600 text-white font-black shadow'
+                    ? 'bg-purple-600 text-white font-black'
                     : 'text-slate-400 hover:text-white bg-transparent'
                 }`}
               >
@@ -1654,9 +1942,9 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
 
               <button
                 onClick={() => setDemandTab('rr')}
-                className={`px-2.5 sm:px-3 py-2.5 min-h-[44px] rounded-lg font-sans font-bold text-[11px] sm:text-xs uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                className={`px-2 sm:px-3 py-2.5 min-h-[44px] rounded-lg font-sans font-bold text-[10.5px] sm:text-xs uppercase tracking-normal sm:tracking-wider transition-colors cursor-pointer flex items-center justify-center gap-1 sm:gap-1.5 ${
                   demandTab === 'rr'
-                    ? 'bg-emerald-600 text-white font-black shadow'
+                    ? 'bg-emerald-600 text-white font-black'
                     : 'text-slate-400 hover:text-white bg-transparent'
                 }`}
               >
@@ -1669,9 +1957,9 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
 
               <button
                 onClick={() => setDemandTab('realocacao_dedo')}
-                className={`px-2.5 sm:px-3 py-2.5 min-h-[44px] rounded-lg font-sans font-bold text-[11px] sm:text-xs uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                className={`px-2 sm:px-3 py-2.5 min-h-[44px] rounded-lg font-sans font-bold text-[10.5px] sm:text-xs uppercase tracking-normal sm:tracking-wider transition-colors cursor-pointer flex items-center justify-center gap-1 sm:gap-1.5 ${
                   demandTab === 'realocacao_dedo'
-                    ? 'bg-red-600 text-white font-black shadow'
+                    ? 'bg-red-600 text-white font-black'
                     : 'text-slate-400 hover:text-white bg-transparent'
                 }`}
               >
@@ -1684,9 +1972,9 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
 
               <button
                 onClick={() => setDemandTab('historico')}
-                className={`px-2.5 sm:px-3 py-2.5 min-h-[44px] rounded-lg font-sans font-bold text-[11px] sm:text-xs uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                className={`px-2 sm:px-3 py-2.5 min-h-[44px] rounded-lg font-sans font-bold text-[10.5px] sm:text-xs uppercase tracking-normal sm:tracking-wider transition-colors cursor-pointer flex items-center justify-center gap-1 sm:gap-1.5 ${
                   demandTab === 'historico'
-                    ? 'bg-cyan-600 text-white font-black shadow'
+                    ? 'bg-cyan-600 text-white font-black'
                     : 'text-slate-400 hover:text-white bg-transparent'
                 }`}
               >
@@ -1703,7 +1991,7 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
               <div className="flex flex-col gap-4">
                 {/* TMR TIMER — PRODUTIVIDADE OPERADORES (CARREGAMENTO / DESCARREGAMENTO DE CARRETAS) */}
                 <div
-                  className={`rounded-2xl border p-4 sm:p-5 transition-all shadow-sm ${
+                  className={`rounded-2xl border p-4 sm:p-5 ${
                     activeTmrTimer.status === 'running'
                       ? 'bg-emerald-950/20 border-emerald-500/50'
                       : activeTmrTimer.status === 'paused'
@@ -1713,7 +2001,7 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
                 >
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 mb-4 border-b border-[#222d3a]">
                     <div className="flex items-center gap-2">
-                      <span className="font-sans font-black text-xs sm:text-sm tracking-widest text-amber-400 uppercase flex items-center gap-2">
+                      <span className="font-sans font-black text-xs sm:text-sm tracking-wide sm:tracking-widest text-amber-400 uppercase flex items-center gap-2">
                         🚛 TMR TIMER — PRODUTIVIDADE OPERADORES
                       </span>
                     </div>
@@ -1736,36 +2024,102 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
                           type="button"
                           disabled={activeTmrTimer.status !== 'idle'}
                           onClick={() => setSelectedTipoProcesso('Carregamento')}
-                          className={`px-2 sm:px-3 py-2.5 min-h-[44px] rounded-xl text-[11px] sm:text-xs font-black uppercase tracking-wider flex items-center justify-center gap-1.5 sm:gap-2 border transition-all ${
+                          className={`px-2 sm:px-3 py-2.5 min-h-[44px] rounded-xl text-[10.5px] sm:text-xs font-black uppercase tracking-normal sm:tracking-wider flex items-center justify-center gap-1 sm:gap-2 border transition-colors ${
                             (activeTmrTimer.status === 'idle' ? selectedTipoProcesso : activeTmrTimer.tipoProcesso) === 'Carregamento'
-                              ? 'bg-amber-500 text-slate-950 border-amber-300 shadow'
+                              ? 'bg-amber-500 text-slate-950 border-amber-300'
                               : 'bg-[#151b23] text-slate-300 border-[#222d3a] hover:border-amber-500/40'
                           } ${activeTmrTimer.status !== 'idle' ? 'opacity-80 cursor-not-allowed' : 'cursor-pointer'}`}
                         >
                           <Truck className="w-4 h-4 shrink-0" />
-                          <span className="truncate">Carregamento</span>
+                          <span className="whitespace-nowrap">Carregamento</span>
                         </button>
 
                         <button
                           type="button"
                           disabled={activeTmrTimer.status !== 'idle'}
                           onClick={() => setSelectedTipoProcesso('Descarregamento')}
-                          className={`px-2 sm:px-3 py-2.5 min-h-[44px] rounded-xl text-[11px] sm:text-xs font-black uppercase tracking-wider flex items-center justify-center gap-1.5 sm:gap-2 border transition-all ${
+                          className={`px-2 sm:px-3 py-2.5 min-h-[44px] rounded-xl text-[10.5px] sm:text-xs font-black uppercase tracking-normal sm:tracking-wider flex items-center justify-center gap-1 sm:gap-2 border transition-colors ${
                             (activeTmrTimer.status === 'idle' ? selectedTipoProcesso : activeTmrTimer.tipoProcesso) === 'Descarregamento'
-                              ? 'bg-sky-500 text-slate-950 border-sky-300 shadow'
+                              ? 'bg-sky-500 text-slate-950 border-sky-300'
                               : 'bg-[#151b23] text-slate-300 border-[#222d3a] hover:border-sky-500/40'
                           } ${activeTmrTimer.status !== 'idle' ? 'opacity-80 cursor-not-allowed' : 'cursor-pointer'}`}
                         >
                           <Truck className="w-4 h-4 shrink-0" />
-                          <span className="truncate">Descarregamento</span>
+                          <span className="sm:hidden whitespace-nowrap">Descarga</span>
+                          <span className="hidden sm:inline whitespace-nowrap">Descarregamento</span>
                         </button>
                       </div>
                     </div>
 
-                    <div className="lg:col-span-6 flex flex-col gap-1.5">
-                      <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 text-center lg:text-left">
-                        Carreta / Placa
-                      </span>
+                    <div
+                      className={`lg:col-span-6 flex flex-col gap-2 rounded-xl transition-colors ${
+                        activeTmrTimer.status === 'idle' && carretaSelectionError && !carretaPlacaInput
+                          ? 'p-2.5 bg-rose-950/20 border border-rose-500/70'
+                          : ''
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+                          Carreta / Placa (Selecione 1 das 3)
+                        </span>
+                        {normalizeCarretaPlate(
+                          activeTmrTimer.status === 'idle' ? carretaPlacaInput : activeTmrTimer.carreta
+                        ) ? (
+                          <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-emerald-300">
+                            ✓ {normalizeCarretaPlate(activeTmrTimer.status === 'idle' ? carretaPlacaInput : activeTmrTimer.carreta)}
+                          </span>
+                        ) : (
+                          <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-rose-500/20 border border-rose-500/40 text-rose-300">
+                            Obrigatório
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Seleção rápida com 1 toque para as 3 carretas fixas */}
+                      <div className="grid grid-cols-3 gap-2">
+                        {FIXED_TMR_CARRETA_PLATES.map(plate => {
+                          const currentPlate = normalizeCarretaPlate(
+                            activeTmrTimer.status === 'idle' ? carretaPlacaInput : activeTmrTimer.carreta
+                          );
+                          const isSelected = currentPlate === plate;
+                          const plateSummary = todayCarretasSummary.find(c => c.carreta === plate);
+
+                          return (
+                            <button
+                              key={`quick_plate_${plate}`}
+                              type="button"
+                              disabled={activeTmrTimer.status !== 'idle'}
+                              onClick={() => handleSelectCarretaPlate(plate)}
+                              className={`px-2 py-2.5 min-h-[44px] rounded-xl border font-mono font-black text-xs tracking-wider transition-colors flex flex-col items-center justify-center gap-0.5 ${
+                                isSelected
+                                  ? 'bg-amber-500 text-slate-950 border-amber-300 shadow-sm'
+                                  : 'bg-[#151b23] text-slate-200 border-[#222d3a] hover:border-amber-500/45'
+                              } ${activeTmrTimer.status !== 'idle' ? 'opacity-80 cursor-not-allowed' : 'cursor-pointer'}`}
+                            >
+                              <span>{plate}</span>
+                              <span
+                                className={`text-[9px] font-sans font-bold uppercase ${
+                                  isSelected
+                                    ? 'text-slate-900'
+                                    : plateSummary?.hasBothProcesses
+                                    ? 'text-emerald-400'
+                                    : (plateSummary?.totalProcessosCount || 0) > 0
+                                    ? 'text-sky-400'
+                                    : 'text-slate-500'
+                                }`}
+                              >
+                                {plateSummary?.hasBothProcesses
+                                  ? `TMR ${plateSummary.tmrCicloFormattedHHMM}`
+                                  : plateSummary && plateSummary.descarregamentoCount > 0
+                                  ? `Desc ${plateSummary.descarregamentoAvgFormattedHHMM}`
+                                  : plateSummary && plateSummary.carregamentoCount > 0
+                                  ? `Carreg ${plateSummary.carregamentoAvgFormattedHHMM}`
+                                  : 'Sem reg.'}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
 
                       <div className="flex items-center gap-2">
                         <div className="relative flex-1 min-w-0">
@@ -1783,14 +2137,14 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
                                 handleClearSelectedCarretaPlate();
                               }
                             }}
-                            className={`w-full min-h-[44px] appearance-none pl-4 pr-10 rounded-xl bg-[#151b23] border text-xs sm:text-sm font-mono font-black text-center tracking-wider uppercase outline-none transition-all ${
+                            className={`w-full min-h-[42px] appearance-none pl-4 pr-10 rounded-xl bg-[#151b23] border text-xs sm:text-sm font-mono font-black text-center tracking-wider uppercase outline-none transition-colors ${
                               (activeTmrTimer.status === 'idle' ? carretaPlacaInput : activeTmrTimer.carreta)
                                 ? 'border-amber-400/60 text-amber-300'
-                                : 'border-[#222d3a] text-slate-300 hover:border-slate-500/60'
+                                : 'border-rose-500/40 text-slate-300 hover:border-amber-500/50'
                             } ${activeTmrTimer.status !== 'idle' ? 'opacity-80 cursor-not-allowed' : 'cursor-pointer'}`}
                           >
                             <option value="" className="bg-[#11151c] text-slate-400 font-sans font-bold">
-                              Selecionar placa...
+                              Selecionar carreta obrigatória...
                             </option>
                             {carretaPlatesList.map(plate => (
                               <option key={plate} value={plate} className="bg-[#11151c] text-white font-mono font-bold">
@@ -1807,7 +2161,7 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
                           onClick={() => setShowAddCarretaInput(prev => !prev)}
                           title="Adicionar outra placa na lista"
                           aria-label="Adicionar outra placa na lista"
-                          className={`w-[44px] h-[44px] shrink-0 rounded-xl border flex items-center justify-center transition-all ${
+                          className={`w-[42px] h-[42px] shrink-0 rounded-xl border flex items-center justify-center transition-colors ${
                             activeTmrTimer.status !== 'idle'
                               ? 'bg-[#151b23] border-[#222d3a] text-slate-500 opacity-60 cursor-not-allowed'
                               : showAddCarretaInput
@@ -1822,12 +2176,12 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
                           <button
                             type="button"
                             onClick={handleClearSelectedCarretaPlate}
-                            title="Excluir placa selecionada"
-                            aria-label="Excluir placa selecionada"
-                            className="px-3 h-[44px] shrink-0 rounded-xl bg-rose-500/15 hover:bg-rose-500/30 border border-rose-500/35 text-rose-300 text-[10px] font-black uppercase flex items-center justify-center gap-1 cursor-pointer transition-all"
+                            title="Limpar carreta selecionada"
+                            aria-label="Limpar carreta selecionada"
+                            className="px-3 h-[42px] shrink-0 rounded-xl bg-rose-500/15 hover:bg-rose-500/30 border border-rose-500/35 text-rose-300 text-[10px] font-black uppercase flex items-center justify-center gap-1 cursor-pointer transition-colors"
                           >
                             <X className="w-3.5 h-3.5 shrink-0" />
-                            <span className="hidden sm:inline">Excluir</span>
+                            <span className="hidden sm:inline">Limpar</span>
                           </button>
                         )}
 
@@ -1839,7 +2193,7 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
                               onClick={() => handleDeleteCustomCarretaPlate(carretaPlacaInput)}
                               title="Remover placa cadastrada da lista"
                               aria-label="Remover placa cadastrada da lista"
-                              className="w-[44px] h-[44px] shrink-0 rounded-xl bg-[#151b23] hover:bg-rose-500/20 border border-[#222d3a] hover:border-rose-500/40 text-slate-400 hover:text-rose-300 flex items-center justify-center cursor-pointer transition-all"
+                              className="w-[42px] h-[42px] shrink-0 rounded-xl bg-[#151b23] hover:bg-rose-500/20 border border-[#222d3a] hover:border-rose-500/40 text-slate-400 hover:text-rose-300 flex items-center justify-center cursor-pointer transition-colors"
                             >
                               <Trash2 className="w-4 h-4 shrink-0" />
                             </button>
@@ -1887,203 +2241,125 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
 
                       <p className="text-[10px] text-slate-400 text-center lg:text-left leading-snug">
                         {carretaPlacaInput
-                          ? `Placa ${carretaPlacaInput} mantida ao alternar processo ou finalizar até ser excluída.`
-                          : 'Selecione uma placa na lista suspensa ou clique em + para cadastrar.'}
+                          ? `Placa ${carretaPlacaInput} selecionada — alterne entre Descarregamento e Carregamento para compor o TMR.`
+                          : 'Toque em uma das 3 carretas acima para liberar o cronômetro.'}
                       </p>
                     </div>
                   </div>
 
-                  {/* Relógios e Botões */}
-                  <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pt-3 border-t border-[#222d3a]">
-                    <div className="flex items-start sm:items-center gap-3 min-w-0">
-                      <div
-                        className={`w-11 h-11 rounded-xl border shrink-0 flex items-center justify-center ${
-                          activeTmrTimer.status === 'running'
-                            ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-400'
-                            : activeTmrTimer.status === 'paused'
-                            ? 'bg-amber-500/15 border-amber-500/40 text-amber-400'
-                            : 'bg-[#151b23] border-[#222d3a] text-slate-400'
-                        }`}
-                      >
-                        <Clock className="w-5 h-5" />
-                      </div>
+                  {/* Relógios e Botões (isolado em React.memo para não re-renderizar a página a cada segundo) */}
+                  <TmrTimerClockAndActions
+                    activeTmrTimer={activeTmrTimer}
+                    selectedCarreta={carretaPlacaInput}
+                    todayTmrDayStats={todayTmrDayStats}
+                    todayTmrGoalEval={todayTmrGoalEval}
+                    tmrFeedback={tmrFeedback}
+                    onRequestAction={handleRequestTmrAction}
+                    onMissingCarreta={handleMissingCarreta}
+                  />
 
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="text-[10px] font-black uppercase tracking-widest text-slate-400">
-                            Cronômetro TMR Carretas
-                          </span>
-                          {activeTmrTimer.status === 'running' && (
-                            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-[10px] font-black uppercase">
-                              <span className="relative flex h-2 w-2">
-                                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                                <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
+                  {/* Resumo Hoje por Carreta: Descarregamento + Carregamento = TMR */}
+                  <div className="mt-4 pt-3 border-t border-[#222d3a] flex flex-col gap-2.5">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="text-[10px] font-black uppercase tracking-wider text-sky-400 flex items-center gap-1.5">
+                        <Truck className="w-3.5 h-3.5 shrink-0" />
+                        TMR Hoje por Carreta (Descarregamento + Carregamento)
+                      </span>
+                      <span className="text-[10px] font-mono text-slate-400">
+                        Meta ciclo: ≤ {TMR_CARRETA_META_LABEL} ({TMR_CARRETA_META_MINUTES}m)
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      {todayCarretasSummary.map(item => {
+                        const isSelected =
+                          normalizeCarretaPlate(
+                            activeTmrTimer.status === 'idle' ? carretaPlacaInput : activeTmrTimer.carreta
+                          ) === item.carreta;
+                        const canSelect = activeTmrTimer.status === 'idle';
+
+                        return (
+                          <div
+                            key={`emp_carreta_sum_${item.carreta}`}
+                            onClick={() => {
+                              if (canSelect) handleSelectCarretaPlate(item.carreta);
+                            }}
+                            className={`p-3 rounded-xl border transition-colors flex flex-col gap-2 ${
+                              isSelected
+                                ? 'bg-amber-500/10 border-amber-400/60'
+                                : 'bg-[#0d1218] border-[#1e293b]'
+                            } ${canSelect ? 'cursor-pointer hover:border-amber-500/40' : ''}`}
+                          >
+                            <div className="flex items-center justify-between gap-1.5">
+                              <span className="font-mono font-black text-xs text-white tracking-wider">
+                                {item.carreta}
                               </span>
-                              Em {activeTmrTimer.tipoProcesso}
-                            </span>
-                          )}
-                          {activeTmrTimer.status === 'paused' && (
-                            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-400 text-[10px] font-black uppercase">
-                              ⏸ Pausado ({activeTmrTimer.tipoProcesso})
-                            </span>
-                          )}
-                          {activeTmrTimer.status === 'idle' && (
-                            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-[#151b23] border border-[#222d3a] text-slate-400 text-[10px] font-bold uppercase">
-                              Aguardando Início
-                            </span>
-                          )}
-                        </div>
-
-                        <div className="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-baseline gap-2.5 sm:gap-4 mt-2">
-                          <div className="flex items-baseline gap-1.5">
-                            <span className="text-[10px] font-bold uppercase text-slate-400">Sessão:</span>
-                            <span
-                              data-testid="tmr-session-clock"
-                              className={`font-mono text-xl sm:text-3xl font-black tracking-wider ${
-                                activeTmrTimer.status === 'running'
-                                  ? 'text-emerald-400'
-                                  : activeTmrTimer.status === 'paused'
-                                  ? 'text-amber-400'
-                                  : 'text-slate-200'
-                              }`}
-                            >
-                              {formatSecondsToClock(currentTmrSessionSec)}
-                            </span>
-                          </div>
-
-                          <div className="flex items-baseline gap-1.5 sm:pl-3 sm:border-l sm:border-[#222d3a] flex-wrap">
-                            <span className="text-[10px] font-bold uppercase text-slate-400">Média:</span>
-                            <span
-                              className={`font-mono text-sm sm:text-base font-black ${
-                                todayTmrGoalEval.carretasCount === 0
-                                  ? 'text-slate-400'
-                                  : todayTmrGoalEval.atingiuMeta
-                                  ? 'text-emerald-400'
-                                  : 'text-rose-400'
-                              }`}
-                            >
-                              {todayTmrGoalEval.carretasCount > 0 ? todayTmrGoalEval.avgFormattedHHMM : '--:--'} / {TMR_CARRETA_META_LABEL}
-                            </span>
-                            <span className="text-[10px] font-mono text-slate-400">
-                              ({todayTmrGoalEval.carretasCount})
-                            </span>
-                          </div>
-
-                          <div className="col-span-2 sm:col-span-1 flex items-baseline gap-2 sm:pl-3 sm:border-l sm:border-[#222d3a] text-[10px] font-mono text-slate-300 flex-wrap">
-                            <span>
-                              Carreg.: <strong className="text-amber-400">{todayTmrGoalEval.carregamentoCount}</strong>
-                              {todayTmrGoalEval.carregamentoCount > 0 && ` (${todayTmrGoalEval.carregamentoAvgFormattedHHMM})`}
-                            </span>
-                            <span>·</span>
-                            <span>
-                              Descarreg.: <strong className="text-sky-400">{todayTmrGoalEval.descarregamentoCount}</strong>
-                              {todayTmrGoalEval.descarregamentoCount > 0 && ` (${todayTmrGoalEval.descarregamentoAvgFormattedHHMM})`}
-                            </span>
-                          </div>
-
-                          {((todayTmrDayStats?.totalPausedSeconds || 0) > 0 || currentTmrPausedSec > 0) && (
-                            <div className="flex items-baseline gap-1.5 sm:pl-3 sm:border-l sm:border-[#222d3a]">
-                              <span className="text-[10px] font-bold uppercase text-slate-400">Pausa:</span>
-                              <span className="font-mono text-xs font-bold text-amber-400">
-                                {formatSecondsToClock(
-                                  activeTmrTimer.status !== 'idle'
-                                    ? currentTmrPausedSec
-                                    : todayTmrDayStats?.totalPausedSeconds || 0
-                                )}
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[9px] font-black uppercase ${
+                                  item.activeProcess
+                                    ? 'bg-sky-500/20 text-sky-300 border border-sky-500/35'
+                                    : item.hasBothProcesses
+                                    ? item.tmrWithinMeta
+                                      ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                                      : 'bg-rose-500/15 text-rose-300 border border-rose-500/30'
+                                    : item.totalProcessosCount > 0
+                                    ? 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
+                                    : 'bg-slate-800 text-slate-400'
+                                }`}
+                              >
+                                {item.activeProcess
+                                  ? `Em ${item.activeProcess.tipoProcesso === 'Descarregamento' ? 'Desc.' : 'Carreg.'}`
+                                  : item.hasBothProcesses
+                                  ? item.tmrWithinMeta
+                                    ? '✓ Na Meta'
+                                    : '⚠ Acima'
+                                  : item.totalProcessosCount > 0
+                                  ? 'Parcial'
+                                  : 'Aguardando'}
                               </span>
                             </div>
-                          )}
-                        </div>
 
-                        {activeTmrTimer.status !== 'idle' && (
-                          <p className="text-[11px] text-slate-400 mt-1.5">
-                            Início: <strong className="font-mono text-slate-200">{activeTmrTimer.sessionStartTimeStr}</strong>
-                            {activeTmrTimer.carreta && (
-                              <>
-                                {' '}· Carreta: <strong className="font-mono text-amber-300">{activeTmrTimer.carreta}</strong>
-                              </>
-                            )}
-                          </p>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Botões: Iniciar/Finalizar Processo e Pausa/Retomar Processo */}
-                    <div className="grid grid-cols-2 sm:flex sm:items-center gap-2.5 sm:gap-3 w-full lg:w-auto shrink-0">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setPendingTmrConfirm(activeTmrTimer.status === 'idle' ? 'start' : 'finish')
-                        }
-                        className={`px-3 sm:px-5 py-3 min-h-[44px] rounded-xl font-black text-[11px] sm:text-xs uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer transition-all shadow-md ${
-                          activeTmrTimer.status === 'idle'
-                            ? 'bg-emerald-600 hover:bg-emerald-500 text-white border border-emerald-400/50'
-                            : 'bg-rose-600 hover:bg-rose-500 text-white border border-rose-400/50'
-                        }`}
-                      >
-                        {activeTmrTimer.status === 'idle' ? (
-                          <>
-                            <Play className="w-4 h-4 fill-current shrink-0" />
-                            <span>Iniciar Processo</span>
-                          </>
-                        ) : (
-                          <>
-                            <Square className="w-4 h-4 fill-current shrink-0" />
-                            <span>Finalizar Processo</span>
-                          </>
-                        )}
-                      </button>
-
-                      <button
-                        type="button"
-                        disabled={activeTmrTimer.status === 'idle'}
-                        onClick={() =>
-                          setPendingTmrConfirm(activeTmrTimer.status === 'paused' ? 'resume' : 'pause')
-                        }
-                        title={
-                          activeTmrTimer.status === 'idle'
-                            ? 'Inicie a processo primeiro para utilizar a pausa'
-                            : activeTmrTimer.status === 'paused'
-                            ? 'Retomar cronômetro TMR do processo atual'
-                            : 'Pausar cronômetro TMR para cumprir outras demandas sem afetar a média'
-                        }
-                        className={`px-3 sm:px-5 py-3 min-h-[44px] rounded-xl font-black text-[11px] sm:text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition-all shadow-md ${
-                          activeTmrTimer.status === 'idle'
-                            ? 'bg-[#151b23] text-slate-500 border border-[#222d3a] opacity-60 cursor-not-allowed shadow-none'
-                            : activeTmrTimer.status === 'paused'
-                            ? 'bg-blue-600 hover:bg-blue-500 text-white border border-blue-400/50 cursor-pointer animate-pulse'
-                            : 'bg-amber-500 hover:bg-amber-400 text-slate-950 border border-amber-300/60 cursor-pointer'
-                        }`}
-                      >
-                        {activeTmrTimer.status === 'paused' ? (
-                          <>
-                            <Play className="w-4 h-4 fill-current shrink-0" />
-                            <span>Retomar Processo</span>
-                          </>
-                        ) : (
-                          <>
-                            <Pause className="w-4 h-4 fill-current shrink-0" />
-                            <span>Pausa</span>
-                          </>
-                        )}
-                      </button>
+                            <div className="grid grid-cols-3 gap-1.5 text-center">
+                              <div className="p-1.5 rounded-lg bg-[#151b23]">
+                                <span className="text-[8px] text-slate-400 font-bold uppercase block">Desc.</span>
+                                <span className="font-mono font-black text-[11px] text-sky-400 tabular-nums">
+                                  {item.descarregamentoCount > 0 ? item.descarregamentoAvgFormattedHHMM : '--:--'}
+                                </span>
+                              </div>
+                              <div className="p-1.5 rounded-lg bg-[#151b23]">
+                                <span className="text-[8px] text-slate-400 font-bold uppercase block">Carreg.</span>
+                                <span className="font-mono font-black text-[11px] text-amber-400 tabular-nums">
+                                  {item.carregamentoCount > 0 ? item.carregamentoAvgFormattedHHMM : '--:--'}
+                                </span>
+                              </div>
+                              <div className="p-1.5 rounded-lg bg-[#151b23] border border-[#222d3a]">
+                                <span className="text-[8px] text-slate-300 font-black uppercase block">TMR</span>
+                                <span
+                                  className={`font-mono font-black text-[11px] tabular-nums ${
+                                    item.totalProcessosCount === 0
+                                      ? 'text-slate-500'
+                                      : item.tmrWithinMeta
+                                      ? 'text-emerald-400'
+                                      : 'text-rose-400'
+                                  }`}
+                                >
+                                  {item.totalProcessosCount > 0 ? item.tmrCicloFormattedHHMM : '--:--'}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
-
-                  {tmrFeedback && (
-                    <div className="mt-3 px-3.5 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs font-bold flex items-center gap-2">
-                      <CheckCircle2 className="w-4 h-4 shrink-0" />
-                      <span>{tmrFeedback}</span>
-                    </div>
-                  )}
                 </div>
 
                 <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-2.5 bg-[#0d1218] p-2.5 sm:p-3 rounded-xl border border-purple-500/30">
                   <div className="grid grid-cols-2 sm:flex items-center gap-2 w-full md:w-auto">
                     <button
                       onClick={() => setTmrHistoryView(false)}
-                      className={`px-2.5 sm:px-3 py-2 min-h-[40px] rounded-lg text-[11px] sm:text-xs font-bold uppercase transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
-                        !tmrHistoryView ? 'bg-purple-600 text-white font-black shadow-md' : 'text-slate-400 hover:text-white bg-slate-900/60'
+                      className={`px-2.5 sm:px-3 py-2 min-h-[40px] rounded-lg text-[11px] sm:text-xs font-bold uppercase transition-colors cursor-pointer flex items-center justify-center gap-1.5 ${
+                        !tmrHistoryView ? 'bg-purple-600 text-white font-black' : 'text-slate-400 hover:text-white bg-slate-900/60'
                       }`}
                     >
                       <Layers className="w-3.5 h-3.5 shrink-0" />
@@ -2092,8 +2368,8 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
 
                     <button
                       onClick={() => setTmrHistoryView(true)}
-                      className={`px-2.5 sm:px-3 py-2 min-h-[40px] rounded-lg text-[11px] sm:text-xs font-bold uppercase transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
-                        tmrHistoryView ? 'bg-cyan-600 text-white font-black shadow-md' : 'text-slate-400 hover:text-white bg-slate-900/60'
+                      className={`px-2.5 sm:px-3 py-2 min-h-[40px] rounded-lg text-[11px] sm:text-xs font-bold uppercase transition-colors cursor-pointer flex items-center justify-center gap-1.5 ${
+                        tmrHistoryView ? 'bg-cyan-600 text-white font-black' : 'text-slate-400 hover:text-white bg-slate-900/60'
                       }`}
                     >
                       <History className="w-3.5 h-3.5 shrink-0" />
@@ -2110,7 +2386,7 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
                     <button
                       type="button"
                       onClick={() => setShowImportTmrModal(true)}
-                      className="w-full sm:w-auto px-3.5 py-2 min-h-[40px] rounded-lg text-xs font-black uppercase transition-all cursor-pointer flex items-center justify-center gap-1.5 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white shadow-md active:scale-95"
+                      className="w-full sm:w-auto px-3.5 py-2 min-h-[40px] rounded-lg text-xs font-black uppercase transition-colors cursor-pointer flex items-center justify-center gap-1.5 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white shadow-sm"
                       title="Importar arquivo JSON de Histórico TMR Concluídos"
                     >
                       <FileCode className="w-3.5 h-3.5 shrink-0" />
@@ -2131,9 +2407,9 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
                       myAssignedTmr.filter(t => t.status !== 'done').map(t => (
                         <div 
                           key={`tmr_item_${t.id}`}
-                          className={`p-4 bg-[#11151c] border rounded-xl flex flex-col gap-3 transition-all ${
+                          className={`p-4 bg-[#11151c] border rounded-xl flex flex-col gap-3 transition-colors ${
                             t.status === 'in_progress'
-                              ? 'border-blue-500/60 bg-blue-950/20 shadow-lg'
+                              ? 'border-blue-500/60 bg-blue-950/20'
                               : 'border-purple-500/40 bg-purple-950/10 hover:border-purple-500/60'
                           }`}
                         >
@@ -2155,7 +2431,7 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
                                 </span>
                                 <span className={`text-[9px] font-extrabold uppercase px-2 py-0.5 rounded-full ${
                                   t.status === 'in_progress'
-                                    ? 'bg-blue-500/20 text-blue-300 border border-blue-500/30 animate-pulse'
+                                    ? 'bg-blue-500/20 text-blue-300 border border-blue-500/30'
                                     : 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
                                 }`}>
                                   {t.status === 'in_progress' ? '⚡ Em Execução' : '⏳ Aguardando Início'}
@@ -2603,7 +2879,7 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
                                 </span>
                                 <span className={`text-[9px] font-extrabold uppercase px-2 py-0.5 rounded-full ${
                                   t.status === 'in_progress'
-                                    ? 'bg-amber-500/10 text-amber-400 border border-amber-500/20 animate-pulse'
+                                    ? 'bg-amber-500/10 text-amber-400 border border-amber-500/20'
                                     : 'bg-red-500/10 text-red-400 border border-red-500/20'
                                 }`}>
                                   {t.status === 'in_progress' ? 'Em Andamento' : 'Pendente'}
@@ -2894,7 +3170,7 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
 
           {/* POP OPERACIONAL MODAL WITH REQUIRED CIENTE AGREEMENT */}
           {showPopModal && (
-            <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="fixed inset-0 z-50 bg-slate-950/90 flex items-center justify-center p-4">
               <div className="bg-[#11151c] border border-sky-500/40 rounded-2xl p-6 max-w-2xl w-full flex flex-col gap-4 shadow-2xl">
                 <div className="flex items-center justify-between border-b border-slate-700 pb-3">
                   <div className="flex items-center gap-2">
@@ -2957,8 +3233,8 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
 
           {/* MODAL DE CONFIRMAÇÃO DO CRONÔMETRO TMR PRODUTIVIDADE OPERADORES */}
           {pendingTmrConfirm && (
-            <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 animate-fadeIn">
-              <div className="bg-[#11151c] border border-purple-500/50 rounded-2xl max-w-md w-full p-6 shadow-2xl flex flex-col gap-4">
+            <div className="fixed inset-0 z-50 bg-slate-950/90 flex items-center justify-center p-4">
+              <div className="bg-[#11151c] border border-purple-500/50 rounded-2xl max-w-md w-full p-6 shadow-xl flex flex-col gap-4">
                 <div className="flex items-center justify-between border-b border-[#222d3a] pb-3">
                   <h3 className="text-sm font-black uppercase tracking-wider text-white flex items-center gap-2">
                     <Clock className="w-4 h-4 text-amber-400" />
@@ -3005,11 +3281,15 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
                         </div>
                         <div className="flex justify-between">
                           <span className="text-slate-400">Tempo líquido nesta carreta:</span>
-                          <strong className="text-emerald-400">{formatSecondsToClock(currentTmrSessionSec)}</strong>
+                          <strong className="text-emerald-400">
+                            <TmrModalLiveClockValue activeTimer={activeTmrTimer} kind="elapsed" />
+                          </strong>
                         </div>
                         <div className="flex justify-between">
                           <span className="text-slate-400">Pausas descontadas:</span>
-                          <strong className="text-amber-400">{formatSecondsToClock(currentTmrPausedSec)}</strong>
+                          <strong className="text-amber-400">
+                            <TmrModalLiveClockValue activeTimer={activeTmrTimer} kind="paused" />
+                          </strong>
                         </div>
                         <div className="flex justify-between border-t border-[#222d3a] pt-1 mt-1">
                           <span className="text-slate-400">Meta média por carreta:</span>
@@ -3028,7 +3308,9 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
                   {pendingTmrConfirm === 'resume' && (
                     <p>
                       Tem certeza que deseja <strong className="text-blue-400">retomar o processo ({activeTmrTimer.tipoProcesso})</strong>? O cronômetro voltará a contar a partir de{' '}
-                      <strong className="font-mono text-white">{formatSecondsToClock(currentTmrSessionSec)}</strong>.
+                      <strong className="font-mono text-white">
+                        <TmrModalLiveClockValue activeTimer={activeTmrTimer} kind="elapsed" />
+                      </strong>.
                     </p>
                   )}
                 </div>
@@ -3044,7 +3326,7 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
                   <button
                     type="button"
                     onClick={handleConfirmTmrAction}
-                    className={`px-5 py-2.5 min-h-[42px] rounded-xl font-black text-xs uppercase cursor-pointer shadow-lg text-white text-center ${
+                    className={`px-5 py-2.5 min-h-[42px] rounded-xl font-black text-xs uppercase cursor-pointer shadow-sm text-white text-center ${
                       pendingTmrConfirm === 'start'
                         ? 'bg-emerald-600 hover:bg-emerald-500'
                         : pendingTmrConfirm === 'finish'
@@ -3063,7 +3345,7 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
 
           {/* MODAL DE RESULTADO AO FINALIZAR PROCESSO TMR (META 01:45 / CARRETA) */}
           {finishTmrGoalResult && (
-            <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4 animate-fadeIn">
+            <div className="fixed inset-0 z-50 bg-slate-950/90 flex items-center justify-center p-4">
               <div
                 className={`bg-[#11151c] border rounded-2xl max-w-md w-full p-6 shadow-2xl flex flex-col gap-4 ${
                   finishTmrGoalResult.atingiuMeta ? 'border-emerald-500/60' : 'border-rose-500/50'

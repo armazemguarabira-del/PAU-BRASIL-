@@ -26,6 +26,10 @@ export interface JsonDbSnapshot {
   tables: Record<string, any[]>;
 }
 
+// L1 em memória para garantir integridade do JSON Database e fallbacks offline mesmo com L2 desativado
+const l1JsonTables = new Map<string, any[]>();
+const l1TableSignatures = new Map<string, string>();
+
 /**
  * Salva uma tabela completa no JSON Database da empresa.
  */
@@ -34,27 +38,39 @@ export async function saveJsonTable<T extends { id?: string | number; _docId?: s
   tableName: string,
   records: T[]
 ): Promise<void> {
-  // Higieniza recursivamente contra senhas, tokens, hashes e secrets (Item 21)
-  const sanitizedRecords = sanitizeData(records);
+  const safeRecords = Array.isArray(records) ? records : [];
+  const firstId = safeRecords[0] ? String(safeRecords[0].id || safeRecords[0]._docId || '') : '';
+  const lastId = safeRecords.length > 0 ? String(safeRecords[safeRecords.length - 1].id || safeRecords[safeRecords.length - 1]._docId || '') : '';
+  const quickSig = `${safeRecords.length}:${firstId}:${lastId}`;
+
   const cacheKey = `json_db:${empresaId}:${tableName}`;
+  const prevSig = l1TableSignatures.get(cacheKey);
+
+  // Higieniza recursivamente contra senhas, tokens, hashes e secrets (Item 21)
+  const sanitizedRecords = sanitizeData(safeRecords);
+  l1JsonTables.set(cacheKey, sanitizedRecords);
+  l1TableSignatures.set(cacheKey, quickSig);
+
   await setHybridCacheCollection(cacheKey, sanitizedRecords, 1000 * 60 * 60 * 24); // TTL 24 horas
 
-  // Salva metadados da tabela
-  try {
-    const metaKey = `json_db_meta:${empresaId}`;
-    const metaRaw = localStorage.getItem(metaKey);
-    const metaObj: Record<string, JsonTableMeta> = metaRaw ? JSON.parse(metaRaw) : {};
-    
-    metaObj[tableName] = {
-      name: tableName,
-      count: sanitizedRecords.length,
-      lastUpdated: new Date().toISOString(),
-      version: (metaObj[tableName]?.version || 0) + 1,
-      sizeBytesEstimate: JSON.stringify(sanitizedRecords).length
-    };
+  // Atualiza metadados apenas quando houver alteração detectada para evitar I/O síncrono repetitivo
+  if (prevSig !== quickSig && typeof window !== 'undefined') {
+    try {
+      const metaKey = `json_db_meta:${empresaId}`;
+      const metaRaw = localStorage.getItem(metaKey);
+      const metaObj: Record<string, JsonTableMeta> = metaRaw ? JSON.parse(metaRaw) : {};
 
-    localStorage.setItem(metaKey, JSON.stringify(metaObj));
-  } catch (_) {}
+      metaObj[tableName] = {
+        name: tableName,
+        count: sanitizedRecords.length,
+        lastUpdated: new Date().toISOString(),
+        version: (metaObj[tableName]?.version || 0) + 1,
+        sizeBytesEstimate: sanitizedRecords.length * 256
+      };
+
+      localStorage.setItem(metaKey, JSON.stringify(metaObj));
+    } catch (_) {}
+  }
 }
 
 /**
@@ -66,7 +82,10 @@ export async function getJsonTable<T>(
 ): Promise<T[]> {
   const cacheKey = `json_db:${empresaId}:${tableName}`;
   const result = await getHybridCacheCollection<T>(cacheKey, true);
-  return result?.data || [];
+  if (result?.data) {
+    return result.data;
+  }
+  return (l1JsonTables.get(cacheKey) as T[]) || [];
 }
 
 /**

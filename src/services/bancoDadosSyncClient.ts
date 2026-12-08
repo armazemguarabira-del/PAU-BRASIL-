@@ -224,6 +224,7 @@ export function formatEmpresaStateToPublicPayload(state: any, empresaId?: string
 }
 
 let debounceTimer: any = null;
+const lastAutoSyncHashByCompany = new Map<string, string>();
 
 /**
  * Dispara sincronização automática com debounce para evitar requisições excessivas
@@ -234,8 +235,14 @@ export function triggerAutoSyncFromState(state: any, empresaId?: string, delayMs
     try {
       const payload = formatEmpresaStateToPublicPayload(state, empresaId);
       if (Object.keys(payload).length > 0) {
+        const cid = empresaId || 'demo';
+        const serialized = JSON.stringify(payload);
+        if (lastAutoSyncHashByCompany.get(cid) === serialized) {
+          return;
+        }
         syncAllEntitiesToPublic(payload).then((res) => {
           if (res.success) {
+            lastAutoSyncHashByCompany.set(cid, serialized);
             console.log('[SyncClient] Sincronização automática com /public/banco-dados/hoje/ concluída com sucesso:', res.synced);
           }
         }).catch(err => {

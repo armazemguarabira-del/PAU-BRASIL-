@@ -214,7 +214,7 @@ body.light-theme::before {
   background: var(--surf);
   border: 1px solid var(--edge);
   border-radius: clamp(6px, 0.8vw, 10px);
-  transition: all 0.25s ease-in-out;
+  transition: border-color 0.2s ease-in-out, box-shadow 0.2s ease-in-out;
 }
 
 .g-card:hover {
@@ -918,4 +918,30 @@ table td,
     gap: 4px !important;
   }
 }
+
+/* Mobile Android WebView GPU compositing stability (< 768px):
+   Avoid fixed background attachments, fixed pseudo-overlays, and heavy backdrop filters
+   that trigger horizontal scanline/tile tearing during scrolling and live timer updates. */
+@media (max-width: 768px) {
+  html,
+  body {
+    overflow-x: hidden;
+  }
+
+  body.light-theme {
+    background-attachment: scroll !important;
+  }
+
+  body::before,
+  body.light-theme::after {
+    display: none !important;
+  }
+
+  .g-card,
+  .g-card:hover {
+    transition: none !important;
+    box-shadow: none !important;
+  }
+}
+
 

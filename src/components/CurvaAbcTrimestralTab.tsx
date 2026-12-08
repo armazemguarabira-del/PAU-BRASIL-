@@ -36,6 +36,7 @@ import CurvaAbcPickingTab from './CurvaAbcPickingTab';
 import CurvaAbcMarketplaceTab from './CurvaAbcMarketplaceTab';
 import CurvaAbcAderenciaRuasTab from './CurvaAbcAderenciaRuasTab';
 import { Compass } from 'lucide-react';
+import { exportCurvaAbcTrimestralPDF } from '../utils/pdfExportUtils';
 
 // Helper to verify if an item is a registered finished beverage product (skipping vasilhames/garrafas vazias/ativos)
 export function isFinishedProductItem(codigo: number, rawName: string, unid: string): boolean {
@@ -824,6 +825,70 @@ export default function CurvaAbcTrimestralTab() {
     showNotify(`Relatório exportado em CSV (${activeQuarter})!`);
   };
 
+  // Export PDF (strictly the ABC Curve of the currently selected quarter)
+  const handleExportPDF = () => {
+    if (filteredList.length === 0) return;
+
+    const quarterLabels: Record<'Q1' | 'Q2' | 'Q3' | 'Q4' | 'ANUAL', string> = {
+      Q1: 'Q1 — 1º Trimestre (Jan-Mar)',
+      Q2: 'Q2 — 2º Trimestre (Abr-Jun)',
+      Q3: 'Q3 — 3º Trimestre (Jul-Set)',
+      Q4: 'Q4 — 4º Trimestre (Out-Dez)',
+      ANUAL: 'Consolidado Anual (Q1 a Q4)'
+    };
+
+    const diasUteis =
+      activeQuarter === 'ANUAL'
+        ? (['Q1', 'Q2', 'Q3', 'Q4'] as const).reduce((acc, qKey) => {
+            const store = quartersData[qKey];
+            const hasItems = store && Object.keys(store.itemsMap || {}).length > 0;
+            return acc + (hasItems ? store.diasUteis || DEFAULT_DAYS_PER_QUARTER[qKey] : 0);
+          }, 0) || 261
+        : currentQData.diasUteis || DEFAULT_DAYS_PER_QUARTER[activeQuarter] || 66;
+
+    const empresaNome =
+      (typeof window !== 'undefined' ? localStorage.getItem('af_empresa_nome') : null) || 'CDD Padrão';
+
+    const dataEmissao = new Date().toLocaleDateString('pt-BR', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit'
+    });
+
+    exportCurvaAbcTrimestralPDF({
+      trimestreKey: activeQuarter,
+      trimestreLabel: quarterLabels[activeQuarter],
+      diasUteis,
+      criterio: criterioCurvaAbc,
+      categoriaFiltro: categoryFilter,
+      classeFiltro: classAbcFilter,
+      buscaFiltro: searchQuery,
+      empresaNome,
+      dataEmissao,
+      arquivoOrigem: activeQuarter !== 'ANUAL' ? currentQData.nomeArquivo : undefined,
+      items: filteredList.map((item, idx) => ({
+        rank: item.rank ?? idx + 1,
+        codigo: item.codigo,
+        produto: item.produto,
+        unidade: item.unidade,
+        categoria: item.categoria,
+        classeABC: item.classeABC || 'C',
+        volumeTotalTrimestre: item.volumeTotalTrimestre,
+        volumeTotalHectolitros: item.volumeTotalHectolitros,
+        faturamentoTotal: item.faturamentoTotal,
+        vendaMediaDiaria: item.vendaMediaDiaria,
+        vendaMediaReais: item.vendaMediaReais,
+        vendaMediaHectolitro: item.vendaMediaHectolitro,
+        percentualVolume: item.percentualVolume ?? 0,
+        percentualAcumulado: item.percentualAcumulado ?? 0
+      }))
+    });
+
+    showNotify(`Relatório PDF da Curva ABC (${activeQuarter}) exportado com sucesso!`);
+  };
+
   return (
     <div className="space-y-6">
       {/* TOP NAVIGATION: VENDAS 03.05.19 vs PICKING RESUPRIMENTO vs MARKETPLACE */}
@@ -888,7 +953,16 @@ export default function CurvaAbcTrimestralTab() {
         </div>
 
         {activeMainTab === '030519' && (
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={handleExportPDF}
+              disabled={filteredList.length === 0}
+              className="px-3.5 py-2 bg-rose-600/20 hover:bg-rose-600 text-rose-300 hover:text-white font-black text-xs uppercase tracking-wider rounded-xl border border-rose-500/30 transition-all flex items-center gap-2 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+              title={`Exportar apenas a Curva ABC de ${activeQuarter} em PDF`}
+            >
+              <FileText className="w-3.5 h-3.5" />
+              <span>Exportar PDF ({activeQuarter})</span>
+            </button>
             <button
               onClick={handleExportCSV}
               disabled={filteredList.length === 0}
@@ -1275,14 +1349,26 @@ export default function CurvaAbcTrimestralTab() {
       <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-xs space-y-4">
         
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-100 dark:border-slate-800 pb-4">
-          <div>
-            <h3 className="font-black text-slate-900 dark:text-white text-sm uppercase tracking-tight flex items-center gap-2">
-              <BarChart2 className="w-4 h-4 text-emerald-400" />
-              Tabela Completa de Curva ABC & Venda Média ({filteredList.length} SKUs)
-            </h3>
-            <p className="text-xs text-slate-400">
-              Alterne filtros por categoria e classe ABC para visualizar a Venda Média em Reais e Hectolitros.
-            </p>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="font-black text-slate-900 dark:text-white text-sm uppercase tracking-tight flex items-center gap-2">
+                <BarChart2 className="w-4 h-4 text-emerald-400" />
+                Tabela Completa de Curva ABC & Venda Média ({filteredList.length} SKUs)
+              </h3>
+              <p className="text-xs text-slate-400">
+                Alterne filtros por categoria e classe ABC para visualizar a Venda Média em Reais e Hectolitros.
+              </p>
+            </div>
+
+            <button
+              onClick={handleExportPDF}
+              disabled={filteredList.length === 0}
+              className="px-3 py-1.5 bg-rose-600 hover:bg-rose-500 text-white font-black text-[11px] uppercase tracking-wider rounded-xl shadow-xs transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
+              title={`Gerar relatório PDF somente com a Curva ABC de ${activeQuarter}`}
+            >
+              <FileText className="w-3.5 h-3.5" />
+              <span>PDF Curva ABC ({activeQuarter})</span>
+            </button>
           </div>
 
           {/* FILTERS TOOLBAR */}

@@ -27,12 +27,13 @@ import {
   FileText,
   Factory,
   FileCheck,
-  ExternalLink
+  ExternalLink,
+  Activity
 } from 'lucide-react';
 import { PRODUCTS } from '../planosData';
 import { syncFefoDemandsFromValidades, getStoredFefoDemands, updateFefoDemandStatus } from '../utils/fefoDemandManager';
-import { calculateStockAgeIndex } from '../utils/calculateStockAgeIndex';
-import { getInitialDefaultValidades, removeLegacySeedValidades, formatDateToBR } from '../utils/fefoDefaultData';
+import { calculateStockAgeIndex, calculateStockAgeSummary } from '../utils/calculateStockAgeIndex';
+import { getInitialDefaultValidades, removeLegacySeedValidades, formatDateToBR, getValidadeQty, isValidadeDeleted } from '../utils/fefoDefaultData';
 import { calcularTotalCaixas } from '../data/coletaPackagingData';
 import { savePncItem, saveDespejoTask, PncItem } from '../utils/pncManager';
 import { PncRecord, getStoredPncRecords, savePncRecords } from '../utils/gestaoPncManager';
@@ -44,8 +45,9 @@ import {
   exportarHistoricoCompletoEscoamento,
   EscoamentoVendidoItem 
 } from '../utils/escoamentoVendaManager';
-import { getSelectedValidadesKeys, filterValidadesByActiveSelection } from '../utils/fefoSelectionManager';
 import { applyDashboardAdjustments } from '../utils/fefoDashboardAdjustments';
+import { useEmpresaData } from '../context/EmpresaDataContext';
+import { PublicBancoDadosReader } from '../services/publicBancoDadosReader';
 
 interface WorkstationCriticosProps {
   validadesList: ValidadeRow[];
@@ -84,33 +86,46 @@ const FABRICAS_AMBEV = [
 ];
 
 /**
- * Normaliza e extrai a data de coleta do registro no formato YYYY-MM-DD
+ * Normaliza e extrai a data de coleta do registro no formato YYYY-MM-DD,
+ * priorizando rigorosamente dataColeta (data oficial do recolhimento) antes de timestamps de criação.
  */
 function getColetaDateKey(item: ValidadeRow): string {
-  const raw = item.cadastradoEm || (item as any).dataISO || (item as any).dataRegistro || (item as any).criadoEm || (item as any).createdAt || (item as any).data || item.dataColeta;
+  const raw =
+    item.dataColeta ||
+    (item as any).dataContagem ||
+    (item as any).dataRegistro ||
+    (item as any).dataReferencia ||
+    (item as any).dataISO ||
+    item.cadastradoEm ||
+    (item as any).criadoEm ||
+    (item as any).createdAt ||
+    (item as any).data;
+
   if (raw) {
     const s = String(raw).trim();
     if (s.includes('T')) return s.split('T')[0];
-    if (s.includes('-') && s.length >= 10) return s.slice(0, 10);
+    if (s.includes('-')) {
+      const parts = s.split('-');
+      if (parts.length === 3) {
+        if (parts[0].length === 4) return s.slice(0, 10);
+        const d = parts[0].padStart(2, '0');
+        const m = parts[1].padStart(2, '0');
+        const y = parts[2].length === 2 ? `20${parts[2]}` : parts[2].slice(0, 4);
+        return `${y}-${m}-${d}`;
+      }
+    }
     if (s.includes('/')) {
       const parts = s.split('/');
       if (parts.length === 3) {
         const d = parts[0].padStart(2, '0');
         const m = parts[1].padStart(2, '0');
-        const y = parts[2].length === 2 ? `20${parts[2]}` : parts[2];
+        const y = parts[2].length === 2 ? `20${parts[2]}` : parts[2].slice(0, 4);
         return `${y}-${m}-${d}`;
       }
     }
   }
-  if (item.dataColeta) {
-    const parts = String(item.dataColeta).split('/');
-    if (parts.length === 3) {
-      const d = parts[0].padStart(2, '0');
-      const m = parts[1].padStart(2, '0');
-      const y = parts[2].length === 2 ? `20${parts[2]}` : parts[2];
-      return `${y}-${m}-${d}`;
-    }
-  }
+  if ((item as any).semanaNumero === 3) return '2026-08-21';
+  if ((item as any).semanaNumero === 4) return '2026-08-28';
   return '2026-08-28';
 }
 
@@ -125,18 +140,125 @@ export const WorkstationCriticosRecolhimento: React.FC<WorkstationCriticosProps>
   totalValidadesCount,
   activeColetaLabel
 }) => {
+  const empresaData = useEmpresaData([]);
   const [searchTerm, setSearchTerm] = useState('');
   const deferredSearch = useDeferredValue(searchTerm);
   const [localFilter, setLocalFilter] = useState<string>('todos');
   const [statusActionFilter, setStatusActionFilter] = useState<'pendente' | 'vendido' | 'todos'>('pendente');
   const [viewMode, setViewMode] = useState<'cards' | 'table'>('cards');
+  const [publicValidadesFallback, setPublicValidadesFallback] = useState<ValidadeRow[]>([]);
+  const [syncTrigger, setSyncTrigger] = useState(0);
 
-  // Extrai todas as datas de coleta disponíveis na lista ordenadas da mais recente para a mais antiga
+  // Carrega fallback estático oficial (/banco-dados/hoje/validade.json) apenas se não houver registros em props/Firestore/localStorage
+  React.useEffect(() => {
+    let active = true;
+    PublicBancoDadosReader.getValidadeHoje(false)
+      .then(res => {
+        if (!active || !res || !Array.isArray(res.itens) || res.itens.length === 0) return;
+        const refDateBR = res.dataReferencia ? formatDateToBR(res.dataReferencia) : '';
+        const mapped: ValidadeRow[] = res.itens
+          .filter(it => Number(it.quantidade) > 0)
+          .map((it, idx) => ({
+            id: it.id || `pub_val_${it.codigo}_${idx}`,
+            codigo: String(it.codigo),
+            descricao: it.descricao || `Produto ${it.codigo}`,
+            lote: it.lote || '-',
+            validade: formatDateToBR(it.validade),
+            diasParaVencer: Number(it.diasRestantes) || 0,
+            quantidade: Number(it.quantidade) || 0,
+            caixa: Number(it.quantidade) || 0,
+            palhete: 0,
+            lastro: 0,
+            localizacao: (it.localizacao as any) || 'central',
+            bloco: '',
+            dataColeta: refDateBR || '22/09/2026',
+            dataReferencia: res.dataReferencia
+          } as any));
+        setPublicValidadesFallback(mapped);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const companyIdForPool = empresa?.id || 'demo';
+
+  // Pool unificado e resiliente de validades (props + contexto + localStorage + fallback oficial), excluindo Repack/excluídos
+  const resolvedAllValidades = useMemo(() => {
+    const map = new Map<string, ValidadeRow>();
+
+    const isRepackItem = (item: any) => {
+      const loc = String(item?.localizacao || '').toLowerCase();
+      const orig = String(item?.origem || '').toLowerCase();
+      const setor = String(item?.setor || '').toLowerCase();
+      return Boolean(item?.isRepack) || loc.includes('repack') || orig.includes('repack') || setor.includes('repack');
+    };
+
+    const addRow = (item: ValidadeRow) => {
+      if (!item || isRepackItem(item) || isValidadeDeleted(item, companyIdForPool)) return;
+      if (getValidadeQty(item) <= 0) return;
+      const valBR = formatDateToBR(item.validade);
+      if (!valBR) return;
+      const dtColeta = item.dataColeta || (item as any).dataRegistro || (item as any).cadastradoEm || '';
+      const key =
+        (item as any)._docId ||
+        (item.id !== undefined && item.id !== null && String(item.id).trim() !== ''
+          ? String(item.id)
+          : `${item.codigo}_${valBR}_${item.bloco || ''}_${item.localizacao || ''}_${dtColeta}`);
+      if (!map.has(key)) {
+        map.set(key, { ...item, validade: valBR });
+      }
+    };
+
+    // 1. Lê localStorage (soberano do conferente e ajustes locais)
+    try {
+      const valKeys = [
+        `validades_${companyIdForPool}`,
+        `armazem_validades_${companyIdForPool}`,
+        'validades_demo',
+        'armazem_validades_demo'
+      ];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && (k.startsWith('validades_') || k.startsWith('armazem_validades_')) && !valKeys.includes(k)) {
+          valKeys.push(k);
+        }
+      }
+      valKeys.forEach(k => {
+        try {
+          const raw = localStorage.getItem(k);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed)) parsed.forEach(addRow);
+          }
+        } catch {}
+      });
+    } catch {}
+
+    // 2. Mescla props e contexto Firestore
+    (allValidadesList || []).forEach(addRow);
+    (validadesList || []).forEach(addRow);
+    (empresaData.validades || []).forEach(addRow);
+
+    let pool = Array.from(map.values());
+    if (pool.length === 0) {
+      if (publicValidadesFallback.length > 0) {
+        pool = publicValidadesFallback;
+      } else {
+        pool = getInitialDefaultValidades(companyIdForPool);
+      }
+    }
+
+    const cleaned = removeLegacySeedValidades(pool, companyIdForPool);
+    return applyDashboardAdjustments(cleaned, companyIdForPool);
+  }, [allValidadesList, validadesList, empresaData.validades, publicValidadesFallback, companyIdForPool, syncTrigger]);
+
+  // Extrai todas as datas de coleta disponíveis ordenadas da mais recente para a mais antiga
   const availableColetaDates = useMemo(() => {
     const datesMap = new Map<string, { key: string; label: string; count: number }>();
-    const sourceList = (validadesList && validadesList.length > 0) ? validadesList : (allValidadesList || []);
 
-    sourceList.forEach(item => {
+    resolvedAllValidades.forEach(item => {
       const key = getColetaDateKey(item);
       let label = key;
       try {
@@ -151,9 +273,9 @@ export const WorkstationCriticosRecolhimento: React.FC<WorkstationCriticosProps>
     });
 
     return Array.from(datesMap.values()).sort((a, b) => b.key.localeCompare(a.key));
-  }, [validadesList, allValidadesList]);
+  }, [resolvedAllValidades]);
 
-  // Seletor de Coleta: por padrão 'latest' (sincronizado automaticamente com a última validade coletada do conferente)
+  // Seletor de Coleta: por padrão 'latest' (sempre do último recolhimento de validade)
   const [selectedColetaFilter, setSelectedColetaFilter] = useState<string>('latest');
 
   // Non-blocking Toast & Mutation locks
@@ -245,8 +367,6 @@ export const WorkstationCriticosRecolhimento: React.FC<WorkstationCriticosProps>
     return getStoredEscoamentoVendidos(companyId);
   });
 
-  const [syncTrigger, setSyncTrigger] = useState(0);
-
   // Reativo a vendas, seleção de validades e eventos de ajuste em tempo real
   React.useEffect(() => {
     let isMounted = true;
@@ -283,37 +403,19 @@ export const WorkstationCriticosRecolhimento: React.FC<WorkstationCriticosProps>
     };
   }, [companyId]);
 
-  const criticosUnificados = useMemo(() => {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-
-    // Usa validadesList já selecionadas no painel pai ou allValidadesList se explicitamente selecionado outro filtro
-    const baseInputList =
-      validadesList && validadesList.length > 0
-        ? (selectedColetaFilter === 'todas' && allValidadesList && allValidadesList.length > validadesList.length ? allValidadesList : validadesList)
-        : (allValidadesList || []);
-
-    const rawList = removeLegacySeedValidades(baseInputList, companyId);
-
-    // 1. Aplica ajustes definitivos do Dashboard (quantidades corrigidas e validades)
-    const adjustedList = applyDashboardAdjustments(rawList, companyId);
-
-    // 2. Evita re-filtrar por índice quando o painel pai já passou validadesFiltradas
-    const sourceList = (validadesList && validadesList.length > 0 && baseInputList === validadesList)
-      ? adjustedList
-      : filterValidadesByActiveSelection(adjustedList, companyId);
-
-    // 3. Sincroniza estritamente com a ÚLTIMA VALIDADE COLETADA DO CONFERENTE (ou filtro escolhido)
-    let filteredByColeta = sourceList;
+  // Análise unificada da coleta ativa (Stock Age Index de TODOS os lotes da última contagem + itens críticos <= 45 dias)
+  const coletaAnalysis = useMemo(() => {
+    // Sincroniza estritamente com a ÚLTIMA VALIDADE COLETADA DO CONFERENTE (ou filtro escolhido)
+    let filteredByColeta = resolvedAllValidades;
     if (selectedColetaFilter === 'latest' && availableColetaDates.length > 0) {
       const latestKey = availableColetaDates[0].key;
-      const matched = sourceList.filter(item => getColetaDateKey(item) === latestKey);
-      filteredByColeta = matched.length > 0 ? matched : sourceList;
+      const matched = resolvedAllValidades.filter(item => getColetaDateKey(item) === latestKey);
+      filteredByColeta = matched.length > 0 ? matched : resolvedAllValidades;
     } else if (selectedColetaFilter !== 'todas') {
-      filteredByColeta = sourceList.filter(item => getColetaDateKey(item) === selectedColetaFilter);
+      filteredByColeta = resolvedAllValidades.filter(item => getColetaDateKey(item) === selectedColetaFilter);
     }
 
-    // Group by codigo + validade
+    // Deduplica TODOS os lotes da coleta selecionada (codigo + validade) para cálculo oficial do Stock Age Index e filtro crítico
     const map = new Map<string, {
       codigo: string;
       descricao: string;
@@ -323,23 +425,24 @@ export const WorkstationCriticosRecolhimento: React.FC<WorkstationCriticosProps>
       localizacao: string;
       bloco: string;
       diasParaVencer: number;
-      stockAgeIndex?: number;
-      idadeMissing?: boolean;
-      statusLabel?: string;
+      stockAgeIndex: number;
+      status: 'Crítico' | 'Atenção' | 'OK';
+      idadeMissing: boolean;
+      statusLabel: string;
       precoUnitario: number;
       valorTotal: number;
       lote: string;
-      qtdAtualizadaLog?: { qty: number; updatedAt: string; conferente: string };
+      _hasDashboardAdjustment?: boolean;
     }>();
 
     filteredByColeta.forEach(item => {
       const cod = String(item.codigo || '000').trim();
-      const val = String(item.validade || '').trim();
+      const codClean = cod.replace(/^0+/, '').trim() || cod;
+      const val = formatDateToBR(String(item.validade || '').trim());
       if (!val) return;
 
-      const key = `${cod}_${val}`;
+      const key = `${codClean}_${val}`;
 
-      // Calculate quantity using the exact packaging formula or stored quantidade
       const p = Number(item.palhete) || 0;
       const l = Number(item.lastro) || 0;
       const c = Number(item.caixa) || 0;
@@ -353,51 +456,31 @@ export const WorkstationCriticosRecolhimento: React.FC<WorkstationCriticosProps>
         qty = c > 0 ? c : 0;
       }
 
-      if (qty <= 0) return; // Se não houver quantidade não precisa estar na lista
+      if (qty <= 0) return;
 
-      // Product price and hectolitro factor
-      const pMaster = PRODUCTS.find(pm => String(pm.codigo) === cod);
-      const precoUnitario = Number((pMaster as any)?.preco) || 85.0;
-      const fatorHecto = Number((pMaster as any)?.fatorHecto) || 0.072;
-
-      // Expiry date calculation with robust parsing for DD/MM/YYYY, DD-MM-YYYY, YYYY-MM-DD and 2-digit years
-      let expDate = new Date(val + 'T00:00:00');
-      if (isNaN(expDate.getTime())) {
-        if (val.includes('/')) {
-          const parts = val.split('/');
-          if (parts.length === 3) {
-            let year = parts[2].trim();
-            if (year.length === 2) year = '20' + year;
-            expDate = new Date(`${year}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}T00:00:00`);
-          }
-        } else if (val.includes('-')) {
-          const parts = val.split('-');
-          if (parts.length === 3) {
-            if (parts[0].length === 2) {
-              let year = parts[2].trim();
-              if (year.length === 2) year = '20' + year;
-              expDate = new Date(`${year}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}T00:00:00`);
-            } else if (parts[0].length === 4) {
-              expDate = new Date(`${parts[0]}-${parts[1].padStart(2, '0')}-${parts[2].padStart(2, '0')}T00:00:00`);
-            }
-          }
-        }
-      }
+      const pContext = empresaData.produtos?.find(pm => String(pm.codigo).replace(/^0+/, '').trim() === codClean);
+      const pMaster = PRODUCTS.find(pm => String(pm.codigo).replace(/^0+/, '').trim() === codClean);
+      const item030519 = get030519DataForSku(cod);
+      const precoUnitario =
+        (item030519 && item030519.precoUnitario > 0 ? item030519.precoUnitario : 0) ||
+        Number(pContext?.preco) ||
+        Number((pMaster as any)?.preco) ||
+        85.0;
+      const fatorHecto =
+        (item030519 && item030519.fatorHecto > 0 ? item030519.fatorHecto : 0) ||
+        Number(pContext?.fatorHecto) ||
+        Number((pMaster as any)?.fatorHecto) ||
+        0.072;
 
       const calcResult = calculateStockAgeIndex({
         codigo: cod,
         descricao: item.descricao,
         validade: val
-      });
-
-      const diasParaVencer = calcResult.diasRestantes;
-
-      // Rule: STRICTLY ONLY ITEMS IN THE CRITICAL WINDOW (diasParaVencer <= 45)
-      if (diasParaVencer > 45) return;
+      }, empresaData.produtos);
 
       if (map.has(key)) {
         const existing = map.get(key)!;
-        const isAdjusted = Boolean((item as any)._hasDashboardAdjustment || (existing as any)._hasDashboardAdjustment);
+        const isAdjusted = Boolean((item as any)._hasDashboardAdjustment || existing._hasDashboardAdjustment);
         if (!isAdjusted) {
           existing.quantidade += qty;
         } else {
@@ -419,24 +502,27 @@ export const WorkstationCriticosRecolhimento: React.FC<WorkstationCriticosProps>
           fatorHecto,
           localizacao: item.localizacao || 'central',
           bloco: item.bloco || '',
-          diasParaVencer,
+          diasParaVencer: calcResult.diasRestantes,
           stockAgeIndex: calcResult.stockAgeIndex,
+          status: calcResult.status,
           idadeMissing: calcResult.idadeMissing,
           statusLabel: calcResult.statusLabel,
           precoUnitario,
           valorTotal: qty * precoUnitario,
-          lote: loteFormatted
+          lote: loteFormatted,
+          _hasDashboardAdjustment: Boolean((item as any)._hasDashboardAdjustment)
         });
       }
     });
 
-    const list = Array.from(map.values()).map(item => {
+    // Aplica quantidades customizadas em todos os lotes da coleta
+    const allCollectionItems = Array.from(map.values()).map(item => {
       const itemKey = `${item.codigo}_${item.validade}`;
-      const qty = customQuantities[itemKey] ? customQuantities[itemKey].qty : item.quantidade;
+      const custom = customQuantities[itemKey];
+      const qty = custom ? custom.qty : item.quantidade;
       const fatorHecto = item.fatorHecto || 0.072;
       const volumeHl = qty * fatorHecto;
-      
-      // Venda média extraída exclusivamente do relatório oficial 03.05.19 (0 quando ausente)
+
       const item030519 = get030519DataForSku(item.codigo);
       const isFrom030519 = !!(item030519 && item030519.vendaMediaDiaria > 0);
       const vendaMedia = isFrom030519
@@ -444,37 +530,39 @@ export const WorkstationCriticosRecolhimento: React.FC<WorkstationCriticosProps>
         : 0;
       const diasEstoque = vendaMedia > 0 ? (qty / vendaMedia).toFixed(1) : '0.0';
 
-      if (customQuantities[itemKey]) {
-        const custom = customQuantities[itemKey];
-        return {
-          ...item,
-          quantidade: custom.qty,
-          valorTotal: custom.qty * item.precoUnitario,
-          volumeHl,
-          vendaMedia,
-          isFrom030519,
-          diasEstoque,
-          qtdAtualizadaLog: custom
-        };
-      }
       return {
         ...item,
+        quantidade: qty,
+        valorTotal: qty * item.precoUnitario,
         volumeHl,
+        volumeHL: volumeHl,
         vendaMedia,
         isFrom030519,
-        diasEstoque
+        diasEstoque,
+        ...(custom ? { qtdAtualizadaLog: custom } : {})
       };
     }).filter(item => item.quantidade > 0);
 
-    // Return unifies items without generating mock fallback items
-    list.sort((a, b) => a.diasParaVencer - b.diasParaVencer);
-    return list;
-  }, [validadesList, allValidadesList, customQuantities, companyId, syncTrigger, selectedColetaFilter, availableColetaDates]);
+    // 1. Calcula o Stock Age Index oficial sobre TODOS os lotes válidos da coleta
+    const stockAgeSummary = calculateStockAgeSummary(allCollectionItems);
+
+    // 2. Filtra estritamente os itens na janela crítica (diasParaVencer <= 45)
+    const criticosUnificados = allCollectionItems
+      .filter(item => item.diasParaVencer <= 45)
+      .sort((a, b) => a.diasParaVencer - b.diasParaVencer);
+
+    return {
+      stockAgeSummary,
+      criticosUnificados
+    };
+  }, [resolvedAllValidades, customQuantities, selectedColetaFilter, availableColetaDates, empresaData.produtos]);
+
+  const { stockAgeSummary, criticosUnificados } = coletaAnalysis;
 
   // Active FEFO demands from storage
   const activeDemands = useMemo(() => {
     return getStoredFefoDemands(companyId);
-  }, [companyId, validadesList]);
+  }, [companyId, resolvedAllValidades]);
 
   // Filtered rows for UI with deferred search for maximum responsiveness
   const filteredList = useMemo(() => {
@@ -524,6 +612,7 @@ export const WorkstationCriticosRecolhimento: React.FC<WorkstationCriticosProps>
     return criticosUnificados.filter(i => !vendidosMap[`${i.codigo}_${i.validade}`]).reduce((a, b) => a + b.valorTotal, 0);
   }, [criticosUnificados, vendidosMap]);
 
+  const avgStockAgeIndex = stockAgeSummary.avgIndex;
   const totalTratados = totalVendidos;
 
   const handleMarcarComoVendido = (item: any) => {
@@ -1419,7 +1508,7 @@ export const WorkstationCriticosRecolhimento: React.FC<WorkstationCriticosProps>
       )}
 
       {/* KPI METRICS GRID */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
         <div className="bg-white dark:bg-slate-900 border-2 border-red-200 dark:border-red-900/60 p-4 rounded-xl flex items-center justify-between shadow-sm hover:shadow-md transition-all">
           <div>
             <span className="text-[10px] text-red-700 dark:text-red-400 font-black uppercase tracking-wider block">SKUs na Janela (≤45d)</span>
@@ -1453,6 +1542,56 @@ export const WorkstationCriticosRecolhimento: React.FC<WorkstationCriticosProps>
           </div>
           <div className="p-3 bg-emerald-600 text-white rounded-xl shadow-xs">
             <DollarSign className="w-5 h-5" />
+          </div>
+        </div>
+
+        <div className={`bg-white dark:bg-slate-900 border-2 p-4 rounded-xl flex items-center justify-between shadow-sm hover:shadow-md transition-all ${
+          avgStockAgeIndex > 75
+            ? 'border-emerald-200 dark:border-emerald-900/60'
+            : avgStockAgeIndex >= 60
+            ? 'border-amber-200 dark:border-amber-900/60'
+            : 'border-rose-200 dark:border-rose-900/60'
+        }`}>
+          <div>
+            <span className="text-[10px] text-indigo-800 dark:text-indigo-400 font-black uppercase tracking-wider block">
+              Stock Age Index ({selectedColetaFilter === 'todas' ? 'Geral' : 'Última Contagem'})
+            </span>
+            <div className="flex items-baseline gap-2 mt-0.5">
+              <strong className={`text-2xl font-black ${
+                avgStockAgeIndex > 75
+                  ? 'text-emerald-600 dark:text-emerald-400'
+                  : avgStockAgeIndex >= 60
+                  ? 'text-amber-600 dark:text-amber-400'
+                  : 'text-rose-600 dark:text-rose-400'
+              }`}>
+                {avgStockAgeIndex.toFixed(1)}%
+              </strong>
+              <span className={`text-[10px] font-black uppercase ${
+                avgStockAgeIndex > 75
+                  ? 'text-emerald-600 dark:text-emerald-400'
+                  : avgStockAgeIndex >= 60
+                  ? 'text-amber-600 dark:text-amber-400'
+                  : 'text-rose-600 dark:text-rose-400'
+              }`}>
+                {avgStockAgeIndex > 75 ? 'CONFORME' : avgStockAgeIndex >= 60 ? 'ATENÇÃO' : 'CRÍTICO'}
+              </span>
+            </div>
+            <span className="text-[10px] text-slate-500 dark:text-slate-400 font-semibold block mt-0.5">
+              {selectedColetaFilter === 'latest' && availableColetaDates[0]
+                ? `Coleta: ${availableColetaDates[0].label} • ${stockAgeSummary.totalItens} lotes`
+                : selectedColetaFilter !== 'todas'
+                ? `Coleta: ${availableColetaDates.find(c => c.key === selectedColetaFilter)?.label || selectedColetaFilter} • ${stockAgeSummary.totalItens} lotes`
+                : `${stockAgeSummary.totalItens} lotes avaliados`}
+            </span>
+          </div>
+          <div className={`p-3 text-white rounded-xl shadow-xs ${
+            avgStockAgeIndex > 75
+              ? 'bg-emerald-600'
+              : avgStockAgeIndex >= 60
+              ? 'bg-amber-500 text-slate-950'
+              : 'bg-rose-600'
+          }`}>
+            <Activity className="w-5 h-5" />
           </div>
         </div>
 
@@ -1556,7 +1695,7 @@ export const WorkstationCriticosRecolhimento: React.FC<WorkstationCriticosProps>
                     ⭐ Última Coleta ({availableColetaDates[0]?.label || 'Mais Recente'}) — {availableColetaDates[0]?.count || 0} lotes
                   </option>
                   <option value="todas" className="bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-bold">
-                    📋 Todas as Coletas Acumuladas ({validadesList.length} lotes)
+                    📋 Todas as Coletas Acumuladas ({resolvedAllValidades.length} lotes)
                   </option>
                   {availableColetaDates.map(c => (
                     <option key={c.key} value={c.key} className="bg-white dark:bg-slate-900 text-slate-900 dark:text-white">

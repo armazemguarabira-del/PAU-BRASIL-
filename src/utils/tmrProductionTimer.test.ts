@@ -295,4 +295,66 @@ test('summarizeTmrByCarreta tracks fixed plates (RLT5J54, RLT5J44, RLU5F39), cus
   assert.equal(abc1d23.descarregamentoWithinMeta, false);
 });
 
+test('startTmrProcess refuses to start without a selected carreta plate', () => {
+  const idleNoCarreta = createIdleTmrTimerState('emp1', 'Marivaldo', 'Descarregamento', '', BASE_TIME);
+  const blocked = startTmrProcess(idleNoCarreta, { tipoProcesso: 'Descarregamento', carreta: '   ' }, BASE_TIME);
+  assert.equal(blocked.status, 'idle');
+  assert.equal(blocked.sessionStartMs, null);
+
+  const started = startTmrProcess(idleNoCarreta, { tipoProcesso: 'Descarregamento', carreta: 'RLT5J54' }, BASE_TIME);
+  assert.equal(started.status, 'running');
+  assert.equal(started.carreta, 'RLT5J54');
+});
+
+test('summarizeTmrByCarreta computes combined TMR (Descarregamento + Carregamento) for each carreta', () => {
+  // Carreta RLT5J54: 40m Descarregamento + 55m Carregamento = 01:35 (95m <= 01:45 -> na meta)
+  const d1 = finishTmrProcess(
+    startTmrProcess(createIdleTmrTimerState('emp1', 'Paulo', 'Descarregamento', 'RLT5J54', BASE_TIME), undefined, BASE_TIME),
+    BASE_TIME + 40 * MIN
+  );
+  const c1 = finishTmrProcess(
+    startTmrProcess(d1.nextState, { tipoProcesso: 'Carregamento' }, BASE_TIME + 50 * MIN),
+    BASE_TIME + 105 * MIN
+  );
+
+  // Carreta RLT5J44: 60m Descarregamento + 60m Carregamento = 02:00 (120m > 01:45 -> acima da meta)
+  const d2 = finishTmrProcess(
+    startTmrProcess(createIdleTmrTimerState('emp1', 'Ronildo', 'Descarregamento', 'RLT5J44', BASE_TIME), undefined, BASE_TIME),
+    BASE_TIME + 60 * MIN
+  );
+  const c2 = finishTmrProcess(
+    startTmrProcess(d2.nextState, { tipoProcesso: 'Carregamento' }, BASE_TIME + 70 * MIN),
+    BASE_TIME + 130 * MIN
+  );
+
+  const summary = summarizeTmrByCarreta(
+    [d1.session!, c1.session!, d2.session!, c2.session!],
+    [],
+    [...FIXED_TMR_CARRETA_PLATES],
+    TMR_CARRETA_META_MINUTES
+  );
+
+  const r1 = summary.find(s => s.carreta === 'RLT5J54')!;
+  assert.equal(r1.hasBothProcesses, true);
+  assert.equal(r1.descarregamentoAvgFormattedHHMM, '00:40');
+  assert.equal(r1.carregamentoAvgFormattedHHMM, '00:55');
+  assert.equal(r1.tmrCicloFormattedHHMM, '01:35');
+  assert.equal(r1.tmrCicloMinutes, 95);
+  assert.equal(r1.tmrWithinMeta, true);
+
+  const r2 = summary.find(s => s.carreta === 'RLT5J44')!;
+  assert.equal(r2.hasBothProcesses, true);
+  assert.equal(r2.descarregamentoAvgFormattedHHMM, '01:00');
+  assert.equal(r2.carregamentoAvgFormattedHHMM, '01:00');
+  assert.equal(r2.tmrCicloFormattedHHMM, '02:00');
+  assert.equal(r2.tmrCicloMinutes, 120);
+  assert.equal(r2.tmrWithinMeta, false);
+
+  const r3 = summary.find(s => s.carreta === 'RLU5F39')!;
+  assert.equal(r3.hasBothProcesses, false);
+  assert.equal(r3.totalProcessosCount, 0);
+  assert.equal(r3.tmrCicloFormattedHHMM, '00:00');
+});
+
+
 

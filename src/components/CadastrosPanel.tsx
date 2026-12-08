@@ -296,7 +296,13 @@ export default function CadastrosPanel({
   const [acessoStatusFilter, setAcessoStatusFilter] = useState('TODOS');
   const [savingAcesso, setSavingAcesso] = useState<string | null>(null);
   const [matrixColab, setMatrixColab] = useState<ColaboradorMaster | null>(null);
-  const [roleOverrides, setRoleOverrides] = useState<Record<string, { cargo: string; papel: string; modulosPermitidos: string[] }>>({});
+  const [roleOverrides, setRoleOverrides] = useState<Record<string, { cargo: string; papel: string; modulosPermitidos: string[] }>>(() => {
+    try {
+      const saved = localStorage.getItem(`colaboradores_role_overrides_${empresaId}`);
+      if (saved) return JSON.parse(saved);
+    } catch {}
+    return {};
+  });
 
   // Consolidated master list combining Firestore, LocalStorage and Official Base
   const allColaboradores = useMemo(() => {
@@ -627,10 +633,16 @@ export default function CadastrosPanel({
 
     // Atualização otimista imediata na UI antes mesmo da resposta do Firestore
     if (matKey) {
-      setRoleOverrides(prev => ({
-        ...prev,
-        [matKey]: { cargo: newCargo, papel: newPapel, modulosPermitidos: defaultMods }
-      }));
+      setRoleOverrides(prev => {
+        const next = {
+          ...prev,
+          [matKey]: { cargo: newCargo, papel: newPapel, modulosPermitidos: defaultMods }
+        };
+        try {
+          localStorage.setItem(`colaboradores_role_overrides_${empresaId}`, JSON.stringify(next));
+        } catch {}
+        return next;
+      });
     }
 
     const key = `colaboradores_${empresaId}`;

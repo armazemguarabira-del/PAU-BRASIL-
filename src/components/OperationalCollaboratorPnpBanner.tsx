@@ -8,10 +8,10 @@ import {
 } from '../utils/pnpCollaboratorUtils';
 import {
   TMR_PRODUCTION_UPDATED_EVENT,
-  fetchTmrProductionSessionsSynced,
+  subscribeTmrProductionSessions,
   formatMinutesToHourMin
 } from '../utils/tmrProductionTimer';
-import { fetchTmrDemandsSynced } from '../utils/tmrManager';
+import { subscribeTmrDemands } from '../utils/tmrManager';
 import { CollaboratorActivitiesDrilldownModal } from './CollaboratorActivitiesDrilldownModal';
 import { 
   Award, 
@@ -32,22 +32,58 @@ export const OperationalCollaboratorPnpBanner = React.memo<OperationalCollaborat
   user,
   theme = 'dark'
 }) => {
-  const empresaData = useEmpresaData(['repack', 'despejo', 'quebras']);
+  const userIdent = user?.nome || user?.email || user?.uid || '';
+  const empresaId = user?.empresaId || 'demo';
   const [showModal, setShowModal] = useState(false);
+  const isEmpilhadorRole =
+    user?.papel === 'empilhador' ||
+    String(user?.cargo || '').toLowerCase().includes('empilha');
+
+  // Empilhadores only display EFC/EFD/TMR/Ressuprimento/WQI in the banner; defer heavy repack/despejo listeners unless drilldown modal is opened
+  const bannerCollections = React.useMemo(
+    () => (isEmpilhadorRole && !showModal ? ['quebras'] : ['repack', 'despejo', 'quebras']) as ('repack' | 'despejo' | 'quebras')[],
+    [isEmpilhadorRole, showModal]
+  );
+
+  const empresaData = useEmpresaData(bannerCollections);
   const [colabSummary, setColabSummary] = useState<CollaboratorPnpSummary | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
 
-  const userIdent = user?.nome || user?.email || user?.uid || '';
-  const empresaId = user?.empresaId || 'demo';
-
   useEffect(() => {
-    const handleRefresh = () => {
+    let disposed = false;
+    const handleRefresh = (evt?: Event) => {
+      if (disposed) return;
+      if (evt && typeof StorageEvent !== 'undefined' && evt instanceof StorageEvent) {
+        const k = evt.key || '';
+        if (
+          k &&
+          !k.startsWith('tmr_') &&
+          !k.startsWith('efc_') &&
+          !k.startsWith('tasks_') &&
+          !k.startsWith('tarefas_') &&
+          !k.startsWith('repack') &&
+          !k.startsWith('colaboradores_')
+        ) {
+          return;
+        }
+      }
       invalidatePnpSummaryCache();
       setRefreshTick(t => t + 1);
     };
 
-    fetchTmrProductionSessionsSynced(empresaId).then(handleRefresh);
-    fetchTmrDemandsSynced(empresaId).then(handleRefresh);
+    // Subscrição em tempo real com listener pooling (compartilhada com EmpilhadorPanel sem leituras duplicadas)
+    const unsubSessions = subscribeTmrProductionSessions(empresaId, () => {
+      if (!disposed) {
+        invalidatePnpSummaryCache();
+        setRefreshTick(t => t + 1);
+      }
+    });
+    const unsubDemands = subscribeTmrDemands(empresaId, () => {
+      if (!disposed) {
+        invalidatePnpSummaryCache();
+        setRefreshTick(t => t + 1);
+      }
+    });
 
     const events = [
       TMR_PRODUCTION_UPDATED_EVENT,
@@ -63,6 +99,9 @@ export const OperationalCollaboratorPnpBanner = React.memo<OperationalCollaborat
     events.forEach(evt => window.addEventListener(evt, handleRefresh));
 
     return () => {
+      disposed = true;
+      unsubSessions();
+      unsubDemands();
       events.forEach(evt => window.removeEventListener(evt, handleRefresh));
     };
   }, [empresaId]);
@@ -84,13 +123,19 @@ export const OperationalCollaboratorPnpBanner = React.memo<OperationalCollaborat
     };
 
     if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
-      (window as any).requestIdleCallback(computeSummary, { timeout: 250 });
-    } else {
-      setTimeout(computeSummary, 16);
+      const idleId = (window as any).requestIdleCallback(computeSummary, { timeout: 200 });
+      return () => {
+        cancel = true;
+        if (typeof (window as any).cancelIdleCallback === 'function') {
+          (window as any).cancelIdleCallback(idleId);
+        }
+      };
     }
 
+    const timerId = setTimeout(computeSummary, 16);
     return () => {
       cancel = true;
+      clearTimeout(timerId);
     };
   }, [userIdent, empresaId, empresaData.repack, empresaData.despejo, empresaData.quebras, refreshTick]);
 
@@ -119,9 +164,7 @@ export const OperationalCollaboratorPnpBanner = React.memo<OperationalCollaborat
 
   return (
     <>
-      <div className="w-full bg-gradient-to-r from-[#111a30] via-[#152342] to-[#0f172a] border-2 border-indigo-500/40 rounded-2xl p-4 sm:p-5 shadow-2xl relative overflow-hidden text-slate-100 min-w-0">
-        <div className="absolute top-0 right-0 w-64 h-64 bg-indigo-500/5 rounded-full blur-3xl pointer-events-none" />
-
+      <div className="w-full bg-gradient-to-r from-[#111a30] via-[#152342] to-[#0f172a] border-2 border-indigo-500/40 rounded-2xl p-4 sm:p-5 shadow-md relative text-slate-100 min-w-0">
         <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4 relative z-10 min-w-0">
           
           {/* IDENTIFICAÇÃO DO COLABORADOR */}
@@ -281,7 +324,7 @@ export const OperationalCollaboratorPnpBanner = React.memo<OperationalCollaborat
           {/* BOTÃO DRILLDOWN */}
           <button
             onClick={() => setShowModal(true)}
-            className="w-full xl:w-auto min-h-[42px] px-4 py-2.5 bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-500 hover:to-blue-500 text-white font-black text-xs uppercase tracking-wider rounded-xl transition-all shadow-lg flex items-center justify-center gap-2 cursor-pointer shrink-0 border border-indigo-400/40"
+            className="w-full xl:w-auto min-h-[42px] px-4 py-2.5 bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-500 hover:to-blue-500 text-white font-black text-xs uppercase tracking-wider rounded-xl transition-colors shadow-sm flex items-center justify-center gap-2 cursor-pointer shrink-0 border border-indigo-400/40"
           >
             <span className="truncate">Minhas Atividades (Meta vs Real)</span>
             <ChevronRight className="w-4 h-4 shrink-0" />

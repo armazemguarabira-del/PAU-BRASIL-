@@ -62,11 +62,35 @@ export function mergeTmrDemandsDedup(
   return list;
 }
 
+const demandsL1Cache = new Map<string, { rawSig: string; demands: TmrDemand[] }>();
+const inFlightDemandsFetch = new Map<string, Promise<TmrDemand[]>>();
+const lastDemandsFetchAt = new Map<string, number>();
+const TMR_DEMANDS_COOLDOWN_MS = 20_000;
+
+function getDemandsFingerprint(list: TmrDemand[]): string {
+  if (!list || list.length === 0) return '0';
+  let doneCount = 0;
+  let progCount = 0;
+  for (let i = 0; i < list.length; i++) {
+    if (list[i]?.status === 'done') doneCount++;
+    else if (list[i]?.status === 'in_progress') progCount++;
+  }
+  const first = list[0];
+  return `${list.length}:${doneCount}:${progCount}:${first?.id || first?._docId || ''}:${first?.finalizadoEm || first?.iniciadoEm || ''}`;
+}
+
 export function getStoredTmrDemands(companyId: string = 'demo'): TmrDemand[] {
   const cid = companyId || 'demo';
   if (typeof window === 'undefined') return [];
   try {
-    const primary = readDemandArraySafe(`${TMR_STORAGE_PREFIX}${cid}`);
+    const primaryKey = `${TMR_STORAGE_PREFIX}${cid}`;
+    const primaryRaw = localStorage.getItem(primaryKey) || '';
+    const cached = demandsL1Cache.get(cid);
+    if (cached && cached.rawSig === primaryRaw && primaryRaw.length > 0) {
+      return cached.demands;
+    }
+
+    const primary = readDemandArraySafe(primaryKey);
     const backup = readDemandArraySafe(`${TMR_BACKUP_PREFIX}${cid}`);
     const aliasId = cid === 'demo' ? 'emp_dono' : (cid === 'emp_dono' ? 'demo' : null);
     const aliasPrimary = aliasId ? readDemandArraySafe(`${TMR_STORAGE_PREFIX}${aliasId}`) : [];
@@ -81,8 +105,13 @@ export function getStoredTmrDemands(companyId: string = 'demo'): TmrDemand[] {
 
     if (merged.length > primary.length) {
       try {
-        localStorage.setItem(`${TMR_STORAGE_PREFIX}${cid}`, JSON.stringify(merged));
+        const nextJson = JSON.stringify(merged);
+        localStorage.setItem(primaryKey, nextJson);
+        demandsL1Cache.set(cid, { rawSig: nextJson, demands: merged });
+        return merged;
       } catch (e) {}
+    } else if (primaryRaw.length > 0) {
+      demandsL1Cache.set(cid, { rawSig: primaryRaw, demands: merged });
     }
     return merged;
   } catch (e) {
@@ -130,43 +159,145 @@ async function syncDemandsToRemote(companyId: string, items: TmrDemand[]): Promi
   }
 }
 
-export async function fetchTmrDemandsSynced(companyId: string = 'demo'): Promise<TmrDemand[]> {
+function persistDemandsLocallyIfChanged(cid: string, demands: TmrDemand[]): boolean {
+  if (typeof window === 'undefined') return false;
+  const primaryKey = `${TMR_STORAGE_PREFIX}${cid}`;
+  const backupKey = `${TMR_BACKUP_PREFIX}${cid}`;
+  let changed = false;
+  try {
+    const nextJson = JSON.stringify(demands);
+    const prevRaw = localStorage.getItem(primaryKey);
+    if (prevRaw !== nextJson) {
+      localStorage.setItem(primaryKey, nextJson);
+      localStorage.setItem(backupKey, nextJson);
+      changed = true;
+    }
+    demandsL1Cache.set(cid, { rawSig: nextJson, demands });
+  } catch (e) {}
+  return changed;
+}
+
+export async function fetchTmrDemandsSynced(
+  companyId: string = 'demo',
+  options?: { force?: boolean }
+): Promise<TmrDemand[]> {
   const cid = companyId || 'demo';
   const local = getStoredTmrDemands(cid);
 
-  try {
-    const { TmrDemandsRepository } = await import('../db');
-    const pending = readDemandArraySafe(TMR_PENDING_SYNC_KEY).filter(
-      d => !d.empresaId || d.empresaId === cid
-    );
-    if (pending.length > 0) {
-      await syncDemandsToRemote(cid, pending);
-    }
-
-    const remote = await TmrDemandsRepository.getAll(cid);
-    const merged = mergeTmrDemandsDedup(remote || [], local);
-    if (typeof window !== 'undefined' && merged.length > 0) {
-      const changed = merged.length !== local.length;
-      try {
-        localStorage.setItem(`${TMR_STORAGE_PREFIX}${cid}`, JSON.stringify(merged));
-        localStorage.setItem(`${TMR_BACKUP_PREFIX}${cid}`, JSON.stringify(merged));
-      } catch (e) {}
-      if (changed) {
-        window.dispatchEvent(new Event('tmr_demands_updated'));
-      }
-    }
-    return merged;
-  } catch (e) {
+  const now = Date.now();
+  const lastAt = lastDemandsFetchAt.get(cid) || 0;
+  if (!options?.force && now - lastAt < TMR_DEMANDS_COOLDOWN_MS && local.length > 0) {
     return local;
   }
+
+  const existingInFlight = inFlightDemandsFetch.get(cid);
+  if (existingInFlight) {
+    return existingInFlight;
+  }
+
+  const runFetch = (async () => {
+    try {
+      const { TmrDemandsRepository } = await import('../db');
+      const pending = readDemandArraySafe(TMR_PENDING_SYNC_KEY).filter(
+        d => !d.empresaId || d.empresaId === cid
+      );
+      if (pending.length > 0) {
+        await syncDemandsToRemote(cid, pending);
+      }
+
+      const remote = await TmrDemandsRepository.getAll(cid, {
+        forceServer: options?.force
+      });
+      const currentLocal = getStoredTmrDemands(cid);
+      const merged = mergeTmrDemandsDedup(remote || [], currentLocal);
+      lastDemandsFetchAt.set(cid, Date.now());
+      if (typeof window !== 'undefined' && merged.length > 0) {
+        const changed = persistDemandsLocallyIfChanged(cid, merged);
+        if (changed) {
+          window.dispatchEvent(new Event('tmr_demands_updated'));
+        }
+      }
+      return merged;
+    } catch (e) {
+      return local;
+    } finally {
+      inFlightDemandsFetch.delete(cid);
+    }
+  })();
+
+  inFlightDemandsFetch.set(cid, runFetch);
+  return runFetch;
+}
+
+/**
+ * Inscreve em tempo real nas demandas TMR via listener pooling (0 leituras duplicadas).
+ */
+export function subscribeTmrDemands(
+  companyId: string = 'demo',
+  onUpdate: (demands: TmrDemand[]) => void
+): () => void {
+  const cid = companyId || 'demo';
+  let disposed = false;
+  let unsubRemote: (() => void) | null = null;
+  let lastEmittedSig = '';
+
+  const emitIfChanged = (list: TmrDemand[]) => {
+    if (disposed) return;
+    const sig = getDemandsFingerprint(list);
+    if (sig !== lastEmittedSig) {
+      lastEmittedSig = sig;
+      onUpdate(list);
+    }
+  };
+
+  emitIfChanged(getStoredTmrDemands(cid));
+
+  import('../db')
+    .then(async ({ TmrDemandsRepository }) => {
+      if (disposed) return;
+      const pending = readDemandArraySafe(TMR_PENDING_SYNC_KEY).filter(
+        d => !d.empresaId || d.empresaId === cid
+      );
+      if (pending.length > 0) {
+        await syncDemandsToRemote(cid, pending);
+      }
+
+      if (typeof TmrDemandsRepository.subscribe === 'function') {
+        unsubRemote = TmrDemandsRepository.subscribe(cid, (remote) => {
+          if (disposed) return;
+          const currentLocal = getStoredTmrDemands(cid);
+          const merged = mergeTmrDemandsDedup(remote || [], currentLocal);
+          lastDemandsFetchAt.set(cid, Date.now());
+          if (merged.length > 0) {
+            persistDemandsLocallyIfChanged(cid, merged);
+          }
+          emitIfChanged(merged);
+        });
+      } else {
+        const synced = await fetchTmrDemandsSynced(cid);
+        emitIfChanged(synced);
+      }
+    })
+    .catch(() => {});
+
+  return () => {
+    disposed = true;
+    if (unsubRemote) {
+      try {
+        unsubRemote();
+      } catch (_) {}
+      unsubRemote = null;
+    }
+  };
 }
 
 export function saveTmrDemands(companyId: string = 'demo', demands: TmrDemand[], changedItems?: TmrDemand[]) {
   const cid = companyId || 'demo';
   try {
+    demandsL1Cache.delete(cid);
+    lastDemandsFetchAt.delete(cid);
     if (typeof window !== 'undefined') {
-      localStorage.setItem(`${TMR_STORAGE_PREFIX}${cid}`, JSON.stringify(demands));
-      localStorage.setItem(`${TMR_BACKUP_PREFIX}${cid}`, JSON.stringify(demands));
+      persistDemandsLocallyIfChanged(cid, demands);
       window.dispatchEvent(new Event('tmr_demands_updated'));
     }
     if (changedItems && changedItems.length > 0) {

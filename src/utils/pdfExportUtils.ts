@@ -1083,3 +1083,339 @@ export function gerarRelatorioCompletoLogisticaPDF(empresaId: string = 'demo', e
   });
 }
 
+export type CurvaAbcTrimestralCriterio = 'faturamento' | 'hectolitro' | 'caixas';
+
+export interface CurvaAbcTrimestralExportItem {
+  rank: number;
+  codigo: number;
+  produto: string;
+  unidade: string;
+  categoria: string;
+  classeABC: 'A' | 'B' | 'C';
+  volumeTotalTrimestre: number;
+  volumeTotalHectolitros: number;
+  faturamentoTotal: number;
+  vendaMediaDiaria: number;
+  vendaMediaReais: number;
+  vendaMediaHectolitro: number;
+  percentualVolume: number;
+  percentualAcumulado: number;
+}
+
+export interface CurvaAbcTrimestralExportData {
+  trimestreKey: 'Q1' | 'Q2' | 'Q3' | 'Q4' | 'ANUAL';
+  trimestreLabel: string;
+  diasUteis: number;
+  criterio: CurvaAbcTrimestralCriterio;
+  categoriaFiltro: string;
+  classeFiltro: string;
+  buscaFiltro?: string;
+  empresaNome?: string;
+  dataEmissao: string;
+  arquivoOrigem?: string;
+  items: CurvaAbcTrimestralExportItem[];
+}
+
+/**
+ * Generates and downloads an executive PDF report containing strictly the ABC Curve
+ * of the currently selected quarter (Q1, Q2, Q3, Q4 or ANUAL).
+ */
+export function exportCurvaAbcTrimestralPDF(data: CurvaAbcTrimestralExportData): void {
+  const doc = new jsPDF({
+    orientation: 'landscape',
+    unit: 'mm',
+    format: 'a4'
+  });
+
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const marginX = 12;
+  const contentW = pageWidth - marginX * 2;
+
+  const primaryColor: [number, number, number] = [3, 43, 94];
+  const darkText: [number, number, number] = [30, 41, 59];
+  const mutedText: [number, number, number] = [100, 116, 139];
+  const lightBg: [number, number, number] = [248, 250, 252];
+
+  const criterioLabelMap: Record<CurvaAbcTrimestralCriterio, string> = {
+    faturamento: 'Faturamento (R$)',
+    hectolitro: 'Volume Físico (hL)',
+    caixas: 'Caixas Vendidas (CX)'
+  };
+
+  // 1. Header Banner
+  doc.setFillColor(primaryColor[0], primaryColor[1], primaryColor[2]);
+  doc.rect(0, 0, pageWidth, 24, 'F');
+
+  doc.setTextColor(255, 255, 255);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(14.5);
+  doc.text(`CURVA ABC TRIMESTRAL (03.05.19) — ${data.trimestreLabel.toUpperCase()}`, marginX, 10.5);
+
+  const filtrosAtivos: string[] = [];
+  if (data.categoriaFiltro && data.categoriaFiltro !== 'TODAS') {
+    filtrosAtivos.push(`Categoria: ${data.categoriaFiltro}`);
+  }
+  if (data.classeFiltro && data.classeFiltro !== 'TODAS') {
+    filtrosAtivos.push(`Classe: ${data.classeFiltro}`);
+  }
+  if (data.buscaFiltro?.trim()) {
+    filtrosAtivos.push(`Busca: "${data.buscaFiltro.trim()}"`);
+  }
+  const filtroResumo = filtrosAtivos.length > 0 ? filtrosAtivos.join(' | ') : 'Sem filtros (Base Completa do Trimestre)';
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.3);
+  doc.text(
+    `Emissão: ${data.dataEmissao} | Empresa: ${data.empresaNome || 'CDD Padrão'} | Dias Úteis: ${data.diasUteis}d | Critério Pareto 70/20/10: ${criterioLabelMap[data.criterio]}`,
+    marginX,
+    16.5
+  );
+  doc.setFontSize(7.8);
+  doc.setTextColor(219, 234, 254);
+  doc.text(
+    `Escopo: ${filtroResumo}${data.arquivoOrigem ? ` | Origem: ${data.arquivoOrigem}` : ''}`,
+    marginX,
+    21
+  );
+
+  // 2. Aggregated KPIs strictly from the exported quarter items
+  const totalSkus = data.items.length;
+  const totalFat = data.items.reduce((acc, i) => acc + (Number(i.faturamentoTotal) || 0), 0);
+  const totalHl = data.items.reduce((acc, i) => acc + (Number(i.volumeTotalHectolitros) || 0), 0);
+  const totalCx = data.items.reduce((acc, i) => acc + (Number(i.volumeTotalTrimestre) || 0), 0);
+  const vmReais = data.items.reduce((acc, i) => acc + (Number(i.vendaMediaReais) || 0), 0);
+  const vmHl = data.items.reduce((acc, i) => acc + (Number(i.vendaMediaHectolitro) || 0), 0);
+  const vmCx = data.items.reduce((acc, i) => acc + (Number(i.vendaMediaDiaria) || 0), 0);
+
+  doc.setFillColor(lightBg[0], lightBg[1], lightBg[2]);
+  doc.roundedRect(marginX, 27.5, contentW, 18.5, 2, 2, 'F');
+  doc.setDrawColor(226, 232, 240);
+  doc.roundedRect(marginX, 27.5, contentW, 18.5, 2, 2, 'S');
+
+  const kpis = [
+    {
+      label: `SKUs (${data.trimestreKey})`,
+      val: `${totalSkus.toLocaleString('pt-BR')} itens`,
+      sub: `${data.diasUteis} dias úteis`
+    },
+    {
+      label: 'Faturamento Trimestral',
+      val: `R$ ${totalFat.toLocaleString('pt-BR', { maximumFractionDigits: 0 })}`,
+      sub: `VM: R$ ${vmReais.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}/dia`
+    },
+    {
+      label: 'Volume Trimestral (hL)',
+      val: `${totalHl.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} hL`,
+      sub: `VM: ${vmHl.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} hL/dia`
+    },
+    {
+      label: 'Volume Trimestral (CX)',
+      val: `${totalCx.toLocaleString('pt-BR', { maximumFractionDigits: 0 })} cx`,
+      sub: `VM: ${vmCx.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} cx/dia`
+    }
+  ];
+
+  const kpiColW = contentW / kpis.length;
+  kpis.forEach((k, idx) => {
+    const x = marginX + 4 + idx * kpiColW;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.2);
+    doc.setTextColor(mutedText[0], mutedText[1], mutedText[2]);
+    doc.text(k.label.toUpperCase(), x, 32.5);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(11);
+    doc.setTextColor(darkText[0], darkText[1], darkText[2]);
+    doc.text(k.val, x, 38.5);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7);
+    doc.setTextColor(71, 85, 105);
+    doc.text(k.sub, x, 43.2);
+  });
+
+  // 3. Compact Pareto Summary (Classe A / B / C)
+  const metricForPct = (item: CurvaAbcTrimestralExportItem) => {
+    if (data.criterio === 'faturamento') return item.faturamentoTotal || 0;
+    if (data.criterio === 'hectolitro') return item.volumeTotalHectolitros || 0;
+    return item.volumeTotalTrimestre || 0;
+  };
+  const totalCritValue = data.items.reduce((acc, i) => acc + metricForPct(i), 0);
+
+  const classes: Array<'A' | 'B' | 'C'> = ['A', 'B', 'C'];
+  const classSummaryBody = classes.map(cls => {
+    const clsItems = data.items.filter(i => i.classeABC === cls);
+    const clsFat = clsItems.reduce((acc, i) => acc + (i.faturamentoTotal || 0), 0);
+    const clsHl = clsItems.reduce((acc, i) => acc + (i.volumeTotalHectolitros || 0), 0);
+    const clsCx = clsItems.reduce((acc, i) => acc + (i.volumeTotalTrimestre || 0), 0);
+    const clsCritVal = clsItems.reduce((acc, i) => acc + metricForPct(i), 0);
+    const pct = totalCritValue > 0 ? (clsCritVal / totalCritValue) * 100 : 0;
+    const alvo = cls === 'A' ? 'Até 70% (Alta Relevância)' : cls === 'B' ? '70% a 90% (Intermediária)' : '90% a 100% (Baixo Giro)';
+
+    return [
+      `Classe ${cls}`,
+      alvo,
+      `${clsItems.length}`,
+      `${pct.toFixed(1)}%`,
+      `R$ ${clsFat.toLocaleString('pt-BR', { maximumFractionDigits: 0 })}`,
+      `${clsHl.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} hL`,
+      `${clsCx.toLocaleString('pt-BR', { maximumFractionDigits: 0 })} cx`
+    ];
+  });
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.setTextColor(primaryColor[0], primaryColor[1], primaryColor[2]);
+  doc.text(`1. Resumo Pareto ABC — ${data.trimestreLabel}`, marginX, 51.5);
+
+  autoTable(doc, {
+    startY: 53.5,
+    head: [['Classe', 'Faixa Pareto', 'Qtd SKUs', `% Part. (${criterioLabelMap[data.criterio]})`, 'Faturamento (R$)', 'Volume (hL)', 'Volume (CX)']],
+    body: classSummaryBody,
+    theme: 'grid',
+    headStyles: {
+      fillColor: [3, 43, 94],
+      textColor: 255,
+      fontSize: 7.5,
+      fontStyle: 'bold',
+      halign: 'center'
+    },
+    columnStyles: {
+      0: { halign: 'center', fontStyle: 'bold', cellWidth: 24 },
+      1: { halign: 'left', cellWidth: 'auto' },
+      2: { halign: 'center', fontStyle: 'bold', cellWidth: 22 },
+      3: { halign: 'right', fontStyle: 'bold', cellWidth: 46 },
+      4: { halign: 'right', cellWidth: 38 },
+      5: { halign: 'right', cellWidth: 32 },
+      6: { halign: 'right', cellWidth: 32 }
+    },
+    styles: {
+      fontSize: 7.5,
+      cellPadding: 1.6
+    },
+    didParseCell: (hookData) => {
+      if (hookData.section === 'body' && hookData.column.index === 0) {
+        const val = String(hookData.cell.raw || '');
+        if (val.includes('A')) {
+          hookData.cell.styles.textColor = [5, 150, 105];
+          hookData.cell.styles.fillColor = [236, 253, 245];
+        } else if (val.includes('B')) {
+          hookData.cell.styles.textColor = [180, 83, 9];
+          hookData.cell.styles.fillColor = [255, 251, 235];
+        } else if (val.includes('C')) {
+          hookData.cell.styles.textColor = [190, 18, 60];
+          hookData.cell.styles.fillColor = [255, 241, 242];
+        }
+      }
+    },
+    margin: { left: marginX, right: marginX }
+  });
+
+  // 4. Detailed ABC Curve Table for the Selected Quarter
+  const yAfterResumo = (doc as any).lastAutoTable?.finalY || 78;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.setTextColor(primaryColor[0], primaryColor[1], primaryColor[2]);
+  doc.text(`2. Ranking Detalhado da Curva ABC — ${data.trimestreLabel} (${totalSkus} SKUs)`, marginX, yAfterResumo + 6);
+
+  const tableBody = data.items.map(item => [
+    `#${item.rank}`,
+    String(item.codigo),
+    `${item.produto}${item.unidade ? ` (${item.unidade})` : ''}`,
+    item.categoria,
+    item.vendaMediaDiaria.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }),
+    `R$ ${item.vendaMediaReais.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+    `${item.vendaMediaHectolitro.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+    item.volumeTotalTrimestre.toLocaleString('pt-BR', { maximumFractionDigits: 0 }),
+    item.volumeTotalHectolitros.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }),
+    `R$ ${item.faturamentoTotal.toLocaleString('pt-BR', { maximumFractionDigits: 0 })}`,
+    `${item.percentualVolume.toFixed(2)}%`,
+    `${item.percentualAcumulado.toFixed(1)}%`,
+    `Classe ${item.classeABC}`
+  ]);
+
+  autoTable(doc, {
+    startY: yAfterResumo + 8.5,
+    head: [[
+      'Rank',
+      'Código',
+      'Descrição do Produto',
+      'Categoria',
+      `VM cx/d${data.criterio === 'caixas' ? ' (*)' : ''}`,
+      `VM R$/d${data.criterio === 'faturamento' ? ' (*)' : ''}`,
+      `VM hL/d${data.criterio === 'hectolitro' ? ' (*)' : ''}`,
+      'Total (cx)',
+      'Total (hL)',
+      'Faturamento (R$)',
+      '% Part.',
+      '% Acum.',
+      'Classe'
+    ]],
+    body: tableBody,
+    theme: 'striped',
+    headStyles: {
+      fillColor: [11, 60, 125],
+      textColor: 255,
+      fontSize: 7,
+      fontStyle: 'bold',
+      halign: 'center'
+    },
+    columnStyles: {
+      0: { halign: 'center', fontStyle: 'bold', cellWidth: 10 },
+      1: { halign: 'center', fontStyle: 'bold', cellWidth: 17 },
+      2: { halign: 'left', cellWidth: 'auto' },
+      3: { halign: 'center', cellWidth: 21 },
+      4: { halign: 'right', cellWidth: 17 },
+      5: { halign: 'right', cellWidth: 22 },
+      6: { halign: 'right', cellWidth: 18 },
+      7: { halign: 'right', cellWidth: 20 },
+      8: { halign: 'right', cellWidth: 20 },
+      9: { halign: 'right', fontStyle: 'bold', cellWidth: 26 },
+      10: { halign: 'right', cellWidth: 15 },
+      11: { halign: 'right', fontStyle: 'bold', cellWidth: 16 },
+      12: { halign: 'center', fontStyle: 'bold', cellWidth: 17 }
+    },
+    styles: {
+      fontSize: 6.9,
+      cellPadding: 1.4,
+      overflow: 'linebreak'
+    },
+    didParseCell: (hookData) => {
+      if (hookData.section === 'body' && hookData.column.index === 12) {
+        const val = String(hookData.cell.raw || '');
+        if (val.includes('A')) {
+          hookData.cell.styles.textColor = [5, 150, 105];
+          hookData.cell.styles.fillColor = [236, 253, 245];
+        } else if (val.includes('B')) {
+          hookData.cell.styles.textColor = [180, 83, 9];
+          hookData.cell.styles.fillColor = [255, 251, 235];
+        } else if (val.includes('C')) {
+          hookData.cell.styles.textColor = [190, 18, 60];
+          hookData.cell.styles.fillColor = [255, 241, 242];
+        }
+      }
+    },
+    margin: { left: marginX, right: marginX, bottom: 12 }
+  });
+
+  // 5. Footer Page Numbers
+  const totalPages = doc.getNumberOfPages();
+  for (let i = 1; i <= totalPages; i++) {
+    doc.setPage(i);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
+    doc.setTextColor(148, 163, 184);
+    doc.text(
+      `Curva ABC ${data.trimestreLabel} (${criterioLabelMap[data.criterio]}) — Página ${i} de ${totalPages}`,
+      pageWidth / 2,
+      pageHeight - 5,
+      { align: 'center' }
+    );
+  }
+
+  const safeDate = new Date().toISOString().slice(0, 10);
+  doc.save(`Curva_ABC_${data.trimestreKey}_${safeDate}.pdf`);
+}
+
+

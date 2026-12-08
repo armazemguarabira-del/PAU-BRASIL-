@@ -95,6 +95,10 @@ import { useEmpresaData } from '../context/EmpresaDataContext';
 import { CADASTRO_MESTRE_COLABORADORES, ColaboradorRankingItem } from './RankingModule';
 import { SWOT_FACTORS_2026 } from './DnSwotPanel';
 import { getUserOperationPanel } from '../utils/permissions';
+import { calculateStockAgeIndex, calculateStockAgeSummary } from '../utils/calculateStockAgeIndex';
+import { removeLegacySeedValidades, getValidadeQty, isValidadeDeleted, formatDateToBR, getInitialDefaultValidades } from '../utils/fefoDefaultData';
+import { applyDashboardAdjustments } from '../utils/fefoDashboardAdjustments';
+import { PublicBancoDadosReader } from '../services/publicBancoDadosReader';
 
 const getGreeting = () => {
   const hour = new Date().getHours();
@@ -286,12 +290,45 @@ export default function DashboardOverview({
   // Action Plans & Collections Data from Context (SINGLE SOURCE OF TRUTH)
   const empresaData = useEmpresaData();
   const [acoesList, setAcoesList] = useState<any[]>([]);
+  const [publicValidadesFallback, setPublicValidadesFallback] = useState<ValidadeRow[]>([]);
 
   useEffect(() => {
     if (empresaData?.acoes) {
       setAcoesList(empresaData.acoes);
     }
   }, [empresaData.acoes]);
+
+  useEffect(() => {
+    let active = true;
+    PublicBancoDadosReader.getValidadeHoje(false)
+      .then(res => {
+        if (!active || !res || !Array.isArray(res.itens) || res.itens.length === 0) return;
+        const refDateBR = res.dataReferencia ? formatDateToBR(res.dataReferencia) : '';
+        const mapped: ValidadeRow[] = res.itens
+          .filter(it => Number(it.quantidade) > 0)
+          .map((it, idx) => ({
+            id: it.id || `pub_val_${it.codigo}_${idx}`,
+            codigo: String(it.codigo),
+            descricao: it.descricao || `Produto ${it.codigo}`,
+            lote: it.lote || '-',
+            validade: formatDateToBR(it.validade),
+            diasParaVencer: Number(it.diasRestantes) || 0,
+            quantidade: Number(it.quantidade) || 0,
+            caixa: Number(it.quantidade) || 0,
+            palhete: 0,
+            lastro: 0,
+            localizacao: (it.localizacao as any) || 'central',
+            bloco: '',
+            dataColeta: refDateBR || '22/09/2026',
+            dataReferencia: res.dataReferencia
+          } as any));
+        setPublicValidadesFallback(mapped);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // ── KPIS DE SUSTENTABILIDADE MODAL & MATRIZ DE GOVERNANÇA CATEGORIZADA ──
   const [selectedKpiModal, setSelectedKpiModal] = useState<'engagement' | 'tri' | 'dpo' | 'otif' | 'obz' | null>(null);
@@ -783,48 +820,120 @@ export default function DashboardOverview({
       quebrasPct = Math.min(2.0, Math.max(0.01, Math.round((totalQuebrasCaixas / Math.max(100, (totalPickingPaletes || 10) * 30)) * 10000) / 100));
     }
 
-    // 4. FEFO / Validades (sincronizado com a última coleta de validades do conferente)
-    const rawValidades = empresaData.validades || [];
-    let validadesRows = rawValidades;
-    if (rawValidades.length > 0) {
-      const dateKeys = Array.from(new Set(rawValidades.map(v => {
-        const raw = v.cadastradoEm || (v as any).dataISO || (v as any).dataRegistro || (v as any).criadoEm || v.dataColeta;
-        if (!raw) return '';
+    // 4. Stock Age Index & Críticos (sincronizado com a última coleta oficial de validades)
+    const companyId = empresa?.id || 'demo';
+    const valPoolMap = new Map<string, ValidadeRow>();
+    const addVal = (v: ValidadeRow) => {
+      if (!v || isValidadeDeleted(v, companyId) || getValidadeQty(v) <= 0) return;
+      const loc = String(v.localizacao || '').toLowerCase();
+      if ((v as any).isRepack || loc.includes('repack') || String((v as any).origem || '').toLowerCase().includes('repack')) return;
+      const valBR = formatDateToBR(v.validade);
+      if (!valBR) return;
+      const dt = v.dataColeta || (v as any).dataRegistro || v.cadastradoEm || '';
+      const k = (v as any)._docId || (v.id ? String(v.id) : `${v.codigo}_${valBR}_${v.bloco || ''}_${v.localizacao || ''}_${dt}`);
+      if (!valPoolMap.has(k)) valPoolMap.set(k, { ...v, validade: valBR });
+    };
+
+    try {
+      const keysToRead = [`validades_${companyId}`, `armazem_validades_${companyId}`, 'validades_demo', 'armazem_validades_demo'];
+      for (let i = 0; i < localStorage.length; i++) {
+        const lk = localStorage.key(i);
+        if (lk && (lk.startsWith('validades_') || lk.startsWith('armazem_validades_')) && !keysToRead.includes(lk)) {
+          keysToRead.push(lk);
+        }
+      }
+      keysToRead.forEach(k => {
+        try {
+          const raw = localStorage.getItem(k);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed)) parsed.forEach(addVal);
+          }
+        } catch {}
+      });
+    } catch {}
+    (empresaData.validades || []).forEach(addVal);
+
+    let rawValidades = Array.from(valPoolMap.values());
+    if (rawValidades.length === 0) {
+      rawValidades = publicValidadesFallback.length > 0 ? publicValidadesFallback : getInitialDefaultValidades(companyId);
+    }
+    rawValidades = applyDashboardAdjustments(removeLegacySeedValidades(rawValidades, companyId), companyId);
+
+    const extractColetaIso = (v: any): string => {
+      const raw = v.dataColeta || v.dataContagem || v.dataRegistro || v.dataReferencia || v.dataISO || v.cadastradoEm || v.criadoEm || v.data;
+      if (raw) {
         const s = String(raw).trim();
         if (s.includes('T')) return s.split('T')[0];
-        if (s.includes('-') && s.length >= 10) return s.slice(0, 10);
+        if (s.includes('-')) {
+          const parts = s.split('-');
+          if (parts.length === 3) {
+            if (parts[0].length === 4) return s.slice(0, 10);
+            const y = parts[2].length === 2 ? `20${parts[2]}` : parts[2].slice(0, 4);
+            return `${y}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`;
+          }
+        }
         if (s.includes('/')) {
           const parts = s.split('/');
-          if (parts.length === 3) return `${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`;
+          if (parts.length === 3) {
+            const y = parts[2].length === 2 ? `20${parts[2]}` : parts[2].slice(0, 4);
+            return `${y}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`;
+          }
         }
-        return '';
-      }).filter(Boolean))).sort().reverse();
+      }
+      if (v.semanaNumero === 3) return '2026-08-21';
+      if (v.semanaNumero === 4) return '2026-08-28';
+      return '2026-08-28';
+    };
+
+    let validadesRows = rawValidades;
+    if (rawValidades.length > 0) {
+      const dateKeys = Array.from(new Set(rawValidades.map(extractColetaIso).filter(Boolean))).sort().reverse();
       if (dateKeys.length > 0) {
         const latestKey = dateKeys[0];
-        const latestItems = rawValidades.filter(v => {
-          const raw = v.cadastradoEm || (v as any).dataISO || (v as any).dataRegistro || (v as any).criadoEm || v.dataColeta;
-          if (!raw) return false;
-          const s = String(raw).trim();
-          if (s.includes(latestKey)) return true;
-          if (s.includes('/')) {
-            const parts = s.split('/');
-            if (parts.length === 3) {
-              const iso = `${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`;
-              return iso === latestKey;
-            }
-          }
-          return false;
-        });
+        const latestItems = rawValidades.filter(v => extractColetaIso(v) === latestKey);
         if (latestItems.length > 0) {
           validadesRows = latestItems;
         }
       }
     }
-    const criticosFefo = validadesRows.filter(v => Number(v.diasParaVencer || 99) <= 15).length;
-    let fefoCompliancePct = 0;
-    if (validadesRows.length > 0) {
-      fefoCompliancePct = Math.round(((validadesRows.length - criticosFefo) / validadesRows.length) * 1000) / 10;
-    }
+
+    // Deduplica lotes da última coleta e calcula o Stock Age Index oficial
+    const latestLotsMap = new Map<string, { codigo: string; descricao: string; validade: string; quantidade: number }>();
+    validadesRows.forEach(v => {
+      const codClean = String(v.codigo || '').replace(/^0+/, '').trim() || String(v.codigo || '');
+      const valBR = formatDateToBR(v.validade);
+      const qty = getValidadeQty(v);
+      if (!valBR || qty <= 0) return;
+      const k = `${codClean}_${valBR}`;
+      const existing = latestLotsMap.get(k);
+      if (existing) {
+        if (!(v as any)._hasDashboardAdjustment) existing.quantidade += qty;
+        else existing.quantidade = qty;
+      } else {
+        latestLotsMap.set(k, {
+          codigo: String(v.codigo || codClean),
+          descricao: v.descricao || `Produto ${codClean}`,
+          validade: valBR,
+          quantidade: qty
+        });
+      }
+    });
+
+    const processedStockAgeItems = Array.from(latestLotsMap.values()).map(lot =>
+      calculateStockAgeIndex({
+        codigo: lot.codigo,
+        descricao: lot.descricao,
+        validade: lot.validade,
+        quantidade: lot.quantidade
+      }, empresaData.produtos)
+    );
+    const stockAgeSummary = calculateStockAgeSummary(processedStockAgeItems);
+    const stockAgePct = stockAgeSummary.avgIndex;
+    const criticosFefo = processedStockAgeItems.filter(i => i.diasRestantes <= 45).length;
+    const fefoCompliancePct = validadesRows.length > 0
+      ? Math.round(((Math.max(0, processedStockAgeItems.length - criticosFefo)) / Math.max(1, processedStockAgeItems.length)) * 1000) / 10
+      : 0;
 
     // 5. Ressuprimento (from empresaData.tarefas filter tipo ressuprimento)
     const ressuprimentoTasks = pickingTarefas.filter(t => (t.descricao || '').toLowerCase().includes('ressuprimento'));
@@ -853,33 +962,32 @@ export default function DashboardOverview({
       despejoAproveitamento = Math.round((aproveitados / despejoRows.length) * 1000) / 10;
     }
 
-    // 8. Logística EFC/EFD (derivado de eficiência real ou picking concluído)
-    const logisticaRows = (empresaData as any).eficiencia || [];
-    let logisticaPct = 0;
-    if (Array.isArray(logisticaRows) && logisticaRows.length > 0) {
-      const avgLog = logisticaRows.reduce((s: number, r: any) => s + Number(r.eficiencia || r.efc || 0), 0) / logisticaRows.length;
-      logisticaPct = Math.round(avgLog * 10) / 10;
-    }
+    let tmrAvgMin = 98;
+    try {
+      const storedTmr = localStorage.getItem('tmr_prod_sessions_demo') || localStorage.getItem('tmr_prod_sessions_guarabira');
+      if (storedTmr) {
+        const parsed = JSON.parse(storedTmr);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          const totalMin = parsed.reduce((s: number, p: any) => s + Number(p.duracaoMinutos || p.minutos || p.tempo || 90), 0);
+          tmrAvgMin = Math.round(totalMin / parsed.length);
+        }
+      }
+    } catch {}
 
-    // 9. Eficiência de Montagem (derivada de paletes/picking reais)
-    const palletsRows = (empresaData as any).pallets || [];
-    let montagemPct = 0;
-    if (Array.isArray(palletsRows) && palletsRows.length > 0) {
-      const okCount = palletsRows.filter((p: any) => p.dentroMeta || String(p.status || '').toUpperCase().includes('CONCLU')).length;
-      montagemPct = Math.round((okCount / palletsRows.length) * 1000) / 10;
-    }
+    const stockAgeStatus = stockAgePct > 75 ? 'Ideal' : stockAgePct >= 60 ? 'Atenção' : 'Crítico';
+    const stockAgeHit = stockAgePct > 75;
 
-    // Build the 12 processes dynamic status array
+    // Build the processes dynamic status array (Stock Age Index da última contagem, TMR em 01:45, sem FEFO/Validades e sem EFC/EFD)
     const processes = [
       { id: 'picking-dashboard', title: 'Picking', icon: 'Package', val: `${pickingCxH} cx/h`, meta: '130 cx/h', hit: pickingCxH >= 130, pct: (pickingCxH / 130) * 100 },
       { id: 'repack-dashboard', title: 'Repack', icon: 'RefreshCw', val: `${repackCxH} cx/h`, meta: '80 cx/h', hit: repackCxH >= 80, pct: (repackCxH / 80) * 100 },
       { id: 'quebras-dashboard', title: 'Quebras', icon: 'AlertTriangle', val: `${quebrasPct}%`, meta: '0.15%', hit: quebrasPct <= 0.15, pct: (0.15 / Math.max(0.01, quebrasPct)) * 100 },
-      { id: 'fefo-dashboard', title: 'FEFO / Validades', icon: 'Calendar', val: `${fefoCompliancePct}%`, meta: '100%', hit: fefoCompliancePct >= 99, pct: fefoCompliancePct },
+      { id: 'fefo-dashboard', title: 'Stock Age Index', icon: 'Activity', val: `${stockAgePct.toFixed(1)}%`, meta: '75.0%', hit: stockAgePct > 75, pct: (stockAgePct / 75) * 100 },
       { id: 'simulador-ressuprimento', title: 'Ressuprimento', icon: 'Truck', val: `${ressuprimentoTempo} min`, meta: '20 min', hit: ressuprimentoTempo <= 20, pct: (20 / Math.max(1, ressuprimentoTempo)) * 100 },
       { id: 'gestao-capacidade', title: 'Capacidade', icon: 'Layers', val: `${capacidadePct}%`, meta: '85.0%', hit: capacidadePct <= 85.5, pct: (capacidadePct / 85) * 100 },
       { id: 'despejo-dashboard', title: 'Despejo', icon: 'Trash2', val: `${despejoAproveitamento}%`, meta: '90.0%', hit: despejoAproveitamento >= 90, pct: (despejoAproveitamento / 90) * 100 },
-      { id: 'logistica-dashboard', title: 'EFC / EFD', icon: 'Truck', val: `${logisticaPct}%`, meta: '95.0%', hit: logisticaPct >= 95, pct: (logisticaPct / 95) * 100 },
-      { id: 'politica-estoque', title: 'Politica Estoque', icon: 'BarChart3', val: validadesRows.length > 0 && criticosFefo > 0 ? 'Atenção' : 'Ideal', meta: 'Ideal', hit: criticosFefo === 0, pct: criticosFefo === 0 ? 100 : 90 },
+      { id: 'tmr-dashboard', title: 'TMR', icon: 'Truck', val: `${tmrAvgMin} min`, meta: '01:45 (105 min)', hit: tmrAvgMin <= 105, pct: (105 / Math.max(1, tmrAvgMin)) * 100 },
+      { id: 'politica-estoque', title: 'Politica Estoque', icon: 'BarChart3', val: stockAgeStatus, meta: 'Ideal', hit: stockAgeHit, pct: stockAgeHit ? 100 : 85 },
       { id: 'dados-retroativos', title: 'Histórico', icon: 'Clock', val: empresaData.loaded ? 'Sincronizado' : 'Carregando', meta: 'Ativo', hit: true, pct: 100 },
       { id: 'kpi-arvore', title: 'Árvore KPI', icon: 'Activity', val: 'Consolidado', meta: 'OK', hit: true, pct: 100 }
     ];
@@ -893,6 +1001,7 @@ export default function DashboardOverview({
       repackCxH,
       quebrasPct,
       fefoCompliancePct,
+      stockAgePct,
       criticosFefo,
       totalQuebrasValor,
       ressuprimentoTempo,
@@ -903,7 +1012,7 @@ export default function DashboardOverview({
       avgPerf,
       triggersCount
     };
-  }, [empresaData]);
+  }, [empresaData, empresa?.id, publicValidadesFallback]);
 
   // Persistent Foco do Dia & Foco da Semana
   const [focoDia, setFocoDia] = useState<string>(() => {
@@ -1436,6 +1545,7 @@ export default function DashboardOverview({
           {/* ACOMPANHAMENTO DE ITENS CRÍTICOS DO ÚLTIMO RECOLHIMENTO DE VALIDADE */}
           <WorkstationCriticosRecolhimento
             validadesList={empresaData.validades || []}
+            allValidadesList={empresaData.validades || []}
             user={user}
             empresa={empresa}
             onRefresh={() => (empresaData as any)?.refetchValidades?.() || (empresaData as any)?.refreshAllData?.()}
@@ -1901,6 +2011,7 @@ export default function DashboardOverview({
           {/* ACOMPANHAMENTO DE ITENS CRÍTICOS DO ÚLTIMO RECOLHIMENTO DE VALIDADE (VISÃO EXECUTIVA / CCO) */}
           <WorkstationCriticosRecolhimento
             validadesList={empresaData.validades || []}
+            allValidadesList={empresaData.validades || []}
             user={user}
             empresa={empresa}
             onRefresh={() => (empresaData as any)?.refetchValidades?.() || (empresaData as any)?.refreshAllData?.()}

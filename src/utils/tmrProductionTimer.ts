@@ -138,9 +138,12 @@ export function startTmrProcess(
   if (state.status !== 'idle') {
     return state;
   }
+  const carreta = normalizeCarretaPlate(options?.carreta ?? state.carreta ?? '');
+  if (!carreta) {
+    return state;
+  }
   const dt = new Date(nowMs);
   const tipoProcesso: TmrProcessType = options?.tipoProcesso || state.tipoProcesso || 'Carregamento';
-  const carreta = (options?.carreta ?? state.carreta ?? '').trim().toUpperCase();
   return {
     empresaId: state.empresaId || 'demo',
     operador: state.operador || 'Operador',
@@ -514,6 +517,15 @@ export interface CarretaTmrSummary {
   carregamentoAvgSeconds: number;
   carregamentoAvgMinutes: number;
   carregamentoAvgFormattedHHMM: string;
+  carregamentoWithinMeta: boolean;
+  totalProcessosCount: number;
+  tmrTotalNetSeconds: number;
+  tmrTotalFormattedHHMM: string;
+  tmrCicloSeconds: number;
+  tmrCicloMinutes: number;
+  tmrCicloFormattedHHMM: string;
+  tmrWithinMeta: boolean;
+  hasBothProcesses: boolean;
   lastDescarregamento: CarretaProcessRecordSummary | null;
   lastCarregamento: CarretaProcessRecordSummary | null;
   activeProcess: ActiveTmrTimerState | null;
@@ -655,6 +667,12 @@ export function summarizeTmrByCarreta(
         ? 'descarregada'
         : 'aguardando';
 
+    const totalProcessosCount = entry.descarregamentoCount + entry.carregamentoCount;
+    const tmrTotalNetSeconds = entry.descarregamentoTotalNetSeconds + entry.carregamentoTotalNetSeconds;
+    const hasBothProcesses = entry.descarregamentoCount > 0 && entry.carregamentoCount > 0;
+    const tmrCicloSeconds = descAvgSec + carregAvgSec;
+    const tmrCicloMinutes = totalProcessosCount > 0 ? Math.round(tmrCicloSeconds / 60) : 0;
+
     return {
       carreta: plate,
       isFixedPlate: isFixedTmrCarretaPlate(plate),
@@ -669,6 +687,15 @@ export function summarizeTmrByCarreta(
       carregamentoAvgSeconds: carregAvgSec,
       carregamentoAvgMinutes: entry.carregamentoCount > 0 ? Math.round(carregAvgSec / 60) : 0,
       carregamentoAvgFormattedHHMM: entry.carregamentoCount > 0 ? formatSecondsToHourMin(carregAvgSec) : '00:00',
+      carregamentoWithinMeta: entry.carregamentoCount > 0 && carregAvgSec <= safeMetaSec,
+      totalProcessosCount,
+      tmrTotalNetSeconds,
+      tmrTotalFormattedHHMM: totalProcessosCount > 0 ? formatSecondsToHourMin(tmrTotalNetSeconds) : '00:00',
+      tmrCicloSeconds,
+      tmrCicloMinutes,
+      tmrCicloFormattedHHMM: totalProcessosCount > 0 ? formatSecondsToHourMin(tmrCicloSeconds) : '00:00',
+      tmrWithinMeta: totalProcessosCount > 0 && tmrCicloSeconds <= safeMetaSec,
+      hasBothProcesses,
       lastDescarregamento: entry.lastDescarregamento,
       lastCarregamento: entry.lastCarregamento,
       activeProcess: entry.activeProcess,
@@ -919,10 +946,47 @@ export function mergeTmrSessionsDedup(
   return merged;
 }
 
+const localSessionsL1Cache = new Map<string, { rawSig: string; sessions: TmrProductionSession[] }>();
+const inFlightSessionsFetch = new Map<string, Promise<TmrProductionSession[]>>();
+const lastSessionsFetchAt = new Map<string, number>();
+const TMR_FETCH_COOLDOWN_MS = 20_000;
+
+function invalidateLocalSessionsCache(companyId?: string) {
+  if (!companyId) {
+    localSessionsL1Cache.clear();
+    return;
+  }
+  const cid = companyId || 'demo';
+  localSessionsL1Cache.delete(cid);
+  if (cid === 'demo') localSessionsL1Cache.delete('emp_dono');
+  if (cid === 'emp_dono') localSessionsL1Cache.delete('demo');
+}
+
+function getSessionsFingerprint(list: TmrProductionSession[]): string {
+  if (!list || list.length === 0) return '0';
+  const first = list[0];
+  const last = list[list.length - 1];
+  return `${list.length}:${first?.id || first?._docId || ''}:${first?.endMs || 0}:${last?.id || last?._docId || ''}`;
+}
+
 export function loadTmrProductionSessionsLocal(empresaId: string): TmrProductionSession[] {
   if (typeof window === 'undefined') return [];
   const companyId = empresaId || 'demo';
-  const primary = readJsonArraySafe<TmrProductionSession>(getTmrSessionsStorageKey(companyId));
+  const primaryKey = getTmrSessionsStorageKey(companyId);
+  const primaryRaw = (() => {
+    try {
+      return localStorage.getItem(primaryKey) || '';
+    } catch {
+      return '';
+    }
+  })();
+
+  const cached = localSessionsL1Cache.get(companyId);
+  if (cached && cached.rawSig === primaryRaw && primaryRaw.length > 0) {
+    return cached.sessions;
+  }
+
+  const primary = readJsonArraySafe<TmrProductionSession>(primaryKey);
   const aliasKey = companyId === 'demo' ? 'emp_dono' : (companyId === 'emp_dono' ? 'demo' : null);
   const aliasList = aliasKey ? readJsonArraySafe<TmrProductionSession>(getTmrSessionsStorageKey(aliasKey)) : [];
   const backupAll = readJsonArraySafe<TmrProductionSession>(TMR_SESSIONS_GLOBAL_BACKUP_KEY)
@@ -937,23 +1001,45 @@ export function loadTmrProductionSessionsLocal(empresaId: string): TmrProduction
 
   if (merged.length > primary.length) {
     try {
-      localStorage.setItem(getTmrSessionsStorageKey(companyId), JSON.stringify(merged));
+      const json = JSON.stringify(merged);
+      localStorage.setItem(primaryKey, json);
+      localSessionsL1Cache.set(companyId, { rawSig: json, sessions: merged });
+      return merged;
     } catch (e) {}
+  } else if (primaryRaw.length > 0) {
+    localSessionsL1Cache.set(companyId, { rawSig: primaryRaw, sessions: merged });
   }
 
   return merged;
 }
 
-function persistSessionsLocally(companyId: string, sessions: TmrProductionSession[]): void {
-  if (typeof window === 'undefined') return;
+function persistSessionsLocally(companyId: string, sessions: TmrProductionSession[]): boolean {
+  if (typeof window === 'undefined') return false;
+  const primaryKey = getTmrSessionsStorageKey(companyId);
+  let changed = false;
+
   try {
-    localStorage.setItem(getTmrSessionsStorageKey(companyId), JSON.stringify(sessions));
+    const prevRaw = localStorage.getItem(primaryKey);
+    const nextJson = JSON.stringify(sessions);
+    if (prevRaw !== nextJson) {
+      localStorage.setItem(primaryKey, nextJson);
+      changed = true;
+    }
+    localSessionsL1Cache.set(companyId, { rawSig: nextJson, sessions });
   } catch (e) {}
-  try {
-    const existingGlobal = readJsonArraySafe<TmrProductionSession>(TMR_SESSIONS_GLOBAL_BACKUP_KEY);
-    const mergedGlobal = mergeTmrSessionsDedup(sessions, existingGlobal);
-    localStorage.setItem(TMR_SESSIONS_GLOBAL_BACKUP_KEY, JSON.stringify(mergedGlobal));
-  } catch (e) {}
+
+  if (changed) {
+    try {
+      const existingGlobal = readJsonArraySafe<TmrProductionSession>(TMR_SESSIONS_GLOBAL_BACKUP_KEY);
+      const mergedGlobal = mergeTmrSessionsDedup(sessions, existingGlobal);
+      const nextGlobalJson = JSON.stringify(mergedGlobal);
+      if (localStorage.getItem(TMR_SESSIONS_GLOBAL_BACKUP_KEY) !== nextGlobalJson) {
+        localStorage.setItem(TMR_SESSIONS_GLOBAL_BACKUP_KEY, nextGlobalJson);
+      }
+    } catch (e) {}
+  }
+
+  return changed;
 }
 
 function enqueuePendingSessionSync(session: TmrProductionSession): void {
@@ -965,19 +1051,46 @@ function enqueuePendingSessionSync(session: TmrProductionSession): void {
   } catch (e) {}
 }
 
-function removePendingSessionSync(sessionId: string): void {
-  if (typeof window === 'undefined') return;
+function removePendingSessionsSync(sessionIds: string[]): void {
+  if (typeof window === 'undefined' || sessionIds.length === 0) return;
   try {
+    const idSet = new Set(sessionIds.map(String));
     const pending = readJsonArraySafe<TmrProductionSession>(TMR_SESSIONS_PENDING_SYNC_KEY);
-    const filtered = pending.filter(s => String(s.id || s._docId) !== String(sessionId));
+    const filtered = pending.filter(s => !idSet.has(String(s.id || s._docId)));
     localStorage.setItem(TMR_SESSIONS_PENDING_SYNC_KEY, JSON.stringify(filtered));
   } catch (e) {}
+}
+
+async function flushPendingTmrSessions(companyId: string): Promise<void> {
+  if (typeof window === 'undefined') return;
+  const pending = readJsonArraySafe<TmrProductionSession>(TMR_SESSIONS_PENDING_SYNC_KEY)
+    .filter(s => isEquivalentCompanyId(s.empresaId, companyId));
+  if (pending.length === 0) return;
+
+  try {
+    const { TmrProductionSessionsRepository } = await import('../db');
+    if (pending.length === 1) {
+      await TmrProductionSessionsRepository.create(pending[0], companyId, pending[0].id);
+      removePendingSessionsSync([String(pending[0].id || pending[0]._docId || '')]);
+    } else if (typeof (TmrProductionSessionsRepository as any).batchUpsert === 'function') {
+      await (TmrProductionSessionsRepository as any).batchUpsert(pending, companyId);
+      removePendingSessionsSync(pending.map(p => String(p.id || p._docId || '')));
+    } else {
+      for (const p of pending) {
+        await TmrProductionSessionsRepository.create(p, companyId, p.id);
+        removePendingSessionsSync([String(p.id || p._docId || '')]);
+      }
+    }
+  } catch (_) {}
 }
 
 export async function saveTmrProductionSession(
   session: TmrProductionSession
 ): Promise<TmrProductionSession[]> {
   const companyId = session.empresaId || 'demo';
+  invalidateLocalSessionsCache(companyId);
+  lastSessionsFetchAt.delete(companyId);
+
   const existing = loadTmrProductionSessionsLocal(companyId);
   const updated = mergeTmrSessionsDedup([session], existing);
 
@@ -991,7 +1104,7 @@ export async function saveTmrProductionSession(
   try {
     const { TmrProductionSessionsRepository } = await import('../db');
     await TmrProductionSessionsRepository.create(session, companyId, session.id);
-    removePendingSessionSync(session.id);
+    removePendingSessionsSync([String(session.id)]);
   } catch (e) {
     console.warn('[TmrProduction] Erro ao salvar sessão no repositório (mantida em fila de sincronização):', e);
   }
@@ -1000,31 +1113,104 @@ export async function saveTmrProductionSession(
 }
 
 export async function fetchTmrProductionSessionsSynced(
-  empresaId: string
+  empresaId: string,
+  options?: { force?: boolean }
 ): Promise<TmrProductionSession[]> {
   const companyId = empresaId || 'demo';
   const local = loadTmrProductionSessionsLocal(companyId);
 
-  try {
-    const { TmrProductionSessionsRepository } = await import('../db');
-
-    // Flush any pending sessions created offline or during transient failures
-    const pending = readJsonArraySafe<TmrProductionSession>(TMR_SESSIONS_PENDING_SYNC_KEY)
-      .filter(s => isEquivalentCompanyId(s.empresaId, companyId));
-    for (const p of pending) {
-      try {
-        await TmrProductionSessionsRepository.create(p, companyId, p.id);
-        removePendingSessionSync(p.id);
-      } catch (e) {}
-    }
-
-    const remote = await TmrProductionSessionsRepository.getAll(companyId);
-    const merged = mergeTmrSessionsDedup(remote || [], local);
-    if (merged.length > 0) {
-      persistSessionsLocally(companyId, merged);
-    }
-    return merged;
-  } catch (e) {
+  const now = Date.now();
+  const lastAt = lastSessionsFetchAt.get(companyId) || 0;
+  if (!options?.force && now - lastAt < TMR_FETCH_COOLDOWN_MS && local.length > 0) {
     return local;
   }
+
+  const existingInFlight = inFlightSessionsFetch.get(companyId);
+  if (existingInFlight) {
+    return existingInFlight;
+  }
+
+  const runFetch = (async () => {
+    try {
+      const { TmrProductionSessionsRepository } = await import('../db');
+      await flushPendingTmrSessions(companyId);
+
+      const remote = await TmrProductionSessionsRepository.getAll(companyId, {
+        forceServer: options?.force
+      });
+      const currentLocal = loadTmrProductionSessionsLocal(companyId);
+      const merged = mergeTmrSessionsDedup(remote || [], currentLocal);
+      lastSessionsFetchAt.set(companyId, Date.now());
+      if (merged.length > 0) {
+        persistSessionsLocally(companyId, merged);
+      }
+      return merged;
+    } catch (e) {
+      return local;
+    } finally {
+      inFlightSessionsFetch.delete(companyId);
+    }
+  })();
+
+  inFlightSessionsFetch.set(companyId, runFetch);
+  return runFetch;
+}
+
+/**
+ * Inscreve em tempo real via listener pool do DatabaseRouter (0 leituras redundantes)
+ * preservando fila offline e sessões locais pendentes.
+ */
+export function subscribeTmrProductionSessions(
+  empresaId: string,
+  onUpdate: (sessions: TmrProductionSession[]) => void
+): () => void {
+  const companyId = empresaId || 'demo';
+  let disposed = false;
+  let unsubRemote: (() => void) | null = null;
+  let lastEmittedSig = '';
+
+  const emitIfChanged = (list: TmrProductionSession[]) => {
+    if (disposed) return;
+    const sig = getSessionsFingerprint(list);
+    if (sig !== lastEmittedSig) {
+      lastEmittedSig = sig;
+      onUpdate(list);
+    }
+  };
+
+  const initialLocal = loadTmrProductionSessionsLocal(companyId);
+  emitIfChanged(initialLocal);
+
+  import('../db')
+    .then(async ({ TmrProductionSessionsRepository }) => {
+      if (disposed) return;
+      await flushPendingTmrSessions(companyId);
+
+      if (typeof TmrProductionSessionsRepository.subscribe === 'function') {
+        unsubRemote = TmrProductionSessionsRepository.subscribe(companyId, (remote) => {
+          if (disposed) return;
+          const currentLocal = loadTmrProductionSessionsLocal(companyId);
+          const merged = mergeTmrSessionsDedup(remote || [], currentLocal);
+          lastSessionsFetchAt.set(companyId, Date.now());
+          if (merged.length > 0) {
+            persistSessionsLocally(companyId, merged);
+          }
+          emitIfChanged(merged);
+        });
+      } else {
+        const synced = await fetchTmrProductionSessionsSynced(companyId);
+        emitIfChanged(synced);
+      }
+    })
+    .catch(() => {});
+
+  return () => {
+    disposed = true;
+    if (unsubRemote) {
+      try {
+        unsubRemote();
+      } catch (_) {}
+      unsubRemote = null;
+    }
+  };
 }

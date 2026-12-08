@@ -219,7 +219,11 @@ export function EmpresaDataProvider({
   }, [empresaId]);
 
   useEffect(() => {
-    if (state.loaded && empresaId) {
+    if (
+      state.loaded &&
+      empresaId &&
+      (state.armazem.length > 0 || state.validades.length > 0)
+    ) {
       triggerAutoSyncFromState(state, empresaId, 10000);
     }
   }, [state, empresaId]);
