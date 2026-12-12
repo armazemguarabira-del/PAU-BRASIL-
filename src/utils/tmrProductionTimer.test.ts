@@ -172,7 +172,7 @@ test('mergeTmrSessionsDedup preserves all unique sessions without overwriting ne
     id: 'sess_2',
     operador: 'PAULO PEREIRA',
     tipoProcesso: 'Descarregamento',
-    carreta: 'RLU5F39',
+    carreta: 'RLU3F59',
     startMs: BASE_TIME + 120 * MIN,
     endMs: BASE_TIME + 210 * MIN
   };
@@ -245,8 +245,8 @@ test('carreta plate persists after finishTmrProcess and when switching to Carreg
   assert.equal(carregStart.tipoProcesso, 'Carregamento');
 });
 
-test('summarizeTmrByCarreta restricts strictly to fixed plates (RLT5J54, RLT5J44, RLU5F39) and excludes non-official plates', () => {
-  assert.deepEqual([...FIXED_TMR_CARRETA_PLATES], ['RLT5J54', 'RLT5J44', 'RLU5F39']);
+test('summarizeTmrByCarreta restricts strictly to fixed plates (RLT5J54, RLT5J44, RLU3F59, QFT5743) and excludes non-official plates', () => {
+  assert.deepEqual([...FIXED_TMR_CARRETA_PLATES], ['RLT5J54', 'RLT5J44', 'RLU3F59', 'QFT5743']);
 
   const descState = startTmrProcess(
     createIdleTmrTimerState('emp1', 'Paulo', 'Descarregamento', 'RLT5J44', BASE_TIME),
@@ -262,21 +262,28 @@ test('summarizeTmrByCarreta restricts strictly to fixed plates (RLT5J54, RLT5J44
   };
 
   const activeUnloading = startTmrProcess(
-    createIdleTmrTimerState('emp1', 'Ronildo', 'Descarregamento', 'RLU5F39', BASE_TIME + 130 * MIN),
-    { tipoProcesso: 'Descarregamento', carreta: 'RLU5F39' },
+    createIdleTmrTimerState('emp1', 'Ronildo', 'Descarregamento', 'RLU3F59', BASE_TIME + 130 * MIN),
+    { tipoProcesso: 'Descarregamento', carreta: 'RLU3F59' },
     BASE_TIME + 130 * MIN
   );
 
+  const qftState = startTmrProcess(
+    createIdleTmrTimerState('emp1', 'Marivaldo', 'Carregamento', 'qft5743', BASE_TIME + 140 * MIN),
+    { tipoProcesso: 'Carregamento', carreta: 'qft5743' },
+    BASE_TIME + 140 * MIN
+  );
+  const qftDone = finishTmrProcess(qftState, BASE_TIME + 185 * MIN);
+
   const summary = summarizeTmrByCarreta(
-    [descDone.session!, disallowedSession],
+    [descDone.session!, disallowedSession, qftDone.session!],
     [activeUnloading],
     [...FIXED_TMR_CARRETA_PLATES]
   );
 
-  assert.equal(summary.length, 3);
+  assert.equal(summary.length, 4);
   assert.deepEqual(
     summary.map(s => s.carreta),
-    ['RLT5J54', 'RLT5J44', 'RLU5F39']
+    ['RLT5J54', 'RLT5J44', 'RLU3F59', 'QFT5743']
   );
 
   const rlt5j54 = summary[0];
@@ -291,9 +298,14 @@ test('summarizeTmrByCarreta restricts strictly to fixed plates (RLT5J54, RLT5J44
   assert.equal(rlt5j44.lastDescarregamento?.operador, 'Paulo');
   assert.equal(rlt5j44.lastDescarregamento?.duracaoMin, 95);
 
-  const rlu5f39 = summary[2];
-  assert.equal(rlu5f39.unloadingStatus, 'em_descarregamento');
-  assert.equal(rlu5f39.activeProcess?.operador, 'Ronildo');
+  const rlu3f59 = summary[2];
+  assert.equal(rlu3f59.unloadingStatus, 'em_descarregamento');
+  assert.equal(rlu3f59.activeProcess?.operador, 'Ronildo');
+
+  const qft5743 = summary[3];
+  assert.equal(qft5743.carregamentoCount, 1);
+  assert.equal(qft5743.lastCarregamento?.operador, 'Marivaldo');
+  assert.equal(qft5743.lastCarregamento?.duracaoMin, 45);
 });
 
 test('startTmrProcess refuses to start without an official carreta plate', () => {
@@ -309,6 +321,14 @@ test('startTmrProcess refuses to start without an official carreta plate', () =>
   const started = startTmrProcess(idleNoCarreta, { tipoProcesso: 'Descarregamento', carreta: 'RLT5J54' }, BASE_TIME);
   assert.equal(started.status, 'running');
   assert.equal(started.carreta, 'RLT5J54');
+
+  const startedQft = startTmrProcess(idleNoCarreta, { tipoProcesso: 'Carregamento', carreta: 'QFT5743' }, BASE_TIME);
+  assert.equal(startedQft.status, 'running');
+  assert.equal(startedQft.carreta, 'QFT5743');
+
+  const startedLegacyAlias = startTmrProcess(idleNoCarreta, { tipoProcesso: 'Descarregamento', carreta: 'RLU5F39' }, BASE_TIME);
+  assert.equal(startedLegacyAlias.status, 'running');
+  assert.equal(startedLegacyAlias.carreta, 'RLU3F59');
 });
 
 test('summarizeTmrByCarreta computes combined TMR (Descarregamento + Carregamento) for each carreta', () => {
@@ -355,10 +375,15 @@ test('summarizeTmrByCarreta computes combined TMR (Descarregamento + Carregament
   assert.equal(r2.tmrCicloMinutes, 120);
   assert.equal(r2.tmrWithinMeta, false);
 
-  const r3 = summary.find(s => s.carreta === 'RLU5F39')!;
+  const r3 = summary.find(s => s.carreta === 'RLU3F59')!;
   assert.equal(r3.hasBothProcesses, false);
   assert.equal(r3.totalProcessosCount, 0);
   assert.equal(r3.tmrCicloFormattedHHMM, '00:00');
+
+  const r4 = summary.find(s => s.carreta === 'QFT5743')!;
+  assert.equal(r4.hasBothProcesses, false);
+  assert.equal(r4.totalProcessosCount, 0);
+  assert.equal(r4.tmrCicloFormattedHHMM, '00:00');
 });
 
 test('summarizeTmrByOperator sums Carregamento + Descarregamento total time and evaluates Meta x Real per operator', () => {
@@ -498,17 +523,24 @@ test('purges mock/seed and non-3-carreta records across sessions, demands, and J
         FIM: '2026-12-01T09:00:00'
       },
       {
-        CARRETA: 'RLU5F39',
+        CARRETA: 'QFT5743',
         EMPILHADOR: 'MARIVALDO',
         INICIO: '2026-12-01T10:00:00',
         FIM: '2026-12-01T11:15:00'
+      },
+      {
+        CARRETA: 'RLU3F59',
+        EMPILHADOR: 'MARIVALDO',
+        INICIO: '2026-12-01T12:00:00',
+        FIM: '2026-12-01T13:10:00'
       }
     ],
     'demo'
   );
   assert.equal(parsedJson.valid, true);
-  assert.equal(parsedJson.items.length, 1);
-  assert.equal(parsedJson.items[0].carreta, 'RLU5F39');
+  assert.equal(parsedJson.items.length, 2);
+  assert.equal(parsedJson.items[0].carreta, 'QFT5743');
+  assert.equal(parsedJson.items[1].carreta, 'RLU3F59');
 
   const onlyInvalidJson = parseTmrJson(
     [
@@ -549,7 +581,7 @@ test('findBelowMinimumTmrAlerts generates alerts when Carregamento or Descarrega
 
   const exactTenMin = finishTmrProcess(
     startTmrProcess(
-      createIdleTmrTimerState('demo', 'MARIVALDO', 'Carregamento', 'RLU5F39', BASE_TIME + 40 * MIN),
+      createIdleTmrTimerState('demo', 'MARIVALDO', 'Carregamento', 'RLU3F59', BASE_TIME + 40 * MIN),
       undefined,
       BASE_TIME + 40 * MIN
     ),

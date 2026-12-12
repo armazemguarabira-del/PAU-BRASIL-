@@ -32,7 +32,8 @@ import {
   deleteWifiChannelItem,
   importWifiSnapshot,
   addWifiSseClient,
-  getLocalWifiNetworkInfo
+  getLocalWifiNetworkInfo,
+  getUnifiedTmrSnapshot
 } from './src/server/realtimeWifiStore';
 
 dotenv.config();
@@ -994,6 +995,16 @@ app.post('/api/wifi/snapshot/import', async (req, res) => {
     }
     const result = await importWifiSnapshot(empresaId, flat);
     res.json({ success: true, ...result, timestamp: new Date().toISOString() });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.get('/api/tmr/unified', async (req, res) => {
+  try {
+    const empresaId = typeof req.query.empresaId === 'string' ? req.query.empresaId : 'demo';
+    const snapshot = await getUnifiedTmrSnapshot(empresaId);
+    res.json({ success: true, ...snapshot });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message });
   }

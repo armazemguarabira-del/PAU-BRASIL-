@@ -7,6 +7,7 @@ import type { Response } from 'express';
 export const ALLOWED_WIFI_CHANNELS = [
   'tmr_demands',
   'tmr_production',
+  'tmr_active_timers',
   'fefo_demands',
   'shelf_items',
   'quebras',
@@ -36,8 +37,18 @@ interface WifiSseClient {
 
 const DATA_DIR = path.join(process.cwd(), 'public', 'banco-dados', 'hoje');
 const STORE_PATH = path.join(DATA_DIR, 'wifi_realtime_channels.json');
+const UNIFIED_TMR_PATH = path.join(DATA_DIR, 'tmr_unificado.json');
 const TOMBSTONE_TTL_MS = 24 * 60 * 60 * 1000;
-const MAX_CHANNEL_ITEMS = 1200;
+const MAX_CHANNEL_ITEMS = 5000;
+const TMR_CHANNELS = new Set<WifiChannelName>(['tmr_demands', 'tmr_production', 'tmr_active_timers']);
+
+function normalizeTmrItemPlate(channel: WifiChannelName, item: any): any {
+  if (!item || typeof item !== 'object' || !TMR_CHANNELS.has(channel)) return item;
+  if (typeof item.carreta !== 'string') return item;
+  const clean = item.carreta.trim().toUpperCase().replace(/\s+/g, '');
+  const mapped = clean === 'RLU5F39' ? 'RLU3F59' : clean;
+  return mapped !== item.carreta ? { ...item, carreta: mapped } : item;
+}
 
 let storeData: PersistedWifiStore = {
   version: 1,
@@ -87,6 +98,8 @@ function getItemTimestampMs(item: any): number {
     item?.iniciadoEm ||
     item?._criadoEm ||
     item?.criadoEm ||
+    item?.sessionStartMs ||
+    item?.segmentStartMs ||
     item?.endMs ||
     0;
   if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
@@ -141,9 +154,32 @@ function pruneChannelBucket(bucket: ChannelBucket): boolean {
   return changed;
 }
 
-async function persistStore(): Promise<void> {
+function buildUnifiedTmrPayload() {
+  const empresas: Record<string, { demands: any[]; sessions: any[]; activeTimers: any[] }> = {};
+  for (const [eid, channelsMap] of Object.entries(storeData.empresas)) {
+    empresas[eid] = {
+      demands: Object.values(channelsMap?.tmr_demands?.itemsById || {}).sort(
+        (a, b) => getItemTimestampMs(b) - getItemTimestampMs(a)
+      ),
+      sessions: Object.values(channelsMap?.tmr_production?.itemsById || {}).sort(
+        (a, b) => getItemTimestampMs(b) - getItemTimestampMs(a)
+      ),
+      activeTimers: Object.values(channelsMap?.tmr_active_timers?.itemsById || {}).filter(
+        (st: any) => st && st.status && st.status !== 'idle'
+      )
+    };
+  }
+  return {
+    version: 1,
+    updatedAt: storeData.updatedAt,
+    empresas
+  };
+}
+
+async function persistStore(includeUnifiedTmr = false): Promise<void> {
   storeData.updatedAt = new Date().toISOString();
   const payload = JSON.stringify(storeData, null, 2);
+  const unifiedTmrPayload = includeUnifiedTmr ? JSON.stringify(buildUnifiedTmrPayload(), null, 2) : null;
 
   writeQueue = writeQueue.then(async () => {
     try {
@@ -151,6 +187,12 @@ async function persistStore(): Promise<void> {
       const tmpPath = `${STORE_PATH}.${process.pid}.tmp`;
       await fs.writeFile(tmpPath, payload, 'utf-8');
       await fs.rename(tmpPath, STORE_PATH);
+
+      if (unifiedTmrPayload !== null) {
+        const tmpUnified = `${UNIFIED_TMR_PATH}.${process.pid}.tmp`;
+        await fs.writeFile(tmpUnified, unifiedTmrPayload, 'utf-8');
+        await fs.rename(tmpUnified, UNIFIED_TMR_PATH);
+      }
     } catch (err) {
       console.error('[RealtimeWifiStore] Erro ao persistir wifi_realtime_channels.json:', err);
     }
@@ -175,9 +217,77 @@ export async function initRealtimeWifiStore(): Promise<void> {
         };
       }
     }
+    if (existsSync(UNIFIED_TMR_PATH)) {
+      try {
+        const rawUni = await fs.readFile(UNIFIED_TMR_PATH, 'utf-8');
+        const parsedUni = JSON.parse(rawUni);
+        if (parsedUni && parsedUni.empresas && typeof parsedUni.empresas === 'object') {
+          let recovered = false;
+          for (const [eid, entry] of Object.entries(parsedUni.empresas as Record<string, any>)) {
+            const norm = normalizeWifiEmpresaId(eid);
+            const demBucket = getOrCreateChannelBucket(norm, 'tmr_demands');
+            const sessBucket = getOrCreateChannelBucket(norm, 'tmr_production');
+            const timerBucket = getOrCreateChannelBucket(norm, 'tmr_active_timers');
+            if (Array.isArray(entry?.demands)) {
+              for (const d of entry.demands) {
+                const id = getRecordId(d);
+                if (id && !demBucket.itemsById[id] && !demBucket.tombstones[id]) {
+                  demBucket.itemsById[id] = normalizeTmrItemPlate('tmr_demands', d);
+                  recovered = true;
+                }
+              }
+            }
+            if (Array.isArray(entry?.sessions)) {
+              for (const s of entry.sessions) {
+                const id = getRecordId(s);
+                if (id && !sessBucket.itemsById[id] && !sessBucket.tombstones[id]) {
+                  sessBucket.itemsById[id] = normalizeTmrItemPlate('tmr_production', s);
+                  recovered = true;
+                }
+              }
+            }
+            if (Array.isArray(entry?.activeTimers)) {
+              for (const t of entry.activeTimers) {
+                const id = getRecordId(t);
+                if (id && t?.status && t.status !== 'idle' && !timerBucket.itemsById[id] && !timerBucket.tombstones[id]) {
+                  timerBucket.itemsById[id] = normalizeTmrItemPlate('tmr_active_timers', t);
+                  recovered = true;
+                }
+              }
+            }
+          }
+          if (recovered) {
+            await persistStore(false);
+          }
+        }
+      } catch (_) {}
+    }
   } catch (err) {
     console.warn('[RealtimeWifiStore] Falha ao ler estado inicial, iniciando vazio:', err);
   }
+}
+
+export async function getUnifiedTmrSnapshot(empresaId?: string): Promise<{
+  empresaId: string;
+  updatedAt: string;
+  demands: any[];
+  sessions: any[];
+  activeTimers: any[];
+}> {
+  await initRealtimeWifiStore();
+  const norm = normalizeWifiEmpresaId(empresaId);
+  const [demandsRes, sessionsRes, timersRes] = await Promise.all([
+    getWifiChannelItems('tmr_demands', norm),
+    getWifiChannelItems('tmr_production', norm),
+    getWifiChannelItems('tmr_active_timers', norm)
+  ]);
+  return {
+    empresaId: norm,
+    updatedAt: storeData.updatedAt,
+    demands: demandsRes.items,
+    sessions: sessionsRes.items,
+    activeTimers: timersRes.items.filter((t: any) => t && t.status && t.status !== 'idle')
+  };
 }
 
 export async function getAllWifiChannelsSnapshot(empresaId?: string): Promise<{
@@ -234,18 +344,26 @@ export async function upsertWifiChannelItems(
 
     const tombTs = bucket.tombstones[id] || 0;
     if (tombTs) {
-      const createdMs = getItemTimestampMs({ ...rawItem, _atualizadoEm: rawItem._criadoEm || rawItem.criadoEm });
+      const createdRaw =
+        rawItem._criadoEm ||
+        rawItem.criadoEm ||
+        (channel === 'tmr_active_timers' ? rawItem.sessionStartMs : undefined);
+      const createdMs = createdRaw
+        ? (typeof createdRaw === 'number' && Number.isFinite(createdRaw)
+            ? createdRaw
+            : new Date(createdRaw).getTime() || 0)
+        : 0;
       if (!createdMs || createdMs <= tombTs) {
         continue;
       }
       delete bucket.tombstones[id];
     }
 
-    const enriched = {
+    const enriched = normalizeTmrItemPlate(channel, {
       ...rawItem,
       empresaId: norm,
       _atualizadoEm: rawItem._atualizadoEm || nowIso
-    };
+    });
     const merged = chooseFresherRecord(bucket.itemsById[id], enriched);
     bucket.itemsById[id] = merged;
     changedItems.push(merged);
@@ -253,7 +371,7 @@ export async function upsertWifiChannelItems(
 
   if (changedItems.length > 0) {
     pruneChannelBucket(bucket);
-    await persistStore();
+    await persistStore(TMR_CHANNELS.has(channel));
     broadcastWifiEvent(norm, {
       type: 'upsert',
       channel,
@@ -286,7 +404,7 @@ export async function deleteWifiChannelItem(
       }
     }
     pruneChannelBucket(bucket);
-    await persistStore();
+    await persistStore(TMR_CHANNELS.has(channel));
     broadcastWifiEvent(norm, {
       type: 'delete',
       channel,

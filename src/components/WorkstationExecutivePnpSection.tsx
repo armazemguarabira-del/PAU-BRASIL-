@@ -11,6 +11,7 @@ import {
   formatMinutesToHourMin
 } from '../utils/tmrProductionTimer';
 import { fetchTmrDemandsSynced } from '../utils/tmrManager';
+import { syncActiveTmrTimersFromServer, syncWifiChannelBidirectional } from '../utils/realtimeWifiClient';
 import { CollaboratorActivitiesDrilldownModal } from './CollaboratorActivitiesDrilldownModal';
 import { 
   Award, 
@@ -39,6 +40,8 @@ export const WorkstationExecutivePnpSection: React.FC<WorkstationExecutivePnpSec
 
     fetchTmrProductionSessionsSynced(empresaId).then(handleRefresh);
     fetchTmrDemandsSynced(empresaId).then(handleRefresh);
+    syncActiveTmrTimersFromServer(empresaId).then(handleRefresh);
+    syncWifiChannelBidirectional('efc_vehicles', empresaId).then(handleRefresh);
 
     const events = [
       TMR_PRODUCTION_UPDATED_EVENT,

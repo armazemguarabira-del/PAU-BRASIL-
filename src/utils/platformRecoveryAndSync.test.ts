@@ -13,15 +13,35 @@ const mockLocalStorage = {
   },
   clear: () => {
     memStorage.clear();
-  }
+  },
+  get length() {
+    return memStorage.size;
+  },
+  key: (i: number) => Array.from(memStorage.keys())[i] ?? null
 };
 
 (globalThis as any).localStorage = mockLocalStorage;
 if (!(globalThis as any).window) {
+  const listeners = new Map<string, Set<Function>>();
   (globalThis as any).window = {
-    addEventListener: () => {},
-    removeEventListener: () => {},
-    dispatchEvent: () => true
+    addEventListener: (type: string, fn: Function) => {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type)!.add(fn);
+    },
+    removeEventListener: (type: string, fn: Function) => {
+      listeners.get(type)?.delete(fn);
+    },
+    dispatchEvent: (ev: any) => {
+      const type = ev?.type;
+      if (type && listeners.has(type)) {
+        for (const fn of Array.from(listeners.get(type)!)) {
+          try {
+            fn(ev);
+          } catch (_) {}
+        }
+      }
+      return true;
+    }
   };
 }
 if (!(globalThis as any).Event) {
@@ -564,5 +584,330 @@ test('Hybrid Wi-Fi realtimeWifiStore and realtimeWifiClient sync all channels, p
   const netInfo = getLocalWifiNetworkInfo(3000);
   assert.equal(netInfo.port, 3000);
   assert.ok(Array.isArray(netInfo.channels) && netInfo.channels.includes('tmr_production'));
+  assert.ok(netInfo.channels.includes('tmr_active_timers'));
 });
+
+test('Unified TMR Descarregamento syncs active timers, sessions (tmr_prod_sessions_*), and tmr_unificado without Firebase', async () => {
+  const { existsSync } = await import('fs');
+  const pathMod = await import('path');
+  const {
+    upsertWifiChannelItems,
+    deleteWifiChannelItem,
+    getUnifiedTmrSnapshot
+  } = await import('../server/realtimeWifiStore');
+  const {
+    syncWifiChannelBidirectional,
+    getTmrActiveTimerRecordId
+  } = await import('./realtimeWifiClient');
+  const {
+    createIdleTmrTimerState,
+    startTmrProcess,
+    finishTmrProcess,
+    saveActiveTmrTimerState,
+    loadAllActiveTmrTimersForCompany,
+    loadTmrProductionSessionsLocal,
+    TMR_PRODUCTION_UPDATED_EVENT
+  } = await import('./tmrProductionTimer');
+
+  mockLocalStorage.clear();
+
+  const srvSessionId = `tmr_sess_srv_${Date.now()}`;
+  const locSessionId = `tmr_sess_loc_${Date.now()}`;
+
+  // 1. Server holds a legacy RLU5F39 Descarregamento session -> must normalize to RLU3F59
+  await upsertWifiChannelItems(
+    'tmr_production',
+    [
+      {
+        id: srvSessionId,
+        empresaId: 'emp_dono',
+        operador: 'RONILDO',
+        dataISO: '2026-12-11',
+        dataBR: '11/12/2026',
+        tipoProcesso: 'Descarregamento',
+        carreta: 'RLU5F39',
+        startMs: Date.now() - 3600_000,
+        endMs: Date.now() - 1800_000,
+        startTimeStr: '08:00:00',
+        endTimeStr: '08:30:00',
+        netSeconds: 1800,
+        duracaoMin: 30,
+        pausedTotalMs: 0,
+        pauses: [],
+        status: 'finalizada',
+        criadoEm: new Date().toISOString()
+      }
+    ],
+    'emp_dono'
+  );
+
+  // Check unified TMR disk backup was created and normalized RLU5F39 -> RLU3F59
+  const unifiedPath = pathMod.join(process.cwd(), 'public', 'banco-dados', 'hoje', 'tmr_unificado.json');
+  assert.equal(existsSync(unifiedPath), true);
+  const unifiedBefore = await getUnifiedTmrSnapshot('demo');
+  const srvSess = unifiedBefore.sessions.find((s: any) => s.id === srvSessionId);
+  assert.ok(srvSess);
+  assert.equal(srvSess.carreta, 'RLU3F59');
+
+  // 2. Local device has a QFT5743 Descarregamento session recorded offline
+  const localSess = finishTmrProcess(
+    startTmrProcess(
+      createIdleTmrTimerState('demo', 'MARIVALDO', 'Descarregamento', 'QFT5743', Date.now() - 2400_000),
+      { tipoProcesso: 'Descarregamento', carreta: 'QFT5743' },
+      Date.now() - 2400_000
+    ),
+    Date.now() - 600_000
+  ).session!;
+  const localOnlySess = { ...localSess, id: locSessionId };
+
+  let firedProdEvent = false;
+  const onProdEvt = () => {
+    firedProdEvent = true;
+  };
+  (globalThis as any).window.addEventListener(TMR_PRODUCTION_UPDATED_EVENT, onProdEvt);
+
+  const origFetch = (globalThis as any).fetch;
+  const serverPushed: any[] = [];
+  const pendingFetches = new Set<Promise<any>>();
+  const trackFetch = <T,>(p: Promise<T>): Promise<T> => {
+    pendingFetches.add(p);
+    p.finally(() => pendingFetches.delete(p));
+    return p;
+  };
+  const flushMockFetches = async () => {
+    for (let i = 0; i < 3; i++) {
+      await new Promise(r => setTimeout(r, 10));
+      if (pendingFetches.size > 0) {
+        await Promise.all(Array.from(pendingFetches));
+      }
+    }
+  };
+  (globalThis as any).fetch = async (url: string, init?: RequestInit) => {
+    if (url.includes('/api/wifi/channels/tmr_production?')) {
+      return trackFetch((async () => {
+        const snap = await getUnifiedTmrSnapshot('demo');
+        return { ok: true, json: async () => ({ success: true, items: snap.sessions, deletedIds: [] }) };
+      })());
+    }
+    if (url.includes('/api/wifi/channels/tmr_production/upsert') && init?.body) {
+      return trackFetch((async () => {
+        const body = JSON.parse(String(init.body));
+        serverPushed.push(...(body.items || []));
+        const res = await upsertWifiChannelItems('tmr_production', body.items || [], body.empresaId);
+        return { ok: true, json: async () => ({ success: true, ...res }) };
+      })());
+    }
+    if (url.includes('/api/wifi/channels/tmr_active_timers/upsert') && init?.body) {
+      return trackFetch((async () => {
+        const body = JSON.parse(String(init.body));
+        const res = await upsertWifiChannelItems('tmr_active_timers', body.items || [], body.empresaId);
+        return { ok: true, json: async () => ({ success: true, ...res }) };
+      })());
+    }
+    if (url.includes('/api/wifi/channels/tmr_active_timers/delete') && init?.body) {
+      return trackFetch((async () => {
+        const body = JSON.parse(String(init.body));
+        const res = await deleteWifiChannelItem('tmr_active_timers', body.id, body.empresaId);
+        return { ok: true, json: async () => ({ success: true, ...res }) };
+      })());
+    }
+    return { ok: false, json: async () => ({}) };
+  };
+
+  try {
+    const synced = await syncWifiChannelBidirectional('tmr_production', 'demo', [localOnlySess]);
+    assert.equal(firedProdEvent, true);
+    // Local storage key tmr_prod_sessions_demo must now contain BOTH server and local sessions
+    const loadedLocal = loadTmrProductionSessionsLocal('demo');
+    assert.equal(loadedLocal.some(s => s.id === srvSessionId && s.carreta === 'RLU3F59'), true);
+    assert.equal(loadedLocal.some(s => s.id === locSessionId && s.carreta === 'QFT5743'), true);
+    assert.equal(serverPushed.some(s => s.id === locSessionId), true);
+    assert.equal(synced.items.some((s: any) => s.id === srvSessionId), true);
+
+    // 3. Active Descarregamento timer syncs to tmr_active_timers & unified snapshot, then deletes on idle
+    const runningTimer = startTmrProcess(
+      createIdleTmrTimerState('emp_dono', 'PAULO PEREIRA', 'Descarregamento', 'QFT5743', Date.now()),
+      { tipoProcesso: 'Descarregamento', carreta: 'QFT5743' },
+      Date.now()
+    );
+    saveActiveTmrTimerState(runningTimer);
+    await flushMockFetches();
+
+    const activeFromDemo = loadAllActiveTmrTimersForCompany('demo');
+    assert.equal(activeFromDemo.some(t => t.operador === 'PAULO PEREIRA' && t.carreta === 'QFT5743'), true);
+    const unifiedActive = await getUnifiedTmrSnapshot('demo');
+    const timerRecId = getTmrActiveTimerRecordId('demo', 'PAULO PEREIRA');
+    assert.equal(unifiedActive.activeTimers.some((t: any) => t.id === timerRecId), true);
+
+    // Clean up test records from server store
+    const { nextState } = finishTmrProcess(runningTimer, Date.now() + 1200_000);
+    saveActiveTmrTimerState(nextState);
+    await flushMockFetches();
+    await deleteWifiChannelItem('tmr_production', srvSessionId, 'demo');
+    await deleteWifiChannelItem('tmr_production', locSessionId, 'demo');
+  } finally {
+    (globalThis as any).window.removeEventListener(TMR_PRODUCTION_UPDATED_EVENT, onProdEvt);
+    (globalThis as any).fetch = origFetch;
+  }
+});
+
+test('Remote consultation fetchUnifiedRemoteSnapshot hydrates empty device storage across TMR, R&R, EFC and builds safe CSV', async () => {
+  mockLocalStorage.clear();
+  const {
+    fetchUnifiedRemoteSnapshot,
+    buildCsvContent
+  } = await import('./unifiedRecordsService');
+  const { loadTmrProductionSessionsLocal, loadAllActiveTmrTimersForCompany } = await import('./tmrProductionTimer');
+  const { getStoredTmrDemands } = await import('./tmrManager');
+  const { getStoredEfcVehicles } = await import('./efcEfdManager');
+
+  const origFetch = (globalThis as any).fetch;
+  (globalThis as any).fetch = async (url: string) => {
+    if (url.includes('/api/tmr/unified')) {
+      return {
+        ok: true,
+        json: async () => ({
+          success: true,
+          updatedAt: '2026-12-11T22:00:00.000Z',
+          sessions: [
+            {
+              id: 'tmr_remote_1',
+              empresaId: 'demo',
+              operador: 'MARIVALDO',
+              dataISO: '2026-12-11',
+              dataBR: '11/12/2026',
+              tipoProcesso: 'Descarregamento',
+              carreta: 'RLU5F39',
+              startMs: 1700000000000,
+              endMs: 1700002400000,
+              startTimeStr: '09:00:00',
+              endTimeStr: '09:40:00',
+              netSeconds: 2400,
+              duracaoMin: 40,
+              pausedTotalMs: 0,
+              pauses: [],
+              status: 'finalizada'
+            }
+          ],
+          demands: [
+            {
+              id: 'dem_remote_1',
+              carreta: 'QFT5743',
+              tipoDemanda: 'Carreta',
+              conferente: 'MATHEUS',
+              operadorDesignado: 'RONILDO',
+              status: 'done',
+              duracaoMin: 35,
+              criadoEm: '2026-12-11T08:00:00.000Z'
+            }
+          ],
+          activeTimers: [
+            {
+              id: 'tmr_timer_demo_PAULO_PEREIRA',
+              empresaId: 'demo',
+              operador: 'PAULO PEREIRA',
+              tipoProcesso: 'Carregamento',
+              carreta: 'RLT5J54',
+              status: 'running',
+              sessionStartMs: Date.now() - 300_000,
+              sessionStartTimeStr: '10:00:00',
+              accumulatedPausedMs: 0,
+              pauseStartMs: null,
+              pauseStartTimeStr: '',
+              pauses: []
+            }
+          ]
+        })
+      };
+    }
+    if (url.includes('/api/wifi/snapshot/export')) {
+      return {
+        ok: true,
+        json: async () => ({
+          success: true,
+          exportedAt: '2026-12-11T22:00:00.000Z',
+          channels: {
+            efc_vehicles: {
+              items: [
+                {
+                  id: 'demo',
+                  vehicles: [
+                    {
+                      id: 'veh_remote_1',
+                      placa: 'ABC1D23',
+                      dataEntrega: '11/12/2026',
+                      dataEntregaISO: '2026-12-11',
+                      tipoVeiculo: 'Truck',
+                      motorista: 'JOSE',
+                      caixas: 800,
+                      peso: 12000,
+                      mapa: 'M-101',
+                      empresaId: 'demo',
+                      statusCarregamento: 'Finalizado',
+                      statusDescarregamento: 'Pendente'
+                    }
+                  ]
+                }
+              ],
+              deletedIds: []
+            },
+            quebras: {
+              items: [{ id: 'q_remote_1', codigo: '982', descricao: 'SKOL 600ML', quantidade: 12 }],
+              deletedIds: []
+            }
+          }
+        })
+      };
+    }
+    if (url.includes('/api/rr/tasks')) {
+      return {
+        ok: true,
+        json: async () => ({
+          success: true,
+          tasks: [
+            {
+              id: 1733999111222,
+              _docId: 'rr_1733999111222_xyz',
+              codigo: 4293,
+              descricao: 'PEPSI BLACK',
+              quantidade: 2,
+              conferente: 'GILSON',
+              operador: 'MARIVALDO',
+              status: 'pending',
+              criadoEm: new Date().toISOString()
+            }
+          ],
+          deletedIds: []
+        })
+      };
+    }
+    return { ok: false, json: async () => ({}) };
+  };
+
+  try {
+    const snap = await fetchUnifiedRemoteSnapshot('demo');
+    assert.equal(snap.source, 'server');
+    assert.equal(snap.tmrSessions.length, 1);
+    assert.equal(snap.tmrSessions[0].carreta, 'RLU3F59');
+    assert.equal(snap.tmrDemands.length, 1);
+    assert.equal(snap.tmrDemands[0].carreta, 'QFT5743');
+    assert.equal(snap.activeTmrTimers.length, 1);
+    assert.equal(snap.efcVehicles.length, 1);
+    assert.equal(snap.rrTasks.length, 1);
+    assert.equal(snap.quebras.length, 1);
+
+    // Local stores must now be hydrated for offline/dashboard instant reads
+    assert.equal(loadTmrProductionSessionsLocal('demo').some(s => s.carreta === 'RLU3F59'), true);
+    assert.equal(getStoredTmrDemands('demo').some(d => d.carreta === 'QFT5743'), true);
+    assert.equal(loadAllActiveTmrTimersForCompany('demo').some(t => t.carreta === 'RLT5J54'), true);
+    assert.equal(getStoredEfcVehicles('demo').some(v => v.placa === 'ABC1D23'), true);
+
+    const csv = buildCsvContent(['Coluna', 'Valor'], [['=FORMULA', '42']]);
+    assert.equal(csv.startsWith('\uFEFF'), true);
+    assert.equal(csv.includes("'=FORMULA"), true);
+  } finally {
+    (globalThis as any).fetch = origFetch;
+  }
+});
+
 

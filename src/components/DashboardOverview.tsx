@@ -1,6 +1,19 @@
 import React, { useState, useEffect } from 'react';
 import { getStoredTempLogs, saveTempLogs } from '../utils/tempStorage';
-import { loadTmrProductionSessionsLocal } from '../utils/tmrProductionTimer';
+import {
+  TMR_CARRETA_META_MINUTES,
+  TMR_PRODUCTION_UPDATED_EVENT,
+  formatMinutesToHourMin,
+  formatSecondsToClock,
+  getCurrentTmrElapsedSeconds,
+  getLocalDateISO,
+  loadAllActiveTmrTimersForCompany,
+  loadTmrCarretaPlates,
+  loadTmrProductionSessionsLocal,
+  summarizeTmrByCarreta
+} from '../utils/tmrProductionTimer';
+import { UnifiedRecordsModal, UnifiedRecordTab } from './UnifiedRecordsModal';
+import { fetchUnifiedRemoteSnapshot } from '../utils/unifiedRecordsService';
 import { 
   Usuario, 
   Empresa, 
@@ -71,7 +84,8 @@ import {
   Flame,
   TrendingDown,
   GitFork,
-  Download
+  Download,
+  Database
 } from 'lucide-react';
 import { QuadroDesviosEAcoes } from './QuadroDesviosEAcoes';
 import AuditoriaDpoPanel from './AuditoriaDpoPanel';
@@ -292,6 +306,44 @@ export default function DashboardOverview({
   const empresaData = useEmpresaData();
   const [acoesList, setAcoesList] = useState<any[]>([]);
   const [publicValidadesFallback, setPublicValidadesFallback] = useState<ValidadeRow[]>([]);
+  const [liveSyncTick, setLiveSyncTick] = useState(0);
+  const [showUnifiedModal, setShowUnifiedModal] = useState(false);
+  const [unifiedInitialTab, setUnifiedInitialTab] = useState<UnifiedRecordTab>('tmr');
+  const [isSyncingOverview, setIsSyncingOverview] = useState(false);
+  const [overviewNowMs, setOverviewNowMs] = useState(() => Date.now());
+
+  const activeCompanyId = empresa?.id || 'demo';
+
+  const handleOverviewSyncNow = async () => {
+    setIsSyncingOverview(true);
+    try {
+      await fetchUnifiedRemoteSnapshot(activeCompanyId);
+      setLiveSyncTick(t => t + 1);
+    } finally {
+      setIsSyncingOverview(false);
+    }
+  };
+
+  useEffect(() => {
+    const bump = () => setLiveSyncTick(t => t + 1);
+    fetchUnifiedRemoteSnapshot(activeCompanyId).then(bump);
+    const events = [
+      TMR_PRODUCTION_UPDATED_EVENT,
+      'tmr_demands_updated',
+      'tmr_history_imported',
+      'efc_vehicles_updated',
+      'rr_tasks_updated',
+      'fefo_demands_updated',
+      'shelf_items_updated',
+      'quebras_updated',
+      'local_data_changed',
+      'storage'
+    ];
+    events.forEach(ev => window.addEventListener(ev, bump));
+    return () => {
+      events.forEach(ev => window.removeEventListener(ev, bump));
+    };
+  }, [activeCompanyId]);
 
   useEffect(() => {
     if (empresaData?.acoes) {
@@ -1011,7 +1063,35 @@ export default function DashboardOverview({
       avgPerf,
       triggersCount
     };
-  }, [empresaData, empresa?.id, publicValidadesFallback]);
+  }, [empresaData, empresa?.id, publicValidadesFallback, liveSyncTick]);
+
+  const overviewTmrState = React.useMemo(() => {
+    const cid = activeCompanyId;
+    const sessions = loadTmrProductionSessionsLocal(cid);
+    const activeTimers = loadAllActiveTmrTimersForCompany(cid);
+    const plates = loadTmrCarretaPlates(cid);
+    const today = getLocalDateISO();
+    const todaySessions = sessions.filter(s => s.dataISO === today);
+    const summaries = summarizeTmrByCarreta(
+      todaySessions.length > 0 ? todaySessions : sessions,
+      activeTimers,
+      plates,
+      TMR_CARRETA_META_MINUTES
+    );
+    return {
+      summaries,
+      activeTimers,
+      totalSessionsCount: sessions.length,
+      showingTodayOnly: todaySessions.length > 0
+    };
+  }, [activeCompanyId, liveSyncTick]);
+
+  useEffect(() => {
+    if (overviewTmrState.activeTimers.length === 0) return;
+    setOverviewNowMs(Date.now());
+    const id = setInterval(() => setOverviewNowMs(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [overviewTmrState.activeTimers.length]);
 
   // Persistent Foco do Dia & Foco da Semana
   const [focoDia, setFocoDia] = useState<string>(() => {
@@ -1541,6 +1621,78 @@ export default function DashboardOverview({
             </div>
           </div>
 
+          {/* PULSO AO VIVO: TMR 4 CARRETAS & CONSULTA UNIFICADA */}
+          <div className="bg-[#111a30] border border-amber-500/30 rounded-2xl p-4 sm:p-5 space-y-3 shadow-xl">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 border-b border-slate-800 pb-3">
+              <div>
+                <h3 className="text-xs font-black uppercase tracking-wider text-amber-400 flex items-center gap-2">
+                  <Truck className="w-4 h-4 text-amber-400 shrink-0" />
+                  TMR Pátio ao Vivo ({overviewTmrState.summaries.length} Carretas) ·{' '}
+                  {overviewTmrState.showingTodayOnly ? 'Registros de Hoje' : 'Histórico Sincronizado'}
+                </h3>
+                <p className="text-[11px] text-slate-400 mt-0.5 font-mono tabular-nums">
+                  {overviewTmrState.totalSessionsCount} processo(s) registrado(s) · {overviewTmrState.activeTimers.length} em andamento
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleOverviewSyncNow}
+                  disabled={isSyncingOverview}
+                  className="px-3 py-1.5 bg-[#0b1222] hover:bg-slate-800 border border-slate-700 text-sky-300 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isSyncingOverview ? 'animate-spin' : ''}`} />
+                  Sincronizar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('tmr-dashboard')}
+                  className="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  Dashboard TMR <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUnifiedInitialTab('tmr');
+                    setShowUnifiedModal(true);
+                  }}
+                  className="px-3 py-1.5 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-lg text-xs font-black flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <Database className="w-3.5 h-3.5" /> Consultar Registros
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+              {overviewTmrState.summaries.map(c => (
+                <div
+                  key={`ov_op_carreta_${c.carreta}`}
+                  className={`p-3 rounded-xl border ${
+                    c.activeProcess
+                      ? 'bg-sky-950/25 border-sky-500/45'
+                      : 'bg-[#0b1222] border-slate-800'
+                  } space-y-1.5`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono font-black text-sm text-amber-300">{c.carreta}</span>
+                    <span className="text-[10px] font-bold uppercase text-slate-300 font-mono tabular-nums">
+                      {c.activeProcess
+                        ? `${c.activeProcess.tipoProcesso === 'Descarregamento' ? 'Desc.' : 'Carreg.'} ${formatSecondsToClock(getCurrentTmrElapsedSeconds(c.activeProcess, overviewNowMs))}`
+                        : c.totalProcessosCount > 0
+                        ? `Ciclo ${c.tmrCicloFormattedHHMM}`
+                        : 'Aguardando'}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-slate-300 font-mono tabular-nums flex items-center justify-between">
+                    <span>Desc: {c.descarregamentoCount}x ({c.descarregamentoAvgFormattedHHMM})</span>
+                    <span>Carreg: {c.carregamentoCount}x ({c.carregamentoAvgFormattedHHMM})</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
           {/* ACOMPANHAMENTO DE ITENS CRÍTICOS DO ÚLTIMO RECOLHIMENTO DE VALIDADE */}
           <WorkstationCriticosRecolhimento
             validadesList={empresaData.validades || []}
@@ -1985,6 +2137,25 @@ export default function DashboardOverview({
 
             <div className="grid grid-cols-1 sm:flex sm:flex-wrap items-center gap-2.5 w-full md:w-auto">
               <button
+                type="button"
+                onClick={() => {
+                  setUnifiedInitialTab('tmr');
+                  setShowUnifiedModal(true);
+                }}
+                className="w-full sm:w-auto px-3.5 min-h-[40px] py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-1.5 shadow-sm hover:shadow-md whitespace-nowrap shrink-0"
+              >
+                <Database className="w-4 h-4 shrink-0" /> Consultar Registros
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onNavigate('tmr-dashboard')}
+                className="w-full sm:w-auto px-3.5 min-h-[40px] py-2 bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 dark:hover:bg-slate-700 text-amber-300 rounded-xl text-xs font-black uppercase tracking-wider border border-amber-500/30 transition-all cursor-pointer flex items-center justify-center gap-1.5 shadow-sm hover:shadow-md whitespace-nowrap shrink-0"
+              >
+                <Truck className="w-4 h-4 shrink-0" /> Dashboard TMR
+              </button>
+
+              <button
                 onClick={() => onNavigate('ranking-produtividade')}
                 className="w-full sm:w-auto px-3.5 min-h-[40px] py-2 bg-blue-50 hover:bg-blue-100 text-[#1e56f0] rounded-xl text-xs font-black uppercase tracking-wider border border-blue-200 hover:border-blue-300 transition-all cursor-pointer flex items-center justify-center gap-1.5 shadow-sm hover:shadow-md"
               >
@@ -2004,6 +2175,80 @@ export default function DashboardOverview({
               >
                 <Activity className="w-4 h-4 text-sky-600 shrink-0" /> KPI em Árvore
               </button>
+            </div>
+          </div>
+
+          {/* PULSO AO VIVO: TMR 4 CARRETAS & PÁTIO UNIFICADO (VISÃO EXECUTIVA) */}
+          <div className="bg-white dark:bg-[#111a30] border border-amber-300/60 dark:border-amber-500/30 rounded-2xl p-4 sm:p-5 space-y-3 shadow-lg dark:shadow-xl">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 border-b border-slate-200 dark:border-slate-800 pb-3">
+              <div>
+                <h3 className="text-xs font-black uppercase tracking-wider text-amber-600 dark:text-amber-400 flex items-center gap-2">
+                  <Truck className="w-4 h-4 shrink-0" />
+                  TMR Pátio ao Vivo ({overviewTmrState.summaries.length} Carretas) ·{' '}
+                  {overviewTmrState.showingTodayOnly ? 'Registros de Hoje' : 'Histórico Sincronizado'}
+                </h3>
+                <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5 font-mono tabular-nums">
+                  {overviewTmrState.totalSessionsCount} processo(s) registrado(s) · {overviewTmrState.activeTimers.length} em andamento · Zero Firebase
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleOverviewSyncNow}
+                  disabled={isSyncingOverview}
+                  className="px-3 py-1.5 bg-slate-100 dark:bg-[#0b1222] hover:bg-slate-200 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-sky-300 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isSyncingOverview ? 'animate-spin' : ''}`} />
+                  {isSyncingOverview ? 'Sincronizando...' : 'Sincronizar Servidor'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUnifiedInitialTab('tmr');
+                    setShowUnifiedModal(true);
+                  }}
+                  className="px-3 py-1.5 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-lg text-xs font-black flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <Database className="w-3.5 h-3.5" /> Abrir Consulta Completa
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+              {overviewTmrState.summaries.map(c => (
+                <div
+                  key={`ov_exec_carreta_${c.carreta}`}
+                  onClick={() => onNavigate('tmr-dashboard')}
+                  className={`p-3 rounded-xl border cursor-pointer transition-colors ${
+                    c.activeProcess
+                      ? 'bg-sky-50 dark:bg-sky-950/25 border-sky-400 dark:border-sky-500/45'
+                      : 'bg-slate-50 dark:bg-[#0b1222] border-slate-200 dark:border-slate-800 hover:border-amber-500/50'
+                  } space-y-1.5`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono font-black text-sm text-slate-900 dark:text-amber-300">{c.carreta}</span>
+                    <span className={`text-[10px] font-bold uppercase font-mono tabular-nums ${
+                      c.activeProcess
+                        ? 'text-sky-600 dark:text-sky-300'
+                        : c.totalProcessosCount === 0
+                        ? 'text-slate-500'
+                        : c.tmrWithinMeta
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : 'text-rose-600 dark:text-rose-400'
+                    }`}>
+                      {c.activeProcess
+                        ? `${c.activeProcess.tipoProcesso === 'Descarregamento' ? 'Desc.' : 'Carreg.'} ${formatSecondsToClock(getCurrentTmrElapsedSeconds(c.activeProcess, overviewNowMs))}`
+                        : c.totalProcessosCount > 0
+                        ? `Ciclo ${c.tmrCicloFormattedHHMM}`
+                        : 'Aguardando'}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-slate-600 dark:text-slate-300 font-mono tabular-nums flex items-center justify-between">
+                    <span>Desc: {c.descarregamentoCount}x ({c.descarregamentoAvgFormattedHHMM})</span>
+                    <span>Carreg: {c.carregamentoCount}x ({c.carregamentoAvgFormattedHHMM})</span>
+                  </div>
+                </div>
+              ))}
             </div>
           </div>
 
@@ -2700,6 +2945,13 @@ export default function DashboardOverview({
         onClose={() => setIs5SModalOpen(false)}
         defaultSetor={selected5SSetor}
         user={user}
+      />
+
+      <UnifiedRecordsModal
+        isOpen={showUnifiedModal}
+        onClose={() => setShowUnifiedModal(false)}
+        empresaId={activeCompanyId}
+        initialTab={unifiedInitialTab}
       />
     </div>
   );

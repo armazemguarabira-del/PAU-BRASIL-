@@ -13,7 +13,13 @@ import {
   matchesOperadorFilter,
   normalizeOperatorName
 } from './repackProductionTimer';
-import { pushWifiChannelUpsert } from './realtimeWifiClient';
+import {
+  getTmrActiveTimerRecordId,
+  pushWifiChannelDelete,
+  pushWifiChannelUpsert,
+  syncActiveTmrTimersFromServer,
+  syncWifiChannelBidirectional
+} from './realtimeWifiClient';
 
 export type {
   ActiveTmrTimerState,
@@ -42,10 +48,15 @@ export const TMR_MIN_PROCESS_MINUTES = 10;
 export const TMR_MIN_PROCESS_SECONDS = TMR_MIN_PROCESS_MINUTES * 60;
 
 // Placas fixas padrão para movimentação de carretas no TMR Produtividade
-export const FIXED_TMR_CARRETA_PLATES = ['RLT5J54', 'RLT5J44', 'RLU5F39'] as const;
+export const FIXED_TMR_CARRETA_PLATES = ['RLT5J54', 'RLT5J44', 'RLU3F59', 'QFT5743'] as const;
+
+const LEGACY_CARRETA_PLATE_ALIASES: Record<string, string> = {
+  RLU5F39: 'RLU3F59',
+};
 
 export function normalizeCarretaPlate(plate: string): string {
-  return (plate || '').trim().toUpperCase().replace(/\s+/g, '');
+  const norm = (plate || '').trim().toUpperCase().replace(/\s+/g, '');
+  return LEGACY_CARRETA_PLATE_ALIASES[norm] || norm;
 }
 
 export function isFixedTmrCarretaPlate(plate: string): boolean {
@@ -1131,66 +1142,86 @@ export function loadActiveTmrTimerState(empresaId: string, operador: string): Ac
 export function saveActiveTmrTimerState(state: ActiveTmrTimerState): void {
   if (typeof window === 'undefined') return;
   const companyId = state.empresaId || 'demo';
-  const key = getActiveTmrTimerKey(companyId, state.operador);
+  const normalizedState: ActiveTmrTimerState = {
+    ...state,
+    carreta: normalizeCarretaPlate(state.carreta || '')
+  };
+  const key = getActiveTmrTimerKey(companyId, normalizedState.operador);
   const mapKey = getActiveTmrTimersMapKey(companyId);
 
   try {
-    localStorage.setItem(key, JSON.stringify(state));
+    localStorage.setItem(key, JSON.stringify(normalizedState));
 
     const rawMap = localStorage.getItem(mapKey);
     const map: Record<string, ActiveTmrTimerState> = rawMap ? JSON.parse(rawMap) : {};
-    const opKey = normalizeOperatorName(state.operador) || 'OPERADOR';
-    if (state.status === 'idle') {
+    const opKey = normalizeOperatorName(normalizedState.operador) || 'OPERADOR';
+    if (normalizedState.status === 'idle') {
       delete map[opKey];
     } else {
-      map[opKey] = state;
+      map[opKey] = normalizedState;
     }
     localStorage.setItem(mapKey, JSON.stringify(map));
   } catch (e) {}
 
-  dispatchTmrProductionUpdated({ empresaId: companyId, activeState: state });
+  const timerId = getTmrActiveTimerRecordId(companyId, normalizedState.operador);
+  if (normalizedState.status === 'idle') {
+    pushWifiChannelDelete('tmr_active_timers', timerId, companyId).catch(() => {});
+  } else if (isFixedTmrCarretaPlate(normalizedState.carreta)) {
+    pushWifiChannelUpsert(
+      'tmr_active_timers',
+      [{ ...normalizedState, id: timerId, _atualizadoEm: new Date().toISOString() }],
+      companyId
+    ).catch(() => {});
+  }
+
+  dispatchTmrProductionUpdated({ empresaId: companyId, activeState: normalizedState });
 }
 
 export function loadAllActiveTmrTimersForCompany(empresaId: string): ActiveTmrTimerState[] {
   if (typeof window === 'undefined') return [];
   const companyId = empresaId || 'demo';
-  const mapKey = getActiveTmrTimersMapKey(companyId);
+  const aliasId = companyId === 'demo' ? 'emp_dono' : (companyId === 'emp_dono' ? 'demo' : null);
+  const companyKeys = aliasId ? [companyId, aliasId] : [companyId];
   const list: ActiveTmrTimerState[] = [];
   const seenOps = new Set<string>();
 
-  try {
-    const rawMap = localStorage.getItem(mapKey);
-    if (rawMap) {
-      const parsed = JSON.parse(rawMap) as Record<string, ActiveTmrTimerState>;
-      Object.values(parsed || {}).forEach(st => {
-        if (st && st.status !== 'idle' && isFixedTmrCarretaPlate(st.carreta)) {
-          const opNorm = normalizeOperatorName(st.operador);
-          seenOps.add(opNorm);
-          list.push(st);
-        }
-      });
-    }
-  } catch (e) {}
-
-  try {
-    const prefix = `tmr_active_timer_${companyId}_`;
-    for (let i = 0; i < localStorage.length; i++) {
-      const k = localStorage.key(i);
-      if (k && k.startsWith(prefix)) {
-        const raw = localStorage.getItem(k);
-        if (raw) {
-          const parsed = JSON.parse(raw) as ActiveTmrTimerState;
-          if (parsed && parsed.status !== 'idle' && isFixedTmrCarretaPlate(parsed.carreta)) {
-            const opNorm = normalizeOperatorName(parsed.operador);
+  for (const cid of companyKeys) {
+    try {
+      const rawMap = localStorage.getItem(getActiveTmrTimersMapKey(cid));
+      if (rawMap) {
+        const parsed = JSON.parse(rawMap) as Record<string, ActiveTmrTimerState>;
+        Object.values(parsed || {}).forEach(st => {
+          if (st && st.status !== 'idle' && isFixedTmrCarretaPlate(st.carreta)) {
+            const opNorm = normalizeOperatorName(st.operador);
             if (!seenOps.has(opNorm)) {
               seenOps.add(opNorm);
-              list.push(parsed);
+              list.push({ ...st, carreta: normalizeCarretaPlate(st.carreta) });
+            }
+          }
+        });
+      }
+    } catch (e) {}
+
+    try {
+      const prefix = `tmr_active_timer_${cid}_`;
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith(prefix)) {
+          const raw = localStorage.getItem(k);
+          if (raw) {
+            const parsed = JSON.parse(raw) as ActiveTmrTimerState;
+            if (parsed && parsed.status !== 'idle' && isFixedTmrCarretaPlate(parsed.carreta)) {
+              const opNorm = normalizeOperatorName(parsed.operador);
+              if (!seenOps.has(opNorm)) {
+                seenOps.add(opNorm);
+                list.push({ ...parsed, carreta: normalizeCarretaPlate(parsed.carreta) });
+              }
             }
           }
         }
       }
-    }
-  } catch (e) {}
+    } catch (e) {}
+  }
 
   return list;
 }
@@ -1451,7 +1482,7 @@ export async function saveTmrProductionSession(
     carreta: normalizeCarretaPlate(session.carreta)
   };
   if (!isValidAllowedTmrSession(normalizedSession)) {
-    console.warn('[TmrProduction] Sessão rejeitada: apenas as 3 carretas oficiais são permitidas.', session.carreta);
+    console.warn(`[TmrProduction] Sessão rejeitada: apenas as ${FIXED_TMR_CARRETA_PLATES.length} carretas oficiais são permitidas.`, session.carreta);
     return loadTmrProductionSessionsLocal(companyId);
   }
 
@@ -1500,18 +1531,38 @@ export async function fetchTmrProductionSessionsSynced(
 
   const runFetch = (async () => {
     try {
-      const { TmrProductionSessionsRepository } = await import('../db');
-      await flushPendingTmrSessions(companyId);
+      const currentLocalBefore = loadTmrProductionSessionsLocal(companyId);
+      const [wifiResult] = await Promise.all([
+        syncWifiChannelBidirectional('tmr_production', companyId, currentLocalBefore).catch(
+          () => ({ items: currentLocalBefore, deletedIds: [] as string[] })
+        ),
+        syncActiveTmrTimersFromServer(companyId).catch(() => {})
+      ]);
+      let merged = mergeTmrSessionsDedup(wifiResult.items || [], currentLocalBefore);
 
-      const remote = await TmrProductionSessionsRepository.getAll(companyId, {
-        forceServer: options?.force
-      });
-      void purgeDisallowedRemoteSessions(companyId, remote || []);
+      try {
+        const { TmrProductionSessionsRepository } = await import('../db');
+        await flushPendingTmrSessions(companyId);
 
-      const currentLocal = loadTmrProductionSessionsLocal(companyId);
-      const merged = mergeTmrSessionsDedup(remote || [], currentLocal);
+        const remote = await TmrProductionSessionsRepository.getAll(companyId, {
+          forceServer: options?.force
+        });
+        void purgeDisallowedRemoteSessions(companyId, remote || []);
+        merged = mergeTmrSessionsDedup(remote || [], merged);
+
+        // Se o repositório trouxe registros ausentes no servidor Wi-Fi, unificar lá também
+        const wifiIds = new Set((wifiResult.items || []).map((x: any) => String(x?.id || x?._docId || '')));
+        const missingOnWifi = merged.filter(s => !wifiIds.has(String(s.id || s._docId || '')));
+        if (missingOnWifi.length > 0) {
+          pushWifiChannelUpsert('tmr_production', missingOnWifi, companyId).catch(() => {});
+        }
+      } catch (_) {}
+
       lastSessionsFetchAt.set(companyId, Date.now());
-      persistSessionsLocally(companyId, merged);
+      const changed = persistSessionsLocally(companyId, merged);
+      if (changed) {
+        dispatchTmrProductionUpdated({ empresaId: companyId });
+      }
       return merged;
     } catch (e) {
       return local;
@@ -1525,7 +1576,7 @@ export async function fetchTmrProductionSessionsSynced(
 }
 
 /**
- * Inscreve em tempo real via listener pool do DatabaseRouter (0 leituras redundantes)
+ * Inscreve em tempo real via ponte Wi-Fi/SSE + listener pool do DatabaseRouter (0 leituras quando sem cota)
  * preservando fila offline e sessões locais pendentes.
  */
 export function subscribeTmrProductionSessions(
@@ -1549,6 +1600,21 @@ export function subscribeTmrProductionSessions(
   const initialLocal = loadTmrProductionSessionsLocal(companyId);
   emitIfChanged(initialLocal);
 
+  const handleLocalOrWifiUpdate = () => {
+    if (disposed) return;
+    emitIfChanged(loadTmrProductionSessionsLocal(companyId));
+  };
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener(TMR_PRODUCTION_UPDATED_EVENT, handleLocalOrWifiUpdate);
+    window.addEventListener('storage', handleLocalOrWifiUpdate);
+  }
+
+  // Sincronização imediata via servidor Wi-Fi (independente do Firestore)
+  fetchTmrProductionSessionsSynced(companyId, { force: true })
+    .then(synced => emitIfChanged(synced))
+    .catch(() => {});
+
   import('../db')
     .then(async ({ TmrProductionSessionsRepository }) => {
       if (disposed) return;
@@ -1564,15 +1630,16 @@ export function subscribeTmrProductionSessions(
           persistSessionsLocally(companyId, merged);
           emitIfChanged(merged);
         });
-      } else {
-        const synced = await fetchTmrProductionSessionsSynced(companyId);
-        emitIfChanged(synced);
       }
     })
     .catch(() => {});
 
   return () => {
     disposed = true;
+    if (typeof window !== 'undefined') {
+      window.removeEventListener(TMR_PRODUCTION_UPDATED_EVENT, handleLocalOrWifiUpdate);
+      window.removeEventListener('storage', handleLocalOrWifiUpdate);
+    }
     if (unsubRemote) {
       try {
         unsubRemote();

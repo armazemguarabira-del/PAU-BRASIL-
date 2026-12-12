@@ -4,7 +4,11 @@ import {
   isFixedTmrCarretaPlate,
   normalizeCarretaPlate
 } from './tmrProductionTimer';
-import { pushWifiChannelUpsert, pushWifiChannelDelete } from './realtimeWifiClient';
+import {
+  pushWifiChannelUpsert,
+  pushWifiChannelDelete,
+  syncWifiChannelBidirectional
+} from './realtimeWifiClient';
 
 const TMR_STORAGE_PREFIX = 'tmr_demands_';
 const TMR_BACKUP_PREFIX = 'tmr_demands_backup_';
@@ -25,7 +29,7 @@ export function isValidAllowedTmrDemand(d: TmrDemand | null | undefined): boolea
   const isRecarga = d.tipoDemanda === 'Recarga' || tipoCargaStr.includes('recarga');
   const isTerceiros = d.tipoDemanda === 'Terceiros' || d.isTerceiros === true || tipoCargaStr.includes('terceir');
 
-  // Todas as demandas de Carreta (e histórico JSON) devem pertencer estritamente às 3 carretas oficiais
+  // Todas as demandas de Carreta (e histórico JSON) devem pertencer estritamente às carretas oficiais
   if ((!isRecarga && !isTerceiros) || idStr.startsWith('tmr_json_')) {
     return isFixedTmrCarretaPlate(normPlate);
   }
@@ -59,8 +63,13 @@ export function mergeTmrDemandsDedup(
 
   const statusRank = (s?: string) => (s === 'done' ? 3 : s === 'in_progress' ? 2 : 1);
 
-  const upsert = (item: TmrDemand) => {
-    if (!isValidAllowedTmrDemand(item)) return;
+  const upsert = (rawItem: TmrDemand) => {
+    if (!isValidAllowedTmrDemand(rawItem)) return;
+    const normCarreta = normalizeCarretaPlate(rawItem.carreta || '');
+    const item: TmrDemand =
+      isFixedTmrCarretaPlate(normCarreta) && rawItem.carreta !== normCarreta
+        ? { ...rawItem, carreta: normCarreta }
+        : rawItem;
     const key = getDemandDedupeKey(item);
     const existing = map.get(key);
     if (!existing) {
@@ -275,21 +284,34 @@ export async function fetchTmrDemandsSynced(
 
   const runFetch = (async () => {
     try {
-      const { TmrDemandsRepository } = await import('../db');
-      const pending = readDemandArraySafe(TMR_PENDING_SYNC_KEY)
-        .filter(isValidAllowedTmrDemand)
-        .filter(d => !d.empresaId || d.empresaId === cid);
-      if (pending.length > 0) {
-        await syncDemandsToRemote(cid, pending);
-      }
+      const currentLocalBefore = getStoredTmrDemands(cid);
+      const wifiResult = await syncWifiChannelBidirectional('tmr_demands', cid, currentLocalBefore).catch(
+        () => ({ items: currentLocalBefore, deletedIds: [] as string[] })
+      );
+      let merged = mergeTmrDemandsDedup(wifiResult.items || [], currentLocalBefore);
 
-      const remote = await TmrDemandsRepository.getAll(cid, {
-        forceServer: options?.force
-      });
-      void purgeDisallowedRemoteDemands(cid, remote || []);
+      try {
+        const { TmrDemandsRepository } = await import('../db');
+        const pending = readDemandArraySafe(TMR_PENDING_SYNC_KEY)
+          .filter(isValidAllowedTmrDemand)
+          .filter(d => !d.empresaId || d.empresaId === cid);
+        if (pending.length > 0) {
+          await syncDemandsToRemote(cid, pending);
+        }
 
-      const currentLocal = getStoredTmrDemands(cid);
-      const merged = mergeTmrDemandsDedup(remote || [], currentLocal);
+        const remote = await TmrDemandsRepository.getAll(cid, {
+          forceServer: options?.force
+        });
+        void purgeDisallowedRemoteDemands(cid, remote || []);
+        merged = mergeTmrDemandsDedup(remote || [], merged);
+
+        const wifiIds = new Set((wifiResult.items || []).map((x: any) => String(x?.id || x?._docId || '')));
+        const missingOnWifi = merged.filter(d => !wifiIds.has(String(d.id || d._docId || '')));
+        if (missingOnWifi.length > 0) {
+          pushWifiChannelUpsert('tmr_demands', missingOnWifi, cid).catch(() => {});
+        }
+      } catch (_) {}
+
       lastDemandsFetchAt.set(cid, Date.now());
       if (typeof window !== 'undefined') {
         const changed = persistDemandsLocallyIfChanged(cid, merged);
@@ -310,7 +332,7 @@ export async function fetchTmrDemandsSynced(
 }
 
 /**
- * Inscreve em tempo real nas demandas TMR via listener pooling (0 leituras duplicadas).
+ * Inscreve em tempo real nas demandas TMR via ponte Wi-Fi/SSE + listener pooling (funciona mesmo sem cota Firebase).
  */
 export function subscribeTmrDemands(
   companyId: string = 'demo',
@@ -332,6 +354,22 @@ export function subscribeTmrDemands(
 
   emitIfChanged(getStoredTmrDemands(cid));
 
+  const handleLocalOrWifiUpdate = () => {
+    if (disposed) return;
+    emitIfChanged(getStoredTmrDemands(cid));
+  };
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener('tmr_demands_updated', handleLocalOrWifiUpdate);
+    window.addEventListener('tmr_history_imported', handleLocalOrWifiUpdate);
+    window.addEventListener('storage', handleLocalOrWifiUpdate);
+  }
+
+  // Sincronização imediata via servidor Wi-Fi (independente do Firestore)
+  fetchTmrDemandsSynced(cid, { force: true })
+    .then(synced => emitIfChanged(synced))
+    .catch(() => {});
+
   import('../db')
     .then(async ({ TmrDemandsRepository }) => {
       if (disposed) return;
@@ -352,15 +390,17 @@ export function subscribeTmrDemands(
           persistDemandsLocallyIfChanged(cid, merged);
           emitIfChanged(merged);
         });
-      } else {
-        const synced = await fetchTmrDemandsSynced(cid);
-        emitIfChanged(synced);
       }
     })
     .catch(() => {});
 
   return () => {
     disposed = true;
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('tmr_demands_updated', handleLocalOrWifiUpdate);
+      window.removeEventListener('tmr_history_imported', handleLocalOrWifiUpdate);
+      window.removeEventListener('storage', handleLocalOrWifiUpdate);
+    }
     if (unsubRemote) {
       try {
         unsubRemote();
@@ -402,8 +442,14 @@ export function addTmrDemand(
                        (payload.palletsPbr2 || 0) + 
                        (payload.palletsPbr || 0);
 
+  const normalizedCarreta =
+    payload.tipoPlaca === 'casa' || isFixedTmrCarretaPlate(payload.carreta || '')
+      ? normalizeCarretaPlate(payload.carreta || '')
+      : payload.carreta;
+
   const newDemand: TmrDemand = {
     ...payload,
+    carreta: normalizedCarreta,
     id: `tmr_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
     empresaId: companyId,
     totalPallets,
@@ -821,7 +867,7 @@ export function parseTmrJson(jsonContent: string | any, companyId: string = 'dem
         ? {
             error:
               ignoredPlates.length > 0
-                ? `Nenhuma placa permitida encontrada (${ignoredPlates.join(', ')} ignoradas). Permitidas apenas as 3 carretas: ${FIXED_TMR_CARRETA_PLATES.join(', ')}.`
+                ? `Nenhuma placa permitida encontrada (${ignoredPlates.join(', ')} ignoradas). Permitidas apenas as ${FIXED_TMR_CARRETA_PLATES.length} carretas: ${FIXED_TMR_CARRETA_PLATES.join(', ')}.`
                 : 'Nenhum registro válido com datas INICIO/FIM encontrado no JSON.'
           }
         : {}),

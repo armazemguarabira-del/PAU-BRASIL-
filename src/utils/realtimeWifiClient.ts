@@ -3,6 +3,7 @@ import { normalizeRrEmpresaId } from './rrSyncService';
 export type WifiChannelName =
   | 'tmr_demands'
   | 'tmr_production'
+  | 'tmr_active_timers'
   | 'fefo_demands'
   | 'shelf_items'
   | 'quebras'
@@ -20,7 +21,8 @@ interface PendingWifiOp {
 
 const CHANNEL_STORAGE_KEY: Record<WifiChannelName, (empresaId: string) => string> = {
   tmr_demands: (cid) => `tmr_demands_${cid}`,
-  tmr_production: (cid) => `tmr_production_sessions_${cid}`,
+  tmr_production: (cid) => `tmr_prod_sessions_${cid}`,
+  tmr_active_timers: (cid) => `tmr_active_timers_map_${cid}`,
   fefo_demands: (cid) => `fefo_demands_${cid}`,
   shelf_items: (cid) => `armazem_shelf_items_v2_${cid}`,
   quebras: (cid) => `quebras_manual_entries_${cid}`,
@@ -30,7 +32,8 @@ const CHANNEL_STORAGE_KEY: Record<WifiChannelName, (empresaId: string) => string
 
 const CHANNEL_EVENTS: Record<WifiChannelName, string[]> = {
   tmr_demands: ['tmr_demands_updated'],
-  tmr_production: ['tmr_production_updated', 'tmr_demands_updated'],
+  tmr_production: ['tmr-production-updated', 'tmr_demands_updated'],
+  tmr_active_timers: ['tmr-production-updated', 'tmr_demands_updated'],
   fefo_demands: ['fefo_demands_updated'],
   shelf_items: ['shelf_items_updated', 'despejo_updated', 'local_data_changed'],
   quebras: ['quebras_updated', 'app_data_updated', 'local_data_changed'],
@@ -40,6 +43,20 @@ const CHANNEL_EVENTS: Record<WifiChannelName, string[]> = {
 
 const applyingRemoteChannels = new Set<string>();
 const activeChannelConnections = new Map<string, () => void>();
+const initialBidirectionalSeedDone = new Set<string>();
+
+function normalizeOpKey(operador: string): string {
+  const clean = String(operador || '')
+    .trim()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase();
+  return clean || 'OPERADOR';
+}
+
+export function getTmrActiveTimerRecordId(empresaId: string, operador: string): string {
+  return `tmr_timer_${normalizeRrEmpresaId(empresaId)}_${normalizeOpKey(operador).replace(/\s+/g, '_')}`;
+}
 
 function getRecordId(item: any): string {
   if (!item || typeof item !== 'object') return '';
@@ -70,6 +87,8 @@ function getItemTs(item: any): number {
     item?._criadoEm ||
     item?.criadoEm ||
     item?.endMs ||
+    item?.pauseStartMs ||
+    item?.sessionStartMs ||
     0;
   if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
   if (!raw) return 0;
@@ -166,7 +185,74 @@ export function mergeChannelArrays(
   return Array.from(map.values()).sort((a, b) => getItemTs(b) - getItemTs(a));
 }
 
-function applyIncomingChannelData(
+function applyIncomingActiveTimersMap(
+  incomingItems: any[],
+  deletedIds: string[],
+  empresaId: string,
+  mode: 'snapshot' | 'upsert' | 'delete',
+  deletedId?: string
+): void {
+  if (typeof window === 'undefined') return;
+  const norm = normalizeRrEmpresaId(empresaId);
+  const storageKeys = Array.from(
+    new Set([CHANNEL_STORAGE_KEY.tmr_active_timers(empresaId), CHANNEL_STORAGE_KEY.tmr_active_timers(norm)])
+  );
+  const delSet = new Set(deletedIds.map(String));
+  if (deletedId) delSet.add(String(deletedId));
+
+  applyingRemoteChannels.add('tmr_active_timers');
+  try {
+    for (const key of storageKeys) {
+      let currentMap: Record<string, any> = {};
+      try {
+        const raw = localStorage.getItem(key);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            currentMap = parsed;
+          }
+        }
+      } catch (_) {}
+
+      const nextMap: Record<string, any> = {};
+      for (const [opKey, existing] of Object.entries(currentMap)) {
+        if (!existing || existing.status === 'idle') continue;
+        const recId = getRecordId(existing) || getTmrActiveTimerRecordId(norm, existing.operador || opKey);
+        if (delSet.has(recId) || delSet.has(opKey)) continue;
+        nextMap[opKey] = existing;
+      }
+
+      if (mode !== 'delete') {
+        for (const item of incomingItems || []) {
+          if (!item || typeof item !== 'object') continue;
+          const recId = getRecordId(item);
+          if (recId && delSet.has(recId)) continue;
+          const opKey = normalizeOpKey(item.operador || '');
+          if (item.status === 'idle') {
+            delete nextMap[opKey];
+            continue;
+          }
+          nextMap[opKey] = pickFresher(nextMap[opKey], item);
+        }
+      }
+
+      const nextJson = JSON.stringify(nextMap);
+      if (nextJson !== JSON.stringify(currentMap)) {
+        try {
+          localStorage.setItem(key, nextJson);
+        } catch (_) {}
+      }
+    }
+
+    for (const evName of CHANNEL_EVENTS.tmr_active_timers) {
+      window.dispatchEvent(new Event(evName));
+    }
+  } finally {
+    setTimeout(() => applyingRemoteChannels.delete('tmr_active_timers'), 0);
+  }
+}
+
+export function applyIncomingChannelData(
   channel: WifiChannelName,
   incomingItems: any[],
   deletedIds: string[],
@@ -175,6 +261,12 @@ function applyIncomingChannelData(
   deletedId?: string
 ): void {
   if (typeof window === 'undefined') return;
+
+  if (channel === 'tmr_active_timers') {
+    applyIncomingActiveTimersMap(incomingItems, deletedIds, empresaId, mode, deletedId);
+    return;
+  }
+
   const norm = normalizeRrEmpresaId(empresaId);
   const storageKeys = Array.from(
     new Set([CHANNEL_STORAGE_KEY[channel](empresaId), CHANNEL_STORAGE_KEY[channel](norm)])
@@ -228,7 +320,7 @@ function enqueuePendingOp(op: PendingWifiOp): void {
     const key = getPendingKey(op.empresaId);
     const raw = localStorage.getItem(key);
     const list: PendingWifiOp[] = raw ? JSON.parse(raw) : [];
-    const next = [...(Array.isArray(list) ? list : []), op].slice(-120);
+    const next = [...(Array.isArray(list) ? list : []), op].slice(-200);
     localStorage.setItem(key, JSON.stringify(next));
   } catch (_) {}
 }
@@ -370,6 +462,167 @@ export async function flushPendingWifiOps(empresaId: string): Promise<void> {
 }
 
 /**
+ * Sincronização bidirecional (Server Wi-Fi <-> LocalStorage) sem depender do Firestore.
+ * Puxa registros remotos, envia registros locais ainda ausentes/mais novos no servidor e unifica ambos.
+ */
+export async function syncWifiChannelBidirectional(
+  channel: WifiChannelName,
+  empresaId = 'demo',
+  localItemsOverride?: any[]
+): Promise<{ items: any[]; deletedIds: string[] }> {
+  const norm = normalizeRrEmpresaId(empresaId);
+  if (typeof fetch !== 'function') {
+    return { items: localItemsOverride || [], deletedIds: [] };
+  }
+
+  const readLocal = (): any[] => {
+    if (Array.isArray(localItemsOverride)) return localItemsOverride;
+    if (typeof window === 'undefined') return [];
+    const keys = Array.from(
+      new Set([CHANNEL_STORAGE_KEY[channel](empresaId), CHANNEL_STORAGE_KEY[channel](norm)])
+    );
+    const all: any[] = [];
+    for (const k of keys) {
+      try {
+        const raw = localStorage.getItem(k);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) all.push(...parsed);
+        }
+      } catch (_) {}
+    }
+    return all;
+  };
+
+  try {
+    const resp = await fetchWithTimeout(
+      `/api/wifi/channels/${encodeURIComponent(channel)}?empresaId=${encodeURIComponent(norm)}`,
+      { method: 'GET', cache: 'no-store' }
+    );
+    if (!resp.ok) {
+      return { items: readLocal(), deletedIds: [] };
+    }
+    const data = await resp.json();
+    const serverItems: any[] = Array.isArray(data?.items) ? data.items : [];
+    const deletedIds: string[] = Array.isArray(data?.deletedIds) ? data.deletedIds : [];
+    const delSet = new Set(deletedIds.map(String));
+    const localItems = readLocal();
+
+    if (channel === 'efc_vehicles') {
+      const serverWrapper = serverItems.find(x => Array.isArray(x?.vehicles));
+      const serverCount = serverWrapper?.vehicles?.length || 0;
+      if (localItems.length > 0 && serverCount === 0) {
+        await pushWifiChannelUpsert(
+          'efc_vehicles',
+          [{ id: norm, vehicles: localItems, updatedAt: new Date().toISOString() }],
+          norm
+        );
+      }
+      const mergedVehicles = mergeChannelArrays('efc_vehicles', localItems, serverItems, deletedIds, empresaId);
+      if (serverItems.length > 0) {
+        applyIncomingChannelData('efc_vehicles', serverItems, deletedIds, empresaId, 'snapshot');
+      }
+      return { items: mergedVehicles, deletedIds };
+    }
+
+    const serverMap = new Map<string, any>();
+    for (const s of serverItems) {
+      const id = getRecordId(s);
+      if (id) serverMap.set(id, s);
+    }
+
+    const toPush: any[] = [];
+    for (const loc of localItems) {
+      const id = getRecordId(loc);
+      if (!id || delSet.has(id)) continue;
+      const srv = serverMap.get(id);
+      if (!srv) {
+        toPush.push(loc);
+      } else {
+        const locRank = getStatusRank(loc);
+        const srvRank = getStatusRank(srv);
+        if (locRank > srvRank || (locRank === srvRank && getItemTs(loc) > getItemTs(srv))) {
+          toPush.push(loc);
+        }
+      }
+    }
+
+    if (toPush.length > 0) {
+      await pushWifiChannelUpsert(channel, toPush, norm);
+    }
+
+    const merged = mergeChannelArrays(channel, localItems, serverItems, deletedIds, empresaId);
+    if (merged.length > 0 || serverItems.length > 0 || deletedIds.length > 0) {
+      applyIncomingChannelData(channel, merged, deletedIds, empresaId, 'snapshot');
+    }
+
+    return { items: merged, deletedIds };
+  } catch (_) {
+    return { items: readLocal(), deletedIds: [] };
+  }
+}
+
+export async function seedInitialLocalChannelsToServer(empresaId = 'demo'): Promise<void> {
+  if (typeof window === 'undefined') return;
+  const norm = normalizeRrEmpresaId(empresaId);
+  if (initialBidirectionalSeedDone.has(norm)) return;
+  initialBidirectionalSeedDone.add(norm);
+
+  try {
+    await Promise.allSettled([
+      syncWifiChannelBidirectional('tmr_demands', empresaId),
+      syncWifiChannelBidirectional('tmr_production', empresaId),
+      syncWifiChannelBidirectional('efc_vehicles', empresaId)
+    ]);
+
+    // Also push any locally active TMR timers to server so Conferente/Dashboard see them immediately
+    const timerKeys = Array.from(
+      new Set([CHANNEL_STORAGE_KEY.tmr_active_timers(empresaId), CHANNEL_STORAGE_KEY.tmr_active_timers(norm)])
+    );
+    const activeToPush: any[] = [];
+    for (const k of timerKeys) {
+      try {
+        const raw = localStorage.getItem(k);
+        if (!raw) continue;
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          Object.values(parsed).forEach((st: any) => {
+            if (st && st.status && st.status !== 'idle' && st.operador) {
+              activeToPush.push({
+                ...st,
+                id: st.id || getTmrActiveTimerRecordId(norm, st.operador),
+                _atualizadoEm: st._atualizadoEm || new Date().toISOString()
+              });
+            }
+          });
+        }
+      } catch (_) {}
+    }
+    if (activeToPush.length > 0) {
+      await pushWifiChannelUpsert('tmr_active_timers', activeToPush, norm);
+    }
+  } catch (_) {}
+}
+
+export async function syncActiveTmrTimersFromServer(empresaId = 'demo'): Promise<void> {
+  if (typeof window === 'undefined' || typeof fetch !== 'function') return;
+  const norm = normalizeRrEmpresaId(empresaId);
+  try {
+    const resp = await fetchWithTimeout(
+      `/api/wifi/channels/tmr_active_timers?empresaId=${encodeURIComponent(norm)}`,
+      { method: 'GET', cache: 'no-store' }
+    );
+    if (!resp.ok) return;
+    const data = await resp.json();
+    const items = Array.isArray(data?.items) ? data.items : [];
+    const deletedIds = Array.isArray(data?.deletedIds) ? data.deletedIds : [];
+    if (items.length > 0 || deletedIds.length > 0) {
+      applyIncomingActiveTimersMap(items, deletedIds, empresaId, 'snapshot');
+    }
+  } catch (_) {}
+}
+
+/**
  * Inicia a ponte em tempo real (SSE + BroadcastChannel + fila offline) para todos os módulos operacionais
  * via servidor Wi-Fi / Nuvem, com custo zero no Firestore.
  */
@@ -431,6 +684,7 @@ export function startWifiRealtimeBridge(empresaId: string): () => void {
       es = source;
       source.onopen = () => {
         flushPendingWifiOps(norm).catch(() => {});
+        seedInitialLocalChannelsToServer(empresaId).catch(() => {});
       };
       source.addEventListener('wifi_sync', (ev: any) => {
         try {
@@ -458,6 +712,7 @@ export function startWifiRealtimeBridge(empresaId: string): () => void {
   window.addEventListener('online', handleOnline);
   connect();
   flushPendingWifiOps(norm).catch(() => {});
+  seedInitialLocalChannelsToServer(empresaId).catch(() => {});
 
   const cleanup = () => {
     closed = true;

@@ -20,6 +20,7 @@ import {
   TMR_MIN_PROCESS_MINUTES,
   TMR_PRODUCTION_UPDATED_EVENT,
   TmrProductionSession,
+  fetchTmrProductionSessionsSynced,
   findBelowMinimumTmrAlerts,
   formatMinutesToHourMin,
   formatSecondsToClock,
@@ -36,6 +37,9 @@ import {
   summarizeTmrByCarreta,
   summarizeTmrByOperator
 } from '../utils/tmrProductionTimer';
+import { syncActiveTmrTimersFromServer, syncWifiChannelBidirectional } from '../utils/realtimeWifiClient';
+import { downloadCsvFile, fetchUnifiedRemoteSnapshot } from '../utils/unifiedRecordsService';
+import { UnifiedRecordsModal } from './UnifiedRecordsModal';
 import {
   Clock,
   Truck,
@@ -50,7 +54,10 @@ import {
   FileText,
   FileCode,
   Filter,
-  Users
+  Users,
+  Database,
+  Download,
+  Search
 } from 'lucide-react';
 import { ChartTooltipExplainer } from './ChartTooltipExplainer';
 import {
@@ -201,10 +208,33 @@ export default function TmrDashboard({ user, empresa, theme = 'dark', onBack }: 
   const [showPopModal, setShowPopModal] = useState(false);
   const [isActionModalOpen, setIsActionModalOpen] = useState(false);
   const [showImportModal, setShowImportModal] = useState(false);
+  const [showUnifiedModal, setShowUnifiedModal] = useState(false);
+  const [isSyncingServer, setIsSyncingServer] = useState(false);
+  const [historySearch, setHistorySearch] = useState('');
+  const [historyPlateFilter, setHistoryPlateFilter] = useState('TODAS');
+  const [historyProcessFilter, setHistoryProcessFilter] = useState('TODOS');
   const [dateFilter, setDateFilter] = useState<'hoje' | '7dias' | 'mes' | 'todos'>('todos');
   const [carretaChartMode, setCarretaChartMode] = useState<'ciclo' | 'total'>('ciclo');
   const [operatorChartMode, setOperatorChartMode] = useState<'meta_real' | 'total'>('meta_real');
   const [operatorViewMode, setOperatorViewMode] = useState<'cards' | 'tabela'>('cards');
+
+  const handleManualSync = async () => {
+    setIsSyncingServer(true);
+    try {
+      const snap = await fetchUnifiedRemoteSnapshot(empresaId);
+      setTmrDemands(snap.tmrDemands);
+      setTmrSessions(snap.tmrSessions);
+      setEfcVehicles(snap.efcVehicles);
+      setActiveTmrTimers(
+        snap.activeTmrTimers.length > 0
+          ? snap.activeTmrTimers
+          : loadAllActiveTmrTimersForCompany(empresaId)
+      );
+      setKnownCarretaPlates(loadTmrCarretaPlates(empresaId));
+    } finally {
+      setIsSyncingServer(false);
+    }
+  };
 
   useEffect(() => {
     const handleTmrUpdate = () => setTmrDemands(getStoredTmrDemands(empresaId));
@@ -221,6 +251,15 @@ export default function TmrDashboard({ user, empresa, theme = 'dark', onBack }: 
     });
     fetchTmrDemandsSynced(empresaId).then(synced => {
       setTmrDemands(synced);
+    });
+    fetchTmrProductionSessionsSynced(empresaId).then(synced => {
+      setTmrSessions(synced);
+    });
+    syncActiveTmrTimersFromServer(empresaId).then(() => {
+      setActiveTmrTimers(loadAllActiveTmrTimersForCompany(empresaId));
+    });
+    syncWifiChannelBidirectional('efc_vehicles', empresaId).then(() => {
+      setEfcVehicles(getStoredEfcVehicles(empresaId));
     });
 
     window.addEventListener('tmr_demands_updated', handleTmrUpdate);
@@ -385,7 +424,7 @@ export default function TmrDashboard({ user, empresa, theme = 'dark', onBack }: 
     [tmrSessions]
   );
 
-  // Carretas legadas que não possuem sessão de timer vinculada (estritamente das 3 carretas oficiais)
+  // Carretas legadas que não possuem sessão de timer vinculada (estritamente das carretas oficiais)
   const finishedCarretas = useMemo(() => {
     return filteredDemands.filter(
       t =>
@@ -875,6 +914,35 @@ export default function TmrDashboard({ user, empresa, theme = 'dark', onBack }: 
     META_TERCEIROS_MIN
   ]);
 
+  const filteredHistoryRows = useMemo(() => {
+    const q = historySearch.trim().toLowerCase();
+    return recentTmrRows.filter(row => {
+      const plateNorm = normalizeCarretaPlate(row.placa || '');
+      if (historyPlateFilter !== 'TODAS' && plateNorm !== historyPlateFilter) return false;
+      if (historyProcessFilter !== 'TODOS' && row.tipoLabel !== historyProcessFilter) return false;
+      if (!q) return true;
+      return `${row.tipoLabel} ${plateNorm} ${row.detalhe} ${row.operador} ${row.inicioStr} ${row.fimStr}`.toLowerCase().includes(q);
+    });
+  }, [recentTmrRows, historySearch, historyPlateFilter, historyProcessFilter]);
+
+  const handleExportTmrCsv = () => {
+    downloadCsvFile(
+      `historico_tmr_${getLocalDateISO()}.csv`,
+      ['Tipo', 'Placa / Identificacao', 'Detalhe / Origem', 'Operador', 'Inicio', 'Termino', 'Duracao', 'Meta', 'Status'],
+      filteredHistoryRows.map(r => [
+        r.tipoLabel,
+        normalizeCarretaPlate(r.placa),
+        r.detalhe,
+        r.operador,
+        r.inicioStr,
+        r.fimStr,
+        r.duracaoLabel,
+        r.metaLabel,
+        r.belowMin ? `Alerta < ${TMR_MIN_PROCESS_MINUTES}m` : r.compliant ? 'No Prazo' : 'Acima da Meta'
+      ])
+    );
+  };
+
   const tmrMetricsDef: MetricDefinition[] = [
     {
       key: 'tmr_carreta',
@@ -927,6 +995,26 @@ export default function TmrDashboard({ user, empresa, theme = 'dark', onBack }: 
         </div>
 
         <div className="flex items-center gap-2.5 flex-wrap">
+          <button
+            type="button"
+            onClick={handleManualSync}
+            disabled={isSyncingServer}
+            className="flex items-center gap-1.5 px-3 py-1.5 bg-[#11151c] text-sky-300 border border-sky-500/30 hover:bg-sky-500/10 rounded-xl text-xs font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60"
+            title="Sincronizar todos os registros TMR do servidor em tempo real"
+          >
+            <RefreshCw className={`w-4 h-4 text-sky-400 ${isSyncingServer ? 'animate-spin' : ''}`} />
+            {isSyncingServer ? 'Sincronizando...' : 'Sincronizar'}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowUnifiedModal(true)}
+            className="flex items-center gap-1.5 px-3 py-1.5 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-xl text-xs font-black transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            title="Consultar, filtrar e exportar todos os registros do armazém de qualquer lugar"
+          >
+            <Database className="w-4 h-4" /> Consultar Registros
+          </button>
+
           <button
             onClick={() => setShowPopModal(true)}
             className="flex items-center gap-1.5 px-3 py-1.5 bg-[#11151c] text-blue-300 border border-blue-500/30 hover:bg-blue-500/10 rounded-xl text-xs font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0"
@@ -1720,7 +1808,7 @@ export default function TmrDashboard({ user, empresa, theme = 'dark', onBack }: 
           </div>
         )}
 
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3.5">
           {carretaDescarregamentoSummaries.map(item => (
             <div
               key={`carreta_desc_${item.carreta}`}
@@ -1899,20 +1987,66 @@ export default function TmrDashboard({ user, empresa, theme = 'dark', onBack }: 
 
       {/* 6. HISTÓRICO DE OPERAÇÕES TMR */}
       <div className="p-5 bg-[#11151c] border border-[#1f2937] rounded-2xl flex flex-col gap-4">
-        <div className="flex items-center justify-between border-b border-[#1f2937] pb-3">
-          <h2 className="font-sans font-bold text-xs uppercase tracking-wider text-amber-400 flex items-center gap-2">
-            <BarChart3 className="w-4 h-4 text-amber-400 shrink-0" />
-            Histórico de Operações TMR (Registros em Tempo Real)
-          </h2>
-          <span className="text-[11px] font-mono tabular-nums text-slate-400">
-            Total: {totalCompletedOps} registros finalizados
-          </span>
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-[#1f2937] pb-3">
+          <div>
+            <h2 className="font-sans font-bold text-xs uppercase tracking-wider text-amber-400 flex items-center gap-2">
+              <BarChart3 className="w-4 h-4 text-amber-400 shrink-0" />
+              Histórico de Operações TMR (Registros em Tempo Real)
+            </h2>
+            <p className="text-[11px] font-mono tabular-nums text-slate-400 mt-0.5">
+              Exibindo {filteredHistoryRows.length} de {recentTmrRows.length} registros · {totalCompletedOps} finalizados no período
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={historySearch}
+                onChange={e => setHistorySearch(e.target.value)}
+                placeholder="Buscar placa, operador..."
+                className="pl-8 pr-3 py-1.5 bg-[#0d1218] border border-[#1f2937] rounded-lg text-xs text-white placeholder-slate-500 outline-none focus:border-amber-500 w-44"
+              />
+            </div>
+
+            <select
+              value={historyPlateFilter}
+              onChange={e => setHistoryPlateFilter(e.target.value)}
+              className="bg-[#0d1218] border border-[#1f2937] rounded-lg px-2.5 py-1.5 text-xs text-white outline-none focus:border-amber-500"
+            >
+              <option value="TODAS">Todas as placas</option>
+              {knownCarretaPlates.map(p => (
+                <option key={p} value={p}>{p}</option>
+              ))}
+            </select>
+
+            <select
+              value={historyProcessFilter}
+              onChange={e => setHistoryProcessFilter(e.target.value)}
+              className="bg-[#0d1218] border border-[#1f2937] rounded-lg px-2.5 py-1.5 text-xs text-white outline-none focus:border-amber-500"
+            >
+              <option value="TODOS">Todos os processos</option>
+              <option value="Descarregamento">Descarregamento</option>
+              <option value="Carregamento">Carregamento</option>
+              <option value="Recarga">Recarga</option>
+              <option value="Terceiros">Terceiros</option>
+            </select>
+
+            <button
+              type="button"
+              onClick={handleExportTmrCsv}
+              className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Download className="w-3.5 h-3.5" /> Exportar CSV
+            </button>
+          </div>
         </div>
 
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto max-h-[520px] overflow-y-auto">
           <table className="w-full text-left text-xs border-collapse">
             <thead>
-              <tr className="border-b border-[#1f2937] text-slate-400 text-[10px] uppercase font-bold tracking-wider">
+              <tr className="border-b border-[#1f2937] text-slate-400 text-[10px] uppercase font-bold tracking-wider sticky top-0 bg-[#11151c]">
                 <th className="py-2.5 px-3">Tipo</th>
                 <th className="py-2.5 px-3">Identificação / Placa</th>
                 <th className="py-2.5 px-3">Origem / Detalhe</th>
@@ -1925,14 +2059,14 @@ export default function TmrDashboard({ user, empresa, theme = 'dark', onBack }: 
               </tr>
             </thead>
             <tbody className="divide-y divide-[#1a2230]">
-              {recentTmrRows.length === 0 ? (
+              {filteredHistoryRows.length === 0 ? (
                 <tr>
                   <td colSpan={9} className="py-8 text-center text-xs text-slate-400">
-                    Nenhuma operação TMR finalizada registrada neste período.
+                    Nenhuma operação TMR finalizada registrada para este filtro.
                   </td>
                 </tr>
               ) : (
-                recentTmrRows.map(row => (
+                filteredHistoryRows.map(row => (
                   <tr key={row.key} className="hover:bg-[#151b23]/60">
                     <td className="py-2.5 px-3">
                       <span className={`text-[10px] font-bold px-2 py-0.5 rounded uppercase border ${row.badgeClass}`}>
@@ -2023,6 +2157,13 @@ export default function TmrDashboard({ user, empresa, theme = 'dark', onBack }: 
           setTmrDemands(getStoredTmrDemands(empresaId));
         }}
         theme={theme}
+      />
+
+      <UnifiedRecordsModal
+        isOpen={showUnifiedModal}
+        onClose={() => setShowUnifiedModal(false)}
+        empresaId={empresaId}
+        initialTab="tmr"
       />
     </div>
   );

@@ -3,6 +3,8 @@ import { isCustomFirebaseConnected } from '../firebase';
 import { AcoesGeraisRepository, TarefasRepository } from '../db';
 import { Usuario, Empresa, Tarefa } from '../types';
 import { filterExpiredOpenTasks, purgeExpiredOpenTasks, deduplicateTasks } from '../utils/taskExpirationUtils';
+import { mergeRrTasks, readLocalRrTasks, subscribeRrTasksChannel, writeLocalRrTasks } from '../utils/rrSyncService';
+import { UnifiedRecordsModal } from './UnifiedRecordsModal';
 import { useEmpresaData } from '../context/EmpresaDataContext';
 import { PRODUCTS } from '../planosData';
 import { getProductMeta, getProductOfficialDescription } from '../utils/productCatalogData';
@@ -57,7 +59,8 @@ import {
   ShieldCheck,
   ClipboardCheck,
   FileCode,
-  Tag
+  Tag,
+  Database
 } from 'lucide-react';
 import { 
   ResponsiveContainer, 
@@ -138,6 +141,8 @@ export default function PickingDashboard({ user, empresa, onBack, theme = 'dark'
   const [isPopModalOpen, setIsPopModalOpen] = useState(false);
   const [is5SModalOpen, setIs5SModalOpen] = useState(false);
   const [showImportRrModal, setShowImportRrModal] = useState(false);
+  const [showUnifiedModal, setShowUnifiedModal] = useState(false);
+  const [serverRrTasks, setServerRrTasks] = useState<Tarefa[]>([]);
   const [showSuggestions, setShowSuggestions] = useState<boolean>(true);
   
   const empresaId = empresa?.id || 'demo';
@@ -248,17 +253,22 @@ export default function PickingDashboard({ user, empresa, onBack, theme = 'dark'
     return actualTasks;
   }, [actualTasks]);
 
-  // Synchronize tasks from empresaData or cache + filter expired open tasks (> 5h) + deduplicate
   useEffect(() => {
-    let rows: Tarefa[] = [];
-    if (empresaData.tarefas && empresaData.tarefas.length > 0) {
-      rows = [...empresaData.tarefas];
-    } else {
-      const savedTasks = localStorage.getItem(`tasks_${empresaId}`);
-      if (savedTasks) {
-        try { rows = JSON.parse(savedTasks); } catch (e) {}
-      }
-    }
+    const unsubRr = subscribeRrTasksChannel(empresaId, (tasksFromServer) => {
+      setServerRrTasks(tasksFromServer);
+      const mergedLive = mergeRrTasks([readLocalRrTasks(empresaId), tasksFromServer], empresaId, 5);
+      writeLocalRrTasks(empresaId, mergedLive);
+    });
+    return () => unsubRr();
+  }, [empresaId]);
+
+  // Synchronize tasks from empresaData, R&R server channel, or cache + filter expired open tasks (> 5h) + deduplicate
+  useEffect(() => {
+    let rows: Tarefa[] = mergeRrTasks(
+      [empresaData.tarefas, serverRrTasks, readLocalRrTasks(empresaId)],
+      empresaId,
+      5
+    );
 
     if (rows.length < 4500 || rows.some(t => isCleaningProduct(t.descricao))) {
       // Combine live operational R&R tasks with historical YTD baseline in memory ONLY (never clobber live tasks in localStorage)
@@ -279,7 +289,7 @@ export default function PickingDashboard({ user, empresa, onBack, theme = 'dark'
       setActualTasks([]);
     }
     setLoading(false);
-  }, [empresaData.tarefas, empresaId]);
+  }, [empresaData.tarefas, serverRrTasks, empresaId]);
 
   // Handle Preset Dates
   useEffect(() => {
@@ -2073,7 +2083,26 @@ A proporção de separação 'Após Carregamento' (${duringVsAfterData.aposPct}%
             >
               🏬 TMR (Tempo Médio)
             </button>
+            <button 
+              type="button"
+              onClick={() => setMainModule('efc_efd')}
+              className={`px-3 py-1.5 rounded-lg font-sans font-black text-[10px] uppercase tracking-wider transition-all border-none cursor-pointer ${
+                mainModule === 'efc_efd' ? 'bg-sky-600 text-white shadow-xs' : 'text-slate-500 hover:text-slate-800 bg-transparent'
+              }`}
+            >
+              🚛 EFC / EFD
+            </button>
           </div>
+
+          <button
+            type="button"
+            onClick={() => setShowUnifiedModal(true)}
+            className="px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-xs"
+            title="Consultar, filtrar e exportar todos os registros operacionais de qualquer lugar"
+          >
+            <Database className="w-3.5 h-3.5" />
+            Consultar Registros
+          </button>
 
           {/* DTO Operadores Shortcut */}
           <button
@@ -2127,6 +2156,10 @@ A proporção de separação 'Após Carregamento' (${duringVsAfterData.aposPct}%
 
       {mainModule === 'tmr' && (
         <TmrDashboard user={user} empresa={empresa} theme={theme} />
+      )}
+
+      {mainModule === 'efc_efd' && (
+        <LogisticaDashboard user={user} empresa={empresa} theme={theme} />
       )}
 
       {(mainModule === 'operadores' || mainModule === 'rr_bi') && (
@@ -3951,6 +3984,13 @@ A proporção de separação 'Após Carregamento' (${duringVsAfterData.aposPct}%
 
         </div>
       )}
+
+      <UnifiedRecordsModal
+        isOpen={showUnifiedModal}
+        onClose={() => setShowUnifiedModal(false)}
+        empresaId={empresaId}
+        initialTab={mainModule === 'tmr' ? 'tmr' : mainModule === 'efc_efd' ? 'efc' : 'rr'}
+      />
     </div>
   );
 }

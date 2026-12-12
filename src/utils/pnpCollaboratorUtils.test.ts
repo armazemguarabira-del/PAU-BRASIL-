@@ -104,7 +104,7 @@ test('pnpCollaboratorUtils accumulates TMR Carregamento/Descarregamento and Dema
       operador: 'PAULO PEREIRA',
       dataISO: '2026-12-01',
       tipoProcesso: 'Carregamento',
-      carreta: 'RLU5F39',
+      carreta: 'RLU3F59',
       startMs: new Date('2026-12-01T12:00:00').getTime(),
       endMs: new Date('2026-12-01T14:00:00').getTime(),
       startTimeStr: '12:00:00',

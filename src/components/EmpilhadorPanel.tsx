@@ -58,11 +58,13 @@ import {
   isBelowMinimumTmrDuration,
   isFixedTmrCarretaPlate,
   loadActiveTmrTimerState,
+  loadAllActiveTmrTimersForCompany,
   loadStickyTmrCarretaPlate,
   loadTmrCarretaPlates,
   loadTmrProductionSessionsLocal,
   matchesOperadorFilter,
   normalizeCarretaPlate,
+  normalizeOperatorName,
   pauseTmrProcess,
   resumeTmrProcess,
   saveActiveTmrTimerState,
@@ -329,7 +331,7 @@ const TmrTimerClockAndActions = React.memo(function TmrTimerClockAndActions({
             }}
             title={
               activeTmrTimer.status === 'idle' && !hasSelectedCarreta
-                ? 'Selecione uma das 3 carretas (RLT5J54, RLT5J44 ou RLU5F39) antes de iniciar'
+                ? `Selecione uma das ${FIXED_TMR_CARRETA_PLATES.length} carretas (${FIXED_TMR_CARRETA_PLATES.join(', ')}) antes de iniciar`
                 : undefined
             }
             className={`px-3 sm:px-5 py-3 min-h-[44px] rounded-xl font-black text-[11px] sm:text-xs uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer transition-colors shadow-sm ${
@@ -391,7 +393,7 @@ const TmrTimerClockAndActions = React.memo(function TmrTimerClockAndActions({
         <div className="mt-3 px-3.5 py-2 rounded-xl bg-amber-500/10 border border-amber-500/35 text-amber-300 text-[11px] font-bold flex items-center gap-2">
           <AlertTriangle className="w-4 h-4 shrink-0 text-amber-400" />
           <span>
-            Seleção obrigatória: escolha uma das 3 carretas ({FIXED_TMR_CARRETA_PLATES.join(', ')}) para liberar o cronômetro e registrar Descarregamento, Carregamento e TMR.
+            Seleção obrigatória: escolha uma das {FIXED_TMR_CARRETA_PLATES.length} carretas ({FIXED_TMR_CARRETA_PLATES.join(', ')}) para liberar o cronômetro e registrar Descarregamento, Carregamento e TMR.
           </span>
         </div>
       )}
@@ -830,6 +832,7 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
       setCarretaPlacaInput(nextActive.carreta || nextSticky || '');
       setTmrSessions(loadTmrProductionSessionsLocal(empresaId));
       setTmrDemands(getStoredTmrDemands(empresaId));
+      setCompanyActiveTmrTimers(loadAllActiveTmrTimersForCompany(empresaId));
     };
 
     window.addEventListener(TMR_PRODUCTION_UPDATED_EVENT, handleTmrSync);
@@ -868,11 +871,28 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
     [todayTmrDayStats]
   );
 
+  const [companyActiveTmrTimers, setCompanyActiveTmrTimers] = useState<ActiveTmrTimerState[]>(() =>
+    loadAllActiveTmrTimersForCompany(empresaId)
+  );
+
   const todayCarretasSummary = useMemo(() => {
     const todaySessions = tmrSessions.filter(s => s.dataISO === todayTmrISO);
-    const activeList = activeTmrTimer.status !== 'idle' ? [activeTmrTimer] : [];
-    return summarizeTmrByCarreta(todaySessions, activeList, FIXED_TMR_CARRETA_PLATES, TMR_CARRETA_META_MINUTES);
-  }, [tmrSessions, todayTmrISO, activeTmrTimer]);
+    const byOp = new Map<string, ActiveTmrTimerState>();
+    for (const st of companyActiveTmrTimers) {
+      if (st.status !== 'idle') byOp.set(normalizeOperatorName(st.operador), st);
+    }
+    if (activeTmrTimer.status !== 'idle') {
+      byOp.set(normalizeOperatorName(activeTmrTimer.operador), activeTmrTimer);
+    } else {
+      byOp.delete(normalizeOperatorName(activeTmrTimer.operador));
+    }
+    return summarizeTmrByCarreta(
+      todaySessions,
+      Array.from(byOp.values()),
+      FIXED_TMR_CARRETA_PLATES,
+      TMR_CARRETA_META_MINUTES
+    );
+  }, [tmrSessions, todayTmrISO, activeTmrTimer, companyActiveTmrTimers]);
 
   const handleSelectCarretaPlate = (plate: string) => {
     if (activeTmrTimer.status !== 'idle') return;
@@ -896,12 +916,12 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
     const updatedTimer = { ...activeTmrTimer, empresaId, operador: effectiveOperatorName, carreta: '' };
     setActiveTmrTimer(updatedTimer);
     saveActiveTmrTimerState(updatedTimer);
-    triggerToast('Placa removida. Selecione uma das 3 carretas para iniciar.');
+    triggerToast(`Placa removida. Selecione uma das ${FIXED_TMR_CARRETA_PLATES.length} carretas para iniciar.`);
   };
 
   const handleMissingCarreta = () => {
     setCarretaSelectionError(true);
-    const msg = `Obrigatório selecionar uma das 3 carretas (${FIXED_TMR_CARRETA_PLATES.join(', ')}) para iniciar o cronômetro!`;
+    const msg = `Obrigatório selecionar uma das ${FIXED_TMR_CARRETA_PLATES.length} carretas (${FIXED_TMR_CARRETA_PLATES.join(', ')}) para iniciar o cronômetro!`;
     showTmrTimerFeedback(msg);
     triggerToast(msg, true);
   };
@@ -2082,8 +2102,8 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
                         )}
                       </div>
 
-                      {/* Seleção rápida com 1 toque para as 3 carretas fixas */}
-                      <div className="grid grid-cols-3 gap-2">
+                      {/* Seleção rápida com 1 toque para as carretas fixas */}
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                         {FIXED_TMR_CARRETA_PLATES.map(plate => {
                           const currentPlate = normalizeCarretaPlate(
                             activeTmrTimer.status === 'idle' ? carretaPlacaInput : activeTmrTimer.carreta
@@ -2179,7 +2199,7 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
                       <p className="text-[10px] text-slate-400 text-center lg:text-left leading-snug">
                         {carretaPlacaInput
                           ? `Placa ${carretaPlacaInput} selecionada — alterne entre Descarregamento e Carregamento para compor o TMR.`
-                          : 'Toque em uma das 3 carretas acima para liberar o cronômetro.'}
+                          : `Toque em uma das ${FIXED_TMR_CARRETA_PLATES.length} carretas acima para liberar o cronômetro.`}
                       </p>
                     </div>
                   </div>
@@ -2207,7 +2227,7 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
                       </span>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
                       {todayCarretasSummary.map(item => {
                         const isSelected =
                           normalizeCarretaPlate(

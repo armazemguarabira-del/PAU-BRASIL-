@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useTransition, useMemo, lazy, Suspense } from 'react';
-import { isCustomFirebaseConnected } from '../firebase';
 import { firestoreDb } from '../database/firestoreDatabase';
-import { Usuario, Empresa, Tarefa, ArmazemTemperaturaLog, TmrDemand } from '../types';
+import { Usuario, Empresa, Tarefa, ArmazemTemperaturaLog, TmrDemand, TmrProductionSession, ActiveTmrTimerState } from '../types';
 import { isTaskExpired, filterExpiredOpenTasks, purgeExpiredOpenTasks, deduplicateTasks } from '../utils/taskExpirationUtils';
 import {
   dispatchRrTaskReliable,
@@ -25,7 +24,19 @@ import {
   calculateEfcMetrics, 
   calculateEfdMetrics 
 } from '../utils/efcEfdManager';
-import { addTmrDemand, getStoredTmrDemands, deleteTmrDemand, updateTmrDemandOperators } from '../utils/tmrManager';
+import { addTmrDemand, getStoredTmrDemands, deleteTmrDemand, updateTmrDemandOperators, subscribeTmrDemands } from '../utils/tmrManager';
+import {
+  FIXED_TMR_CARRETA_PLATES,
+  TMR_CARRETA_META_MINUTES,
+  TMR_PRODUCTION_UPDATED_EVENT,
+  formatSecondsToClock,
+  getCurrentTmrElapsedSeconds,
+  getLocalDateISO,
+  loadAllActiveTmrTimersForCompany,
+  loadTmrProductionSessionsLocal,
+  subscribeTmrProductionSessions,
+  summarizeTmrByCarreta
+} from '../utils/tmrProductionTimer';
 import { Upload, FileSpreadsheet, CheckCircle2, Clock, AlertTriangle, Truck, Play, Check, Filter, Trash2, Edit3, Plus, X, Calendar, Thermometer, Droplets, AlertCircle, ShieldAlert, ShieldCheck, Users, Search, ArrowRight, ExternalLink } from 'lucide-react';
 const ValidadesPanel = lazy(() => import('./ValidadesPanel'));
 import TemperaturaImportExportBar from './TemperaturaImportExportBar';
@@ -705,6 +716,9 @@ export default function ConferentePanel({ user, empresa, initialTab, theme = 'da
   // EFC / EFD Vehicles State
   const [efcVehicles, setEfcVehicles] = useState<EfcEfdVehicle[]>(() => getStoredEfcVehicles(empresaId));
   const [tmrDemands, setTmrDemands] = useState(() => getStoredTmrDemands(empresaId));
+  const [tmrSessions, setTmrSessions] = useState<TmrProductionSession[]>(() => loadTmrProductionSessionsLocal(empresaId));
+  const [activeTmrTimers, setActiveTmrTimers] = useState<ActiveTmrTimerState[]>(() => loadAllActiveTmrTimersForCompany(empresaId));
+  const [tmrNowMs, setTmrNowMs] = useState<number>(() => Date.now());
   const [pernoiteFilter, setPernoiteFilter] = useState<'Todos' | 'D1' | 'D2' | 'D3' | 'D4'>('Todos');
   const [selectedBulkOperator, setSelectedBulkOperator] = useState<string>('');
 
@@ -786,21 +800,50 @@ export default function ConferentePanel({ user, empresa, initialTab, theme = 'da
       setEfcVehicles(list);
     });
 
+    const unsubTmrDemands = subscribeTmrDemands(empresaId, (list) => {
+      setTmrDemands(list);
+    });
+
+    const unsubTmrSessions = subscribeTmrProductionSessions(empresaId, (list) => {
+      setTmrSessions(list);
+    });
+
     const handleTmrUpdate = () => {
       setTmrDemands(getStoredTmrDemands(empresaId));
+      setTmrSessions(loadTmrProductionSessionsLocal(empresaId));
+      setActiveTmrTimers(loadAllActiveTmrTimersForCompany(empresaId));
     };
 
     window.addEventListener('tmr_demands_updated', handleTmrUpdate);
+    window.addEventListener('tmr_history_imported', handleTmrUpdate);
+    window.addEventListener(TMR_PRODUCTION_UPDATED_EVENT, handleTmrUpdate);
     window.addEventListener('storage', handleTmrUpdate);
     window.addEventListener('local_data_changed', handleTmrUpdate);
 
     return () => {
       unsubEfc();
+      unsubTmrDemands();
+      unsubTmrSessions();
       window.removeEventListener('tmr_demands_updated', handleTmrUpdate);
+      window.removeEventListener('tmr_history_imported', handleTmrUpdate);
+      window.removeEventListener(TMR_PRODUCTION_UPDATED_EVENT, handleTmrUpdate);
       window.removeEventListener('storage', handleTmrUpdate);
       window.removeEventListener('local_data_changed', handleTmrUpdate);
     };
   }, [empresaId]);
+
+  useEffect(() => {
+    if (activeTmrTimers.length === 0) return;
+    setTmrNowMs(Date.now());
+    const t = setInterval(() => setTmrNowMs(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [activeTmrTimers.length]);
+
+  const todayTmrCarretasSummary = useMemo(() => {
+    const todayISO = getLocalDateISO(new Date());
+    const todaySessions = tmrSessions.filter(s => s.dataISO === todayISO);
+    return summarizeTmrByCarreta(todaySessions, activeTmrTimers, FIXED_TMR_CARRETA_PLATES, TMR_CARRETA_META_MINUTES);
+  }, [tmrSessions, activeTmrTimers]);
 
   // Handle CSV Import
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1757,6 +1800,85 @@ export default function ConferentePanel({ user, empresa, initialTab, theme = 'da
             </div>
           </div>
 
+          {/* Status Unificado das 4 Carretas TMR Hoje (Descarregamento + Carregamento via Wi-Fi sem depender do Firebase) */}
+          <div className="g-card p-5 flex flex-col gap-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#222d3a] pb-2.5">
+              <h4 className="font-sans font-bold text-xs uppercase tracking-wider text-sky-400 flex items-center gap-2">
+                <Truck className="w-4 h-4 text-sky-400" />
+                Descarregamento &amp; Carregamento TMR Hoje (Tempo Real Unificado)
+              </h4>
+              <span className="text-[10px] text-slate-400 font-mono">
+                {FIXED_TMR_CARRETA_PLATES.join(' · ')}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+              {todayTmrCarretasSummary.map(item => (
+                <div
+                  key={`conf_carreta_${item.carreta}`}
+                  className={`p-3.5 rounded-xl border flex flex-col gap-2 ${
+                    item.activeProcess
+                      ? 'bg-sky-950/20 border-sky-500/45'
+                      : item.hasBothProcesses
+                      ? item.tmrWithinMeta
+                        ? 'bg-[#0d1218] border-emerald-500/35'
+                        : 'bg-[#0d1218] border-rose-500/40'
+                      : 'bg-[#0d1218] border-[#1f2937]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono font-black text-sm text-white tracking-wider">{item.carreta}</span>
+                    {item.activeProcess ? (
+                      <span className="text-[10px] font-bold uppercase text-sky-300">
+                        {item.activeProcess.tipoProcesso === 'Descarregamento' ? 'Descarregando' : 'Carregando'}
+                      </span>
+                    ) : item.hasBothProcesses ? (
+                      <span className={`text-[10px] font-bold uppercase ${item.tmrWithinMeta ? 'text-emerald-400' : 'text-rose-400'}`}>
+                        {item.tmrWithinMeta ? '✓ Na Meta' : '⚠ Acima'}
+                      </span>
+                    ) : item.descarregamentoCount > 0 ? (
+                      <span className="text-[10px] font-bold uppercase text-amber-300">Descarregada</span>
+                    ) : item.carregamentoCount > 0 ? (
+                      <span className="text-[10px] font-bold uppercase text-amber-300">Carregada</span>
+                    ) : (
+                      <span className="text-[10px] font-semibold uppercase text-slate-500">Aguardando</span>
+                    )}
+                  </div>
+
+                  {item.activeProcess && (
+                    <div className="text-[11px] text-sky-300 flex items-center justify-between gap-2 bg-sky-500/10 px-2.5 py-1.5 rounded-lg border border-sky-500/25">
+                      <span className="truncate">{item.activeProcess.operador}</span>
+                      <span className="font-mono font-black tabular-nums">
+                        {formatSecondsToClock(getCurrentTmrElapsedSeconds(item.activeProcess, tmrNowMs))}
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-3 gap-1 text-center font-mono text-[10px] pt-1 border-t border-[#1f2937]">
+                    <div>
+                      <span className="text-[9px] font-sans text-slate-400 block">Desc ({item.descarregamentoCount}x)</span>
+                      <span className="font-bold text-sky-400">
+                        {item.descarregamentoCount > 0 ? item.descarregamentoAvgFormattedHHMM : '--:--'}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-[9px] font-sans text-slate-400 block">Carg ({item.carregamentoCount}x)</span>
+                      <span className="font-bold text-amber-400">
+                        {item.carregamentoCount > 0 ? item.carregamentoAvgFormattedHHMM : '--:--'}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-[9px] font-sans text-slate-300 block">TMR</span>
+                      <span className={`font-black ${item.totalProcessosCount > 0 ? (item.tmrWithinMeta ? 'text-emerald-400' : 'text-rose-400') : 'text-slate-500'}`}>
+                        {item.totalProcessosCount > 0 ? item.tmrCicloFormattedHHMM : '--:--'}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
           {/* Despachar Nova Demanda TMR */}
           <div className="g-card p-6 flex flex-col gap-5">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#222d3a] pb-3">
@@ -1815,9 +1937,9 @@ export default function ConferentePanel({ user, empresa, initialTab, theme = 'da
                       onChange={e => setTmrPlacaCasa(e.target.value)}
                       className="g-input font-mono font-bold text-amber-400 bg-[#151b23] border-[#222d3a]"
                     >
-                      <option value="RLT5J54">RLT5J54 (Carreta Própria)</option>
-                      <option value="RLT5J44">RLT5J44 (Carreta Própria)</option>
-                      <option value="RLU5F39">RLU5F39 (Carreta Própria)</option>
+                      {FIXED_TMR_CARRETA_PLATES.map(plate => (
+                        <option key={plate} value={plate}>{plate} (Carreta Própria)</option>
+                      ))}
                     </select>
                   </div>
                 ) : (

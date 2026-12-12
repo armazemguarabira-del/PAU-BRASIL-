@@ -1,5 +1,9 @@
 import { EfcEfdVehiclesRepository } from '../db/repositories';
-import { pushWifiChannelUpsert, isApplyingWifiRemote } from './realtimeWifiClient';
+import {
+  pushWifiChannelUpsert,
+  isApplyingWifiRemote,
+  syncWifiChannelBidirectional
+} from './realtimeWifiClient';
 
 export interface EfcEfdVehicle {
   id: string;
@@ -142,7 +146,14 @@ export function subscribeToEfcVehicles(companyId: string = 'demo', callback: (ve
   window.addEventListener('storage', handleLocal);
   window.addEventListener('local_data_changed', handleLocal);
 
-  // 3. Repository subscribeDoc real-time listener
+  // 2b. Sincronização imediata via servidor Wi-Fi (sem depender do Firestore)
+  syncWifiChannelBidirectional('efc_vehicles', companyId, getStoredEfcVehicles(companyId))
+    .then(() => {
+      callback(getStoredEfcVehicles(companyId));
+    })
+    .catch(() => {});
+
+  // 3. Repository subscribeDoc real-time listener (quando disponível)
   let unsubFirestore: (() => void) | null = null;
   try {
     unsubFirestore = EfcEfdVehiclesRepository.subscribeDoc(companyId, (data: any) => {

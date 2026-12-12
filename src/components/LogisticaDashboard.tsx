@@ -1,8 +1,9 @@
 import { ManualInstrucaoCard } from './ManualInstrucaoCard';
 import { IndicatorMetaHeader } from './IndicatorMetaHeader';
-import { getStoredEfcVehicles, calculateEfcMetrics, calculateEfdMetrics } from '../utils/efcEfdManager';
-import { getStoredTmrDemands } from '../utils/tmrManager';
+import { getStoredEfcVehicles, subscribeToEfcVehicles, calculateEfcMetrics, calculateEfdMetrics } from '../utils/efcEfdManager';
+import { fetchTmrDemandsSynced, getStoredTmrDemands } from '../utils/tmrManager';
 import { convertEfcVehiclesToArmazemRows } from '../services/retroactiveEfcEfdSyncService';
+import { UnifiedRecordsModal } from './UnifiedRecordsModal';
 import { firestoreDb } from '../database/firestoreDatabase';
 import React, { useState, useEffect, useMemo } from 'react';
 import { 
@@ -50,7 +51,8 @@ import {
   ChevronLeft,
   ChevronRight,
   Trophy,
-  ClipboardCheck
+  ClipboardCheck,
+  Database
 } from 'lucide-react';
 import { ChartTooltipExplainer } from './ChartTooltipExplainer';
 import { Usuario, Empresa, ArmazemRow, TmrDemand } from '../types';
@@ -176,6 +178,7 @@ export default function LogisticaDashboard({ user, empresa, onBack, theme = 'dar
     return getStoredTmrDemands(companyId);
   });
   const [activeSubTab, setActiveSubTab] = useState<'faturamento' | 'boarda3' | 'detalhes' | 'pernoite'>('faturamento');
+  const [showUnifiedModal, setShowUnifiedModal] = useState(false);
   const [selectedDrilldownMetric, setSelectedDrilldownMetric] = useState<string | null>(null);
   const [viewUnit, setViewUnit] = useState<'pal' | 'he'>('pal');
   const [heatmapMetric, setHeatmapMetric] = useState<'avgDuration' | 'totalPaletes' | 'count' | 'productivity'>('avgDuration');
@@ -243,12 +246,20 @@ export default function LogisticaDashboard({ user, empresa, onBack, theme = 'dar
 
     loadArmazemData();
 
+    const unsubEfc = subscribeToEfcVehicles(companyId, () => {
+      loadArmazemData();
+    });
+    fetchTmrDemandsSynced(companyId).then(demands => {
+      setActualTmrDemands(demands);
+    });
+
     window.addEventListener('efc_vehicles_updated', loadArmazemData);
     window.addEventListener('tmr_demands_updated', loadArmazemData);
     window.addEventListener('local_data_changed', loadArmazemData);
     window.addEventListener('storage', loadArmazemData);
 
     return () => {
+      unsubEfc();
       window.removeEventListener('efc_vehicles_updated', loadArmazemData);
       window.removeEventListener('tmr_demands_updated', loadArmazemData);
       window.removeEventListener('local_data_changed', loadArmazemData);
@@ -2344,6 +2355,13 @@ export default function LogisticaDashboard({ user, empresa, onBack, theme = 'dar
             >
               📋 Padrão Operacional (POP EFC/EFD)
             </button>
+            <button
+              type="button"
+              onClick={() => setShowUnifiedModal(true)}
+              className="px-3.5 py-1.5 rounded-lg font-sans font-black text-[10px] uppercase tracking-wider transition-all bg-amber-500 hover:bg-amber-400 text-slate-950 cursor-pointer flex items-center gap-1.5 shadow-sm whitespace-nowrap shrink-0"
+            >
+              <Database className="w-3.5 h-3.5" /> Consultar Registros
+            </button>
             {/* ATALHOS DTO EFC E EFD */}
             <button 
               onClick={() => {
@@ -4172,6 +4190,13 @@ export default function LogisticaDashboard({ user, empresa, onBack, theme = 'dar
         isOpen={isPopModalOpen}
         onClose={() => setIsPopModalOpen(false)}
         user={user}
+      />
+
+      <UnifiedRecordsModal
+        isOpen={showUnifiedModal}
+        onClose={() => setShowUnifiedModal(false)}
+        empresaId={companyId}
+        initialTab="efc"
       />
 
       {/* FOOTER BAR STYLED EXACTLY LIKE PHOTO */}
