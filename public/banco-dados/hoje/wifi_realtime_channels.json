@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "updatedAt": "2026-12-12T02:49:22.192Z",
+  "empresas": {
+    "demo": {
+      "tmr_demands": {
+        "itemsById": {},
+        "tombstones": {
+          "tmr_wifi_test_1797043762189": 1797043762192
+        }
+      },
+      "tmr_production": {
+        "itemsById": {},
+        "tombstones": {}
+      },
+      "fefo_demands": {
+        "itemsById": {},
+        "tombstones": {}
+      },
+      "shelf_items": {
+        "itemsById": {},
+        "tombstones": {}
+      },
+      "quebras": {
+        "itemsById": {},
+        "tombstones": {}
+      },
+      "efc_vehicles": {
+        "itemsById": {},
+        "tombstones": {}
+      },
+      "validades": {
+        "itemsById": {},
+        "tombstones": {}
+      }
+    }
+  }
+}

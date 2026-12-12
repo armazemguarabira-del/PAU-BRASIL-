@@ -195,21 +195,29 @@ export interface EntityPartitionIndex {
 }
 
 /**
- * Função utilitária genérica para ler JSON de forma segura com cache-busting opcional
+ * Função utilitária genérica para ler JSON de forma segura com cache-busting opcional e retry resiliente
  */
 async function fetchPublicJson<T>(url: string, bypassCache = false): Promise<T | null> {
-  try {
-    const finalUrl = bypassCache ? `${url}?_t=${Date.now()}` : url;
-    const res = await fetch(finalUrl);
-    if (!res.ok) {
-      console.warn(`[PublicReader] Falha ao carregar ${url}: status ${res.status}`);
-      return null;
+  const urlsToTry = url.startsWith('/') ? [url, `.${url}`] : [url];
+  for (let attempt = 0; attempt < 2; attempt++) {
+    for (const candidate of urlsToTry) {
+      try {
+        const finalUrl = bypassCache ? `${candidate}?_t=${Date.now()}` : candidate;
+        const res = await fetch(finalUrl, { cache: bypassCache ? 'no-store' : 'default' });
+        if (!res.ok) {
+          continue;
+        }
+        return (await res.json()) as T;
+      } catch {
+        // Retry cleanly on transient dev-server reload / network abort
+      }
     }
-    return (await res.json()) as T;
-  } catch (err) {
-    console.error(`[PublicReader] Erro na leitura de ${url}:`, err);
-    return null;
+    if (attempt === 0) {
+      await new Promise(resolve => setTimeout(resolve, 150));
+    }
   }
+  console.warn(`[PublicReader] Recurso estático indisponível no momento (${url}); utilizando fallback em memória/Firestore.`);
+  return null;
 }
 
 // MÉTODOS DE LEITURA DO DIRETÓRIO HOJE (/public/banco-dados/hoje/)

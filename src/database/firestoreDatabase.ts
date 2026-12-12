@@ -30,6 +30,7 @@ import { QueryOptions, QueryFilter, PaginatedResult } from './databaseTypes';
 
 function sanitizeForFirestore(obj: any): any {
   if (obj === null || obj === undefined) return null;
+  if (typeof obj === 'number') return Number.isFinite(obj) ? obj : 0;
   if (typeof obj !== 'object') return obj;
   if (Array.isArray(obj)) return obj.map(sanitizeForFirestore);
   const clean: Record<string, any> = {};
@@ -174,10 +175,12 @@ export class FirestoreDatabase {
   public async create<T>(collectionName: string, data: any, empresaId = 'demo', customDocId?: string): Promise<T> {
     const colRef = collection(db, 'empresas', empresaId, collectionName);
     const sanitizedData = sanitizeForFirestore(data) || {};
+    const nowIso = new Date().toISOString();
     const payload = {
       ...sanitizedData,
       empresaId,
-      _criadoEm: new Date().toISOString(),
+      _criadoEm: sanitizedData._criadoEm || nowIso,
+      _atualizadoEm: sanitizedData._atualizadoEm || nowIso,
       _serverTimestamp: serverTimestamp()
     };
 

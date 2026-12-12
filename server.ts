@@ -15,6 +15,25 @@ import {
   materializarIndicadoresDashboard,
   getIndicadoresMaterializados
 } from './src/server/bancoDadosSyncService';
+import {
+  initRrTasksStore,
+  getRrTasks,
+  upsertRrTasks,
+  updateRrTaskById,
+  deleteRrTaskById,
+  addRrSseClient
+} from './src/server/rrTasksStore';
+import {
+  initRealtimeWifiStore,
+  isValidWifiChannel,
+  getAllWifiChannelsSnapshot,
+  getWifiChannelItems,
+  upsertWifiChannelItems,
+  deleteWifiChannelItem,
+  importWifiSnapshot,
+  addWifiSseClient,
+  getLocalWifiNetworkInfo
+} from './src/server/realtimeWifiStore';
 
 dotenv.config();
 
@@ -785,6 +804,201 @@ app.delete('/api/repack/:id', async (req, res) => {
   res.json({ success: true });
 });
 
+// 15.3. CANAL COMPARTILHADO DE RESSUPRIMENTO R&R (HTTP + SSE REALTIME, IMUNE À COTA DIÁRIA DO FIRESTORE)
+app.get('/api/rr/tasks', async (req, res) => {
+  try {
+    const empresaId = typeof req.query.empresaId === 'string' ? req.query.empresaId : 'demo';
+    const data = await getRrTasks(empresaId);
+    res.json({ success: true, ...data, timestamp: new Date().toISOString() });
+  } catch (err: any) {
+    console.error('[RR API] Erro ao listar tarefas R&R:', err);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.get('/api/rr/tasks/stream', async (req, res) => {
+  const empresaId = typeof req.query.empresaId === 'string' ? req.query.empresaId : 'demo';
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders?.();
+
+  const unsubscribe = addRrSseClient(empresaId, res);
+
+  try {
+    const initial = await getRrTasks(empresaId);
+    res.write(`event: rr_update\ndata: ${JSON.stringify({ type: 'snapshot', ...initial, timestamp: new Date().toISOString() })}\n\n`);
+  } catch (_) {}
+
+  const heartbeat = setInterval(() => {
+    try {
+      res.write(`: heartbeat ${Date.now()}\n\n`);
+    } catch (_) {
+      clearInterval(heartbeat);
+      unsubscribe();
+    }
+  }, 25000);
+
+  req.on('close', () => {
+    clearInterval(heartbeat);
+    unsubscribe();
+  });
+});
+
+app.post('/api/rr/tasks', async (req, res) => {
+  try {
+    const { task, tasks, empresaId } = req.body || {};
+    const list = Array.isArray(tasks) ? tasks : (task ? [task] : []);
+    if (list.length === 0) {
+      return res.status(400).json({ success: false, error: 'Nenhuma tarefa informada para R&R.' });
+    }
+    const result = await upsertRrTasks(list, empresaId);
+    res.json({ success: true, ...result, timestamp: new Date().toISOString() });
+  } catch (err: any) {
+    console.error('[RR API] Erro ao salvar tarefa R&R:', err);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.patch('/api/rr/tasks/:docId', async (req, res) => {
+  try {
+    const { docId } = req.params;
+    const { partial, task, empresaId } = req.body || {};
+    const result = await updateRrTaskById(docId, partial || {}, empresaId, task);
+    res.json({ success: true, ...result, timestamp: new Date().toISOString() });
+  } catch (err: any) {
+    console.error('[RR API] Erro ao atualizar tarefa R&R:', err);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.delete('/api/rr/tasks/:docId', async (req, res) => {
+  try {
+    const { docId } = req.params;
+    const empresaId = typeof req.query.empresaId === 'string' ? req.query.empresaId : (req.body?.empresaId || 'demo');
+    const numericId = typeof req.query.numericId === 'string' ? req.query.numericId : req.body?.numericId;
+    const result = await deleteRrTaskById(docId, empresaId, numericId);
+    res.json({ success: true, ...result, timestamp: new Date().toISOString() });
+  } catch (err: any) {
+    console.error('[RR API] Erro ao excluir tarefa R&R:', err);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 15.4. CANAL UNIFICADO WI-FI / SERVIDOR EM TEMPO REAL (TMR, FEFO, SHELF, QUEBRAS, EFC, VALIDADES)
+app.get('/api/wifi/network-info', (_req, res) => {
+  try {
+    res.json({ success: true, ...getLocalWifiNetworkInfo(PORT) });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.get('/api/wifi/channels/stream', async (req, res) => {
+  const empresaId = typeof req.query.empresaId === 'string' ? req.query.empresaId : 'demo';
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders?.();
+
+  const unsubscribe = addWifiSseClient(empresaId, res);
+
+  try {
+    const snapshot = await getAllWifiChannelsSnapshot(empresaId);
+    res.write(`event: wifi_sync\ndata: ${JSON.stringify({ type: 'snapshot', ...snapshot, timestamp: new Date().toISOString() })}\n\n`);
+  } catch (_) {}
+
+  const heartbeat = setInterval(() => {
+    try {
+      res.write(`: heartbeat ${Date.now()}\n\n`);
+    } catch (_) {
+      clearInterval(heartbeat);
+      unsubscribe();
+    }
+  }, 25000);
+
+  req.on('close', () => {
+    clearInterval(heartbeat);
+    unsubscribe();
+  });
+});
+
+app.get('/api/wifi/channels/:channel', async (req, res) => {
+  try {
+    const { channel } = req.params;
+    if (!isValidWifiChannel(channel)) {
+      return res.status(400).json({ success: false, error: `Canal inválido: ${channel}` });
+    }
+    const empresaId = typeof req.query.empresaId === 'string' ? req.query.empresaId : 'demo';
+    const result = await getWifiChannelItems(channel, empresaId);
+    res.json({ success: true, channel, ...result, timestamp: new Date().toISOString() });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/wifi/channels/:channel/upsert', async (req, res) => {
+  try {
+    const { channel } = req.params;
+    if (!isValidWifiChannel(channel)) {
+      return res.status(400).json({ success: false, error: `Canal inválido: ${channel}` });
+    }
+    const { items, item, empresaId } = req.body || {};
+    const list = Array.isArray(items) ? items : (item ? [item] : []);
+    const result = await upsertWifiChannelItems(channel, list, empresaId);
+    res.json({ success: true, channel, ...result, timestamp: new Date().toISOString() });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/wifi/channels/:channel/delete', async (req, res) => {
+  try {
+    const { channel } = req.params;
+    if (!isValidWifiChannel(channel)) {
+      return res.status(400).json({ success: false, error: `Canal inválido: ${channel}` });
+    }
+    const { id, empresaId } = req.body || {};
+    const result = await deleteWifiChannelItem(channel, String(id || ''), empresaId);
+    res.json({ success: true, channel, ...result, timestamp: new Date().toISOString() });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.get('/api/wifi/snapshot/export', async (req, res) => {
+  try {
+    const empresaId = typeof req.query.empresaId === 'string' ? req.query.empresaId : 'demo';
+    const snapshot = await getAllWifiChannelsSnapshot(empresaId);
+    res.json({
+      success: true,
+      exportedAt: new Date().toISOString(),
+      ...snapshot
+    });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/wifi/snapshot/import', async (req, res) => {
+  try {
+    const { empresaId, channels } = req.body || {};
+    if (!channels || typeof channels !== 'object') {
+      return res.status(400).json({ success: false, error: 'Payload de canais inválido.' });
+    }
+    const flat: Record<string, any[]> = {};
+    for (const [k, val] of Object.entries(channels as Record<string, any>)) {
+      flat[k] = Array.isArray(val) ? val : (Array.isArray(val?.items) ? val.items : []);
+    }
+    const result = await importWifiSnapshot(empresaId, flat);
+    res.json({ success: true, ...result, timestamp: new Date().toISOString() });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
 // 16. EXECUTAR FECHAMENTO DIÁRIO (hoje/ -> historico/YYYY/MM/DD/ -> novo hoje/)
 app.post('/api/sync/fechamento-diario', async (req, res) => {
   try {
@@ -845,6 +1059,8 @@ app.post('/api/dashboard/materializar', async (req, res) => {
 
 // Initialize directories on boot
 ensureBancoDadosDirs().catch(err => console.error('Erro ao inicializar diretórios do banco-dados:', err));
+initRrTasksStore().catch(err => console.error('Erro ao inicializar R&R tasks store:', err));
+initRealtimeWifiStore().catch(err => console.error('Erro ao inicializar Wi-Fi realtime store:', err));
 
 // Configure Vite middleware as SPA router or serve static contents in production
 async function startServer() {
@@ -863,7 +1079,9 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`[Armazém Fácil Workspace] Server listening on port ${PORT}`);
+    const info = getLocalWifiNetworkInfo(PORT);
+    const urls = info.lanAddresses.map(a => a.url).join(' | ');
+    console.log(`[Armazém Fácil Workspace] Server listening on port ${PORT}${urls ? ` | Wi-Fi LAN: ${urls}` : ''}`);
   });
 }
 

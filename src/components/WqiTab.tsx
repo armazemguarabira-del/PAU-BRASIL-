@@ -162,10 +162,30 @@ export function resolveCollaboratorAndFunction(q: Partial<QuebraRow>): Collabora
   };
 }
 
-// Motives that NEVER count as WQI (shortages, inventory discrepancies, theft, expiration, quality deviations)
+// Motives and sectors that NEVER count as WQI (DQI, Entrega/Rota, Puxada/Transf, shortages, inventory discrepancies, theft, expiration, quality deviations)
 export const isWqiExclusion = (q: Partial<QuebraRow>): boolean => {
   const cod = String(q.codQuebra || '').trim();
   const motivoUpper = (q.motivo || '').toUpperCase();
+  const areaUpper = (q.area || '').trim().toUpperCase();
+
+  // WQI (Warehouse Quality Index) never includes DQI or Entrega/Rota/Mercado sectors
+  if (
+    areaUpper === 'ENTREGA' ||
+    areaUpper.includes('ENTREGA') ||
+    areaUpper.includes('ROTA') ||
+    areaUpper === 'MERCADO' ||
+    areaUpper.includes('MERCADO')
+  ) {
+    return true;
+  }
+
+  // Codes for Entrega (542 - 560, including 557 DQI / Quebra na Entrega) never enter WQI
+  if ([
+    '542', '543', '544', '545', '546', '547', '548', '549', '550',
+    '551', '552', '553', '554', '555', '556', '557', '558', '559', '560'
+  ].includes(cod)) {
+    return true;
+  }
 
   // Codes for shortage / inventory discrepancy / theft / expiration / quality
   if (['524', '546', '564', '576'].includes(cod)) return true; // FALTA NO PALETE
@@ -178,8 +198,9 @@ export const isWqiExclusion = (q: Partial<QuebraRow>): boolean => {
   if (['532', '553', '572', '584'].includes(cod)) return true; // MAL CHEIO
   if (['529', '569', '581'].includes(cod)) return true; // TROCA
 
-  // String keywords to exclude (e.g. FALTA NO PALETE never enters WQI)
+  // String keywords to exclude (e.g. DQI, FALTA NO PALETE never enter WQI)
   if (
+    motivoUpper.includes('DQI') ||
     motivoUpper.includes('FALTA NO PALETE') ||
     motivoUpper.includes('FALTA NO PALLET') ||
     motivoUpper.includes('FALTA DE PRODUTO') ||
@@ -205,17 +226,59 @@ export const isWqiExclusion = (q: Partial<QuebraRow>): boolean => {
   return false;
 };
 
+// Strict Warehouse (ARMAZÉM) sector check for WQI
+export const isArmazemWqiSector = (q: Partial<QuebraRow>): boolean => {
+  const areaUpper = (q.area || '').trim().toUpperCase();
+  const cod = String(q.codQuebra || '').trim();
+  const motivoUpper = (q.motivo || '').trim().toUpperCase();
+
+  if (
+    areaUpper === 'ENTREGA' ||
+    areaUpper.includes('ENTREGA') ||
+    areaUpper.includes('ROTA') ||
+    areaUpper === 'MERCADO' ||
+    areaUpper.includes('MERCADO') ||
+    areaUpper === 'PUXADA' ||
+    areaUpper.includes('PUXADA') ||
+    areaUpper.includes('TRANSF')
+  ) {
+    return false;
+  }
+
+  // Entrega (542-560) and Puxada (561-589) DPO codes are outside the Warehouse sector
+  const codNum = Number(cod);
+  if (cod !== '' && !Number.isNaN(codNum) && codNum >= 542 && codNum <= 589) {
+    return false;
+  }
+
+  if (motivoUpper.includes('DQI')) {
+    return false;
+  }
+
+  return (
+    areaUpper === 'ARMAZEM' ||
+    areaUpper === 'ARMAZÉM' ||
+    areaUpper === '' ||
+    areaUpper === 'DEPÓSITO' ||
+    areaUpper === 'DEPOSITO' ||
+    areaUpper === 'PICKING' ||
+    areaUpper.includes('ARMAZ')
+  );
+};
+
 // Helper to classify Quebra por Movimentação no Armazém (Strict DPO WQI Warehouse Movement)
 export const isQuebraMovimentacaoArmazem = (q: QuebraRow): boolean => {
-  // 1. Strict exclusions (e.g. Falta no Palete, Vencido, Inventário)
+  // 1. Strict exclusions (DQI, Entrega, Falta no Palete, Vencido, Inventário)
   if (isWqiExclusion(q)) return false;
+
+  // 2. Strictly enforce Warehouse (ARMAZÉM) sector — never count Entrega or Puxada in WQI
+  if (!isArmazemWqiSector(q)) return false;
 
   const cod = String(q.codQuebra || '').trim();
   const motivoUpper = (q.motivo || '').toUpperCase();
-  const areaUpper = (q.area || '').toUpperCase();
 
-  // DPO specific codes for warehouse movement breakages (539 = Quebra com Movimentação, 557 = Entrega, 589 = Puxada, 537 = Quebra Picking, 525 = Quebrada, 521 = Acidente, 535 = Mal Chapeada)
-  if (['539', '537', '525', '521', '535', '557', '589'].includes(cod)) return true;
+  // DPO specific codes exclusively for warehouse movement breakages (539 = Quebra com Movimentação, 537 = Quebra Picking, 525 = Quebrada, 521 = Acidente, 535 = Mal Chapeada)
+  if (['539', '537', '525', '521', '535'].includes(cod)) return true;
 
   // Motive strings containing warehouse movement keywords
   if (
@@ -232,13 +295,9 @@ export const isQuebraMovimentacaoArmazem = (q: QuebraRow): boolean => {
     return true;
   }
 
-  const isArmazemArea = areaUpper === 'ARMAZEM' || areaUpper === 'ARMAZÉM' || areaUpper === '' || areaUpper === 'DEPÓSITO' || areaUpper === 'DEPOSITO' || areaUpper === 'PICKING' || areaUpper === 'PUXADA';
-
-  // If area is Armazém or Puxada and has general breakage classification
-  if (isArmazemArea) {
-    if (motivoUpper.includes('QUEBRADA') || motivoUpper.includes('QUEBRA') || motivoUpper.includes('AVARIA')) {
-      return true;
-    }
+  // General breakage classification inside the Armazém sector
+  if (motivoUpper.includes('QUEBRADA') || motivoUpper.includes('QUEBRA') || motivoUpper.includes('AVARIA')) {
+    return true;
   }
 
   return false;
@@ -437,15 +496,16 @@ export function getValorPorUnidade(q: Partial<QuebraRow>, viewUnit: 'rs' | 'hl' 
   return getItemValorReal(q);
 }
 
-// Helper to classify Quebra por Movimentação (General movement across all areas, excluding shortages)
+// Helper to classify Quebra por Movimentação no Armazém (WQI excludes DQI, Entrega and shortages)
 export const isQuebraMovimentacao = (q: QuebraRow): boolean => {
   if (isWqiExclusion(q)) return false;
+  if (!isArmazemWqiSector(q)) return false;
 
   const cod = String(q.codQuebra || '').trim();
   const motivoUpper = (q.motivo || '').toUpperCase();
 
-  // DPO specific codes for movement breakages (539 = Armazém, 557 = Entrega, 589 = Puxada, 537 = Picking)
-  if (['539', '557', '589', '537', '525'].includes(cod)) return true;
+  // DPO specific codes for Warehouse movement breakages
+  if (['539', '537', '525', '521', '535'].includes(cod)) return true;
 
   // Motive strings containing movement / handling keywords
   if (
@@ -490,9 +550,9 @@ export default function WqiTab({
   const isDark = theme === 'dark';
   const [data, setData] = useState<QuebraRow[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
-  const [filterArea, setFilterArea] = useState<string>(initialFilterArea || 'TODAS');
+  const [filterArea, setFilterArea] = useState<string>('ARMAZEM');
   const [filterEmbalagem, setFilterEmbalagem] = useState<string>(initialFilterEmbalagem || 'TODAS');
-  const [filterTipoQuebra, setFilterTipoQuebra] = useState<string>('MOVIMENTACAO_TODAS');
+  const [filterTipoQuebra, setFilterTipoQuebra] = useState<string>('MOVIMENTACAO_ARMAZEM');
   const [filterMotivo, setFilterMotivo] = useState<string>(initialFilterMotivo || 'TODOS');
   const [filterFuncao, setFilterFuncao] = useState<string>('TODAS');
   const [filterColaborador, setFilterColaborador] = useState<string>(initialFilterColaborador || 'TODOS');
@@ -502,7 +562,10 @@ export default function WqiTab({
   }, [initialFilterMotivo]);
 
   useEffect(() => {
-    if (initialFilterArea !== undefined) setFilterArea(initialFilterArea);
+    // WQI is strictly scoped to the Warehouse (ARMAZEM) sector
+    if (initialFilterArea === 'ARMAZEM') {
+      setFilterArea('ARMAZEM');
+    }
   }, [initialFilterArea]);
 
   useEffect(() => {
@@ -649,6 +712,7 @@ export default function WqiTab({
   const availableWqiMotivos = useMemo(() => {
     const map = new Map<string, string>();
     data.forEach(q => {
+      if (!isArmazemWqiSector(q) || isWqiExclusion(q)) return;
       const cod = String(q.codQuebra || '').trim();
       const mot = (q.motivo || '').trim();
       if (cod && mot) {
@@ -661,10 +725,9 @@ export default function WqiTab({
     });
 
     if (!map.has('539')) map.set('539', '[539] Quebra com Movimentação');
-    if (!map.has('540')) map.set('540', '[540] Avaria Física / Manuseio');
-    if (!map.has('541')) map.set('541', '[541] Choque de Palete');
-    if (!map.has('557')) map.set('557', '[557] Quebra na Entrega / Rota');
-    if (!map.has('589')) map.set('589', '[589] Quebra em Transferência');
+    if (!map.has('537')) map.set('537', '[537] Quebra Picking');
+    if (!map.has('525')) map.set('525', '[525] Quebrada');
+    if (!map.has('521')) map.set('521', '[521] Acidente de Trabalho');
 
     return Array.from(map.entries())
       .map(([value, label]) => ({ value, label }))
@@ -694,6 +757,7 @@ export default function WqiTab({
     }
 
     data.forEach(q => {
+      if (!isArmazemWqiSector(q) || isWqiExclusion(q)) return;
       const info = resolveCollaboratorAndFunction(q);
       if (info.nome && info.nome !== 'NÃO INFORMADO') {
         map.set(info.nome, { nome: info.nome, funcao: info.funcao });
@@ -717,9 +781,13 @@ export default function WqiTab({
     return Array.from(set).sort((a, b) => a.localeCompare(b));
   }, [availableColaboradoresList]);
 
-  // Client-side filtering by Date, Context, Area, Embalagem, Motivo, Função, Colaborador
+  // Client-side filtering by Date, Context, Area (strictly Armazém for WQI), Embalagem, Motivo, Função, Colaborador
   const filteredData = useMemo(() => {
     return data.filter(q => {
+      // WQI strictly measures Warehouse (ARMAZÉM) breakages — never DQI, Entrega or Puxada
+      if (!isArmazemWqiSector(q)) return false;
+      if (isWqiExclusion(q)) return false;
+
       const cod = String(q.codQuebra || '').trim();
       const mot = (q.motivo || '').trim().toUpperCase();
 
@@ -729,7 +797,7 @@ export default function WqiTab({
         const is539Target = filterMotivo === '539' || filterUpper.includes('539') || filterUpper.includes('MOVIMENTA');
         
         if (is539Target) {
-          const match539 = cod === '539' || cod === '557' || cod === '589' || mot.includes('MOVIMENTAÇÃO') || mot.includes('MOVIMENTACAO') || mot.includes('MOVIMENTA');
+          const match539 = cod === '539' || mot.includes('MOVIMENTAÇÃO') || mot.includes('MOVIMENTACAO') || mot.includes('MOVIMENTA');
           if (!match539) return false;
         } else {
           const match = cod === filterMotivo || mot === filterUpper || mot.includes(filterUpper) || `${cod} - ${q.motivo}`.toUpperCase().includes(filterUpper);
@@ -739,13 +807,11 @@ export default function WqiTab({
         // Only apply Tipo de Quebra when not explicitly filtering by a specific single Motivo
         if (filterTipoQuebra === 'MOVIMENTACAO_ARMAZEM') {
           if (!isQuebraMovimentacaoArmazem(q)) return false;
-        } else if (filterTipoQuebra === 'MOVIMENTACAO_TODAS') {
-          if (!isQuebraMovimentacao(q)) return false;
         }
       }
 
-      // 2. Area filter
-      if (filterArea !== 'TODAS' && q.area !== filterArea) return false;
+      // 2. Area filter (strictly Armazém in WQI)
+      if (filterArea !== 'TODAS' && filterArea !== 'ARMAZEM' && q.area !== filterArea) return false;
 
       // 3. Embalagem filter
       const embName = q.embalagem || getEmbalagemName(q.descricao);
@@ -928,7 +994,7 @@ export default function WqiTab({
     };
   });
 
-  const [area2025Filter, setArea2025Filter] = useState<'TODOS' | 'ARMAZEM' | 'ENTREGA' | 'PUXADA'>('TODOS');
+  const [area2025Filter, setArea2025Filter] = useState<'TODOS' | 'ARMAZEM' | 'ENTREGA' | 'PUXADA'>('ARMAZEM');
 
   // Save WQI matrix to localStorage and Firestore whenever updated
   useEffect(() => {
@@ -993,23 +1059,10 @@ export default function WqiTab({
     const realHlPerdidoMap2026: Record<number, number> = {};
 
     data.forEach(q => {
-      if (!isQuebraMovimentacao(q)) return;
+      if (!isQuebraMovimentacaoArmazem(q)) return;
 
-      // Filter by area based on filterArea or area2025Filter
-      const rawArea = (q.area || '').toUpperCase();
-      if (filterArea !== 'TODAS') {
-        if (q.area !== filterArea) return;
-      } else if (area2025Filter !== 'TODOS') {
-        if (area2025Filter === 'ARMAZEM' && (rawArea.includes('ENTREGA') || rawArea.includes('ROTA') || rawArea.includes('MERCADO'))) {
-          return;
-        }
-        if (area2025Filter === 'ENTREGA' && !rawArea.includes('ENTREGA') && !rawArea.includes('ROTA')) {
-          return;
-        }
-        if (area2025Filter === 'PUXADA' && !rawArea.includes('PUXADA') && !rawArea.includes('TRANSF')) {
-          return;
-        }
-      }
+      // In WQI 2026, only Warehouse (Armazém) breakages are counted
+      if (filterArea !== 'TODAS' && filterArea !== 'ARMAZEM' && q.area !== filterArea) return;
 
       let y = 0;
       let m = -1;
@@ -1383,8 +1436,7 @@ export default function WqiTab({
               }`}
             >
               <option value="MOVIMENTACAO_ARMAZEM">🎯 Movimentação no Armazém (WQI)</option>
-              <option value="MOVIMENTACAO_TODAS">🚚 Todas Movimentações (Geral)</option>
-              <option value="TODAS_QUEBRAS">📦 Todos os Tipos de Quebra</option>
+              <option value="TODAS_QUEBRAS">📦 Todas as Quebras do Armazém</option>
             </select>
           </div>
 
@@ -1428,9 +1480,9 @@ export default function WqiTab({
             </select>
           </div>
 
-          {/* Area Filter */}
-          <div className="flex flex-col gap-1 w-[130px]">
-            <span className={`text-[9px] font-black uppercase tracking-widest ${isDark ? 'text-slate-400' : 'text-gray-400'}`}>Setor / Área</span>
+          {/* Area Filter (Exclusivo Armazém para WQI) */}
+          <div className="flex flex-col gap-1 w-[150px]">
+            <span className={`text-[9px] font-black uppercase tracking-widest ${isDark ? 'text-slate-400' : 'text-gray-400'}`}>Setor / Área (WQI)</span>
             <select 
               value={filterArea} 
               onChange={e => setFilterArea(e.target.value)} 
@@ -1440,10 +1492,7 @@ export default function WqiTab({
                   : 'bg-white border border-gray-200 text-[#032b5e] hover:border-blue-400 focus:border-[#032b5e]'
               }`}
             >
-              <option value="TODAS">Todas as Áreas</option>
-              <option value="ARMAZEM">Armazém</option>
-              <option value="ENTREGA">Entrega / Rota</option>
-              <option value="PUXADA">Puxada / Transf</option>
+              <option value="ARMAZEM">🏭 Armazém (Exclusivo WQI)</option>
             </select>
           </div>
 

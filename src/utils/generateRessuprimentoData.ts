@@ -1167,47 +1167,6 @@ export function seedRessuprimentoReabastecimentoData(companyId: string = 'demo',
     // Save YTD Snapshots
     localStorage.setItem(ytdKey, JSON.stringify(generatedYtd));
 
-    // Also populate TMR demands for empilhadores (Marivaldo, Ronildo, Paulo Pereira)
-    try {
-      const tmrKey = `tmr_demands_${companyId}`;
-      const existingTmr = localStorage.getItem(tmrKey);
-      if (!existingTmr || force) {
-        const tmrEntries = [];
-        let tmrId = 5000;
-        for (const snap of generatedYtd) {
-          const snapMonth = parseInt(snap.data.split('-')[1], 10);
-          let ops = ['MARIVALDO', 'RONILDO', 'PAULO PEREIRA'];
-          if (snapMonth === 2) {
-            // Fevereiro: Marivaldo de férias -> Ronildo (Intermediário) e Paulo Pereira (Noturno)
-            ops = ['RONILDO', 'RONILDO', 'PAULO PEREIRA'];
-          } else if (snapMonth === 3) {
-            // Março: Paulo Pereira de férias -> Marivaldo (Intermediário) e Ronildo (Noturno)
-            ops = ['MARIVALDO', 'MARIVALDO', 'RONILDO'];
-          }
-          for (let i = 0; i < 3; i++) {
-            tmrId++;
-            tmrEntries.push({
-              id: tmrId,
-              empresaId: companyId,
-              data: snap.data,
-              horario: `${8 + i * 4}:00`,
-              tipo: i === 0 ? 'DESCARGA' : (i === 1 ? 'RECARGA' : 'MOVIMENTACAO_INTERNA'),
-              empilhador: ops[i % ops.length],
-              equipamento: `EMP-0${i + 1}`,
-              paletes: Math.round(snap.totalPallets / 3),
-              tempoGastoMin: Math.round(snap.tempoMedioMin * (snap.totalPallets / 3) * 0.4),
-              status: 'CONCLUIDO',
-              dentroMeta: true
-            });
-          }
-        }
-        localStorage.setItem(tmrKey, JSON.stringify(tmrEntries));
-        window.dispatchEvent(new CustomEvent('tmr_updated'));
-      }
-    } catch (e) {
-      console.warn('TMR seed error:', e);
-    }
-
     // Also dispatch synchronization events
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('tasks_updated'));

@@ -274,7 +274,7 @@ export default function FefoDashboard({
   initialTab = 'validades',
   initialSubTab
 }: FefoDashboardProps) {
-  const companyId = empresa?.id || 'demo';
+  const companyId = empresa?.id || user?.empresaId || 'demo';
   const empresaData = useEmpresaData();
   const [activeTab, setActiveTab] = useState<FefoPage>(initialTab);
 

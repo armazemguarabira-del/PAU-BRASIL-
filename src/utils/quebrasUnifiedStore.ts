@@ -1,6 +1,7 @@
 import { QuebraRow } from '../types';
 import { buildOfficialQuebrasRows } from './retroactiveQuebrasParser';
 import { getJsonTable, saveJsonTable } from './hybridJsonDatabase';
+import { pushWifiChannelUpsert, pushWifiChannelDelete } from './realtimeWifiClient';
 
 export function normalizeActorName(name?: string | null): string {
   if (!name) return '';
@@ -507,6 +508,7 @@ export function saveManualQuebraRecord(newRow: QuebraRow, companyId = 'demo'): Q
     if (k === targetKeys[0]) latestList = next;
   });
 
+  pushWifiChannelUpsert('quebras', [enrichedRow], companyId).catch(() => {});
   return latestList;
 }
 
@@ -517,24 +519,32 @@ export function updateQuebraRecordInStore(docId: string, updatedFields: Partial<
   edits[docId] = { ...(edits[docId] || {}), ...updatedFields };
   setStorageSafe(editsKey, JSON.stringify(edits));
 
+  let matchedFull: any = null;
   getManualStorageKeys(companyId).forEach(k => {
     const raw = getStorageSafe(k);
     if (!raw) return;
     try {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) {
-        const next = parsed.map((r: any) =>
-          String(r.id || r._docId || '') === docId ? { ...r, ...updatedFields } : r
-        );
+        const next = parsed.map((r: any) => {
+          if (String(r.id || r._docId || '') === docId) {
+            matchedFull = { ...r, ...updatedFields };
+            return matchedFull;
+          }
+          return r;
+        });
         setStorageSafe(k, JSON.stringify(next));
       }
     } catch (_) {}
   });
+
+  pushWifiChannelUpsert('quebras', [matchedFull || { id: docId, _docId: docId, ...updatedFields }], companyId).catch(() => {});
 }
 
 export function deleteQuebraRecordFromStore(docId: string, companyId = 'demo'): void {
   if (!docId) return;
   addDeletedQuebraId(docId, companyId);
+  pushWifiChannelDelete('quebras', docId, companyId).catch(() => {});
 
   getManualStorageKeys(companyId).forEach(k => {
     const raw = getStorageSafe(k);

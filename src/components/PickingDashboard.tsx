@@ -261,20 +261,17 @@ export default function PickingDashboard({ user, empresa, onBack, theme = 'dark'
     }
 
     if (rows.length < 4500 || rows.some(t => isCleaningProduct(t.descricao))) {
-      // Auto-populate historical tasks (02/01/2026 to 28/08/2026) based on Curva ABC and user outbound spreadsheet
+      // Combine live operational R&R tasks with historical YTD baseline in memory ONLY (never clobber live tasks in localStorage)
       const generated = generateHistoricalTasksYTD(empresaId);
-      rows = generated;
-      localStorage.setItem(`tasks_${empresaId}`, JSON.stringify(generated));
-      localStorage.setItem(`tarefas_rows_${empresaId}`, JSON.stringify(generated));
-      localStorage.setItem(`hybrid_col:${empresaId}:tarefas`, JSON.stringify(generated));
-      localStorage.setItem('tasks_all', JSON.stringify(generated));
+      const liveOperational = rows.filter(t => t && !isCleaningProduct(t.descricao));
+      rows = [...liveOperational, ...generated];
     }
 
     if (rows.length > 0) {
       const deduped = deduplicateTasks(rows);
       const { activeTasks, expiredTasks } = filterExpiredOpenTasks(deduped, 5);
-      if (expiredTasks.length > 0 || deduped.length !== rows.length) {
-        purgeExpiredOpenTasks(empresaId, rows, 5);
+      if (expiredTasks.length > 0) {
+        purgeExpiredOpenTasks(empresaId, activeTasks, 5);
       }
       activeTasks.sort((a, b) => (b.criadoEm || '').localeCompare(a.criadoEm || ''));
       setActualTasks(activeTasks);

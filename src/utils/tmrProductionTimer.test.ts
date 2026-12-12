@@ -5,21 +5,28 @@ import {
   TMR_CARRETA_META_LABEL,
   TMR_CARRETA_META_MINUTES,
   TMR_CARRETA_META_SECONDS,
+  TMR_MIN_PROCESS_MINUTES,
+  TMR_MIN_PROCESS_SECONDS,
   consolidateTmrByDay,
   createIdleTmrTimerState,
   evaluateDailyTmrCarretaGoal,
+  findBelowMinimumTmrAlerts,
   finishTmrProcess,
   formatMinutesToHourMin,
+  formatShortOperatorName,
   getCurrentTmrElapsedSeconds,
   getCurrentTmrPausedSeconds,
+  isBelowMinimumTmrDuration,
+  isValidAllowedTmrSession,
   matchesOperadorFilter,
   mergeTmrSessionsDedup,
   pauseTmrProcess,
   resumeTmrProcess,
   startTmrProcess,
-  summarizeTmrByCarreta
+  summarizeTmrByCarreta,
+  summarizeTmrByOperator
 } from './tmrProductionTimer';
-import { mergeTmrDemandsDedup } from './tmrManager';
+import { isValidAllowedTmrDemand, mergeTmrDemandsDedup, parseTmrJson } from './tmrManager';
 import type { TmrDemand, TmrProductionSession } from '../types';
 
 const BASE_TIME = new Date('2026-12-01T08:00:00').getTime();
@@ -62,8 +69,8 @@ test('Carregamento start -> pause -> resume -> finish excludes pause duration cl
 });
 
 test('finish while paused excludes trailing pause duration cleanly', () => {
-  let state = createIdleTmrTimerState('emp1', 'Ronildo', 'Descarregamento', 'QFS8B22', BASE_TIME);
-  state = startTmrProcess(state, { tipoProcesso: 'Descarregamento', carreta: 'QFS8B22' }, BASE_TIME);
+  let state = createIdleTmrTimerState('emp1', 'Ronildo', 'Descarregamento', 'RLT5J44', BASE_TIME);
+  state = startTmrProcess(state, { tipoProcesso: 'Descarregamento', carreta: 'RLT5J44' }, BASE_TIME);
   state = pauseTmrProcess(state, BASE_TIME + 55 * MIN);
 
   const { session } = finishTmrProcess(state, BASE_TIME + 120 * MIN);
@@ -81,15 +88,15 @@ test('daily consolidation separates Carregamento vs Descarregamento and evaluate
 
   // Carregamento: 80 min (01:20)
   const s1Start = startTmrProcess(
-    createIdleTmrTimerState('emp1', 'Paulo', 'Carregamento', 'PLACA01', BASE_TIME),
-    { tipoProcesso: 'Carregamento', carreta: 'PLACA01' },
+    createIdleTmrTimerState('emp1', 'Paulo', 'Carregamento', 'RLT5J54', BASE_TIME),
+    { tipoProcesso: 'Carregamento', carreta: 'RLT5J54' },
     BASE_TIME
   );
   const r1 = finishTmrProcess(s1Start, BASE_TIME + 80 * MIN);
 
   // Descarregamento: 110 min (01:50)
   const t2 = BASE_TIME + 180 * MIN;
-  const s2Start = startTmrProcess(r1.nextState, { tipoProcesso: 'Descarregamento', carreta: 'PLACA02' }, t2);
+  const s2Start = startTmrProcess(r1.nextState, { tipoProcesso: 'Descarregamento', carreta: 'RLT5J44' }, t2);
   const r2 = finishTmrProcess(s2Start, t2 + 110 * MIN);
 
   const byDay = consolidateTmrByDay([r1.session!, r2.session!], { filterOperador: 'Paulo' });
@@ -165,7 +172,7 @@ test('mergeTmrSessionsDedup preserves all unique sessions without overwriting ne
     id: 'sess_2',
     operador: 'PAULO PEREIRA',
     tipoProcesso: 'Descarregamento',
-    carreta: 'QFS8B22',
+    carreta: 'RLU5F39',
     startMs: BASE_TIME + 120 * MIN,
     endMs: BASE_TIME + 210 * MIN
   };
@@ -238,7 +245,7 @@ test('carreta plate persists after finishTmrProcess and when switching to Carreg
   assert.equal(carregStart.tipoProcesso, 'Carregamento');
 });
 
-test('summarizeTmrByCarreta tracks fixed plates (RLT5J54, RLT5J44, RLU5F39), custom plates, and unloading timestamps', () => {
+test('summarizeTmrByCarreta restricts strictly to fixed plates (RLT5J54, RLT5J44, RLU5F39) and excludes non-official plates', () => {
   assert.deepEqual([...FIXED_TMR_CARRETA_PLATES], ['RLT5J54', 'RLT5J44', 'RLU5F39']);
 
   const descState = startTmrProcess(
@@ -248,12 +255,11 @@ test('summarizeTmrByCarreta tracks fixed plates (RLT5J54, RLT5J44, RLU5F39), cus
   );
   const descDone = finishTmrProcess(descState, BASE_TIME + 95 * MIN);
 
-  const customState = startTmrProcess(
-    createIdleTmrTimerState('emp1', 'Marivaldo', 'Descarregamento', 'ABC1D23', BASE_TIME),
-    { tipoProcesso: 'Descarregamento', carreta: 'abc1d23' },
-    BASE_TIME
-  );
-  const customDone = finishTmrProcess(customState, BASE_TIME + 120 * MIN);
+  const disallowedSession: TmrProductionSession = {
+    ...descDone.session!,
+    id: 'sess_disallowed_abc',
+    carreta: 'ABC1D23'
+  };
 
   const activeUnloading = startTmrProcess(
     createIdleTmrTimerState('emp1', 'Ronildo', 'Descarregamento', 'RLU5F39', BASE_TIME + 130 * MIN),
@@ -262,15 +268,15 @@ test('summarizeTmrByCarreta tracks fixed plates (RLT5J54, RLT5J44, RLU5F39), cus
   );
 
   const summary = summarizeTmrByCarreta(
-    [descDone.session!, customDone.session!],
+    [descDone.session!, disallowedSession],
     [activeUnloading],
     [...FIXED_TMR_CARRETA_PLATES]
   );
 
-  assert.equal(summary.length, 4);
+  assert.equal(summary.length, 3);
   assert.deepEqual(
     summary.map(s => s.carreta),
-    ['RLT5J54', 'RLT5J44', 'RLU5F39', 'ABC1D23']
+    ['RLT5J54', 'RLT5J44', 'RLU5F39']
   );
 
   const rlt5j54 = summary[0];
@@ -288,18 +294,17 @@ test('summarizeTmrByCarreta tracks fixed plates (RLT5J54, RLT5J44, RLU5F39), cus
   const rlu5f39 = summary[2];
   assert.equal(rlu5f39.unloadingStatus, 'em_descarregamento');
   assert.equal(rlu5f39.activeProcess?.operador, 'Ronildo');
-
-  const abc1d23 = summary[3];
-  assert.equal(abc1d23.isFixedPlate, false);
-  assert.equal(abc1d23.unloadingStatus, 'descarregada');
-  assert.equal(abc1d23.descarregamentoWithinMeta, false);
 });
 
-test('startTmrProcess refuses to start without a selected carreta plate', () => {
+test('startTmrProcess refuses to start without an official carreta plate', () => {
   const idleNoCarreta = createIdleTmrTimerState('emp1', 'Marivaldo', 'Descarregamento', '', BASE_TIME);
   const blocked = startTmrProcess(idleNoCarreta, { tipoProcesso: 'Descarregamento', carreta: '   ' }, BASE_TIME);
   assert.equal(blocked.status, 'idle');
   assert.equal(blocked.sessionStartMs, null);
+
+  const blockedNonFixed = startTmrProcess(idleNoCarreta, { tipoProcesso: 'Descarregamento', carreta: 'QFS8B22' }, BASE_TIME);
+  assert.equal(blockedNonFixed.status, 'idle');
+  assert.equal(blockedNonFixed.sessionStartMs, null);
 
   const started = startTmrProcess(idleNoCarreta, { tipoProcesso: 'Descarregamento', carreta: 'RLT5J54' }, BASE_TIME);
   assert.equal(started.status, 'running');
@@ -355,6 +360,216 @@ test('summarizeTmrByCarreta computes combined TMR (Descarregamento + Carregament
   assert.equal(r3.totalProcessosCount, 0);
   assert.equal(r3.tmrCicloFormattedHHMM, '00:00');
 });
+
+test('summarizeTmrByOperator sums Carregamento + Descarregamento total time and evaluates Meta x Real per operator', () => {
+  // Paulo: 80m Carregamento + 90m Descarregamento = 170m total (02:50), média = 85m (01:25 <= 105m -> na meta, desvio -20m)
+  const pCarreg = finishTmrProcess(
+    startTmrProcess(createIdleTmrTimerState('emp1', 'Paulo', 'Carregamento', 'RLT5J54', BASE_TIME), undefined, BASE_TIME),
+    BASE_TIME + 80 * MIN
+  ).session!;
+  const pDesc = finishTmrProcess(
+    startTmrProcess(createIdleTmrTimerState('emp1', 'Paulo', 'Descarregamento', 'RLT5J54', BASE_TIME + 90 * MIN), undefined, BASE_TIME + 90 * MIN),
+    BASE_TIME + 180 * MIN
+  ).session!;
+
+  // Marivaldo: 120m Carregamento + 130m Descarregamento = 250m total (04:10), média = 125m (02:05 > 105m -> fora da meta, desvio +20m)
+  const mCarreg = finishTmrProcess(
+    startTmrProcess(createIdleTmrTimerState('emp1', 'Marivaldo', 'Carregamento', 'RLT5J44', BASE_TIME), undefined, BASE_TIME),
+    BASE_TIME + 120 * MIN
+  ).session!;
+  const mDesc = finishTmrProcess(
+    startTmrProcess(createIdleTmrTimerState('emp1', 'Marivaldo', 'Descarregamento', 'RLT5J44', BASE_TIME + 130 * MIN), undefined, BASE_TIME + 130 * MIN),
+    BASE_TIME + 260 * MIN
+  ).session!;
+
+  const breakdown = summarizeTmrByOperator([pCarreg, pDesc, mCarreg, mDesc], {
+    metaCarretaMin: 105,
+    extraOps: [
+      { operador: 'Paulo', tipo: 'Recarga', durationMinutes: 35, targetMinutes: 50 },
+      { operador: 'Ronildo', tipo: 'Recarga', durationMinutes: 40, targetMinutes: 50 }
+    ]
+  });
+
+  assert.equal(breakdown.length, 3);
+  // Sorted by tmrTotalNetSeconds descending: Marivaldo (250m) > Paulo (170m) > Ronildo (0m carreta)
+  assert.equal(breakdown[0].operador, 'MARIVALDO');
+  assert.equal(breakdown[0].tmrTotalMinutes, 250);
+  assert.equal(breakdown[0].tmrTotalFormattedHHMM, '04:10');
+  assert.equal(breakdown[0].carregamentoTotalMinutes, 120);
+  assert.equal(breakdown[0].descarregamentoTotalMinutes, 130);
+  assert.equal(breakdown[0].tmrRealAvgMinutes, 125);
+  assert.equal(breakdown[0].desvioMin, 20);
+  assert.equal(breakdown[0].atingiuMeta, false);
+  assert.equal(breakdown[0].adherencePct, 0);
+
+  assert.equal(breakdown[1].operador, 'PAULO');
+  assert.equal(breakdown[1].tmrTotalMinutes, 170);
+  assert.equal(breakdown[1].tmrTotalFormattedHHMM, '02:50');
+  assert.equal(breakdown[1].tmrRealAvgMinutes, 85);
+  assert.equal(breakdown[1].desvioMin, -20);
+  assert.equal(breakdown[1].atingiuMeta, true);
+  assert.equal(breakdown[1].recargasCount, 1);
+  assert.equal(breakdown[1].totalOps, 3);
+  assert.equal(breakdown[1].adherencePct, 100);
+
+  assert.equal(breakdown[2].operador, 'RONILDO');
+  assert.equal(breakdown[2].hasCarretaOps, false);
+  assert.equal(breakdown[2].recargasCount, 1);
+  assert.equal(breakdown[2].adherencePct, 100);
+
+  assert.equal(formatShortOperatorName('JOSE RONILDO DA SILVA'), 'JOSE RONILDO');
+  assert.equal(formatShortOperatorName('PAULO PEREIRA DA SILVA'), 'PAULO PEREIRA');
+});
+
+test('purges mock/seed and non-3-carreta records across sessions, demands, and JSON import', () => {
+  const validSession: TmrProductionSession = {
+    id: 'tmr_prod_real_1',
+    empresaId: 'demo',
+    operador: 'PAULO',
+    dataISO: '2026-12-01',
+    dataBR: '01/12/2026',
+    tipoProcesso: 'Carregamento',
+    carreta: 'RLT5J54',
+    startMs: BASE_TIME,
+    endMs: BASE_TIME + 45 * MIN,
+    startTimeStr: '08:00:00',
+    endTimeStr: '08:45:00',
+    netSeconds: 45 * 60,
+    duracaoMin: 45,
+    pausedTotalMs: 0,
+    pauses: [],
+    status: 'finalizada',
+    criadoEm: '2026-12-01T08:45:00.000Z'
+  };
+  const invalidOtherPlate: TmrProductionSession = {
+    ...validSession,
+    id: 'tmr_prod_other',
+    carreta: 'QFS8B22'
+  };
+  const invalidMockSeed: TmrProductionSession = {
+    ...validSession,
+    id: 'seed_999'
+  };
+
+  assert.equal(isValidAllowedTmrSession(validSession), true);
+  assert.equal(isValidAllowedTmrSession(invalidOtherPlate), false);
+  assert.equal(isValidAllowedTmrSession(invalidMockSeed), false);
+
+  const mergedSessions = mergeTmrSessionsDedup([validSession], [invalidOtherPlate, invalidMockSeed]);
+  assert.equal(mergedSessions.length, 1);
+  assert.equal(mergedSessions[0].id, 'tmr_prod_real_1');
+
+  // Legacy numeric seed demand from generateRessuprimentoData (id: 5001, no carreta) is rejected
+  const numericMockDemand = {
+    id: 5001,
+    empresaId: 'demo',
+    data: '2026-12-01',
+    empilhador: 'MARIVALDO',
+    tempoGastoMin: 80,
+    status: 'CONCLUIDO'
+  } as unknown as TmrDemand;
+
+  const nonOfficialCarretaDemand: TmrDemand = {
+    id: 'tmr_json_QFS8B22_1',
+    empresaId: 'demo',
+    carreta: 'QFS8B22',
+    revendaNome: 'Revenda',
+    tipoCarga: 'TMR Revenda',
+    palletsLitrinho: 0,
+    palletsLitrao: 0,
+    pallets600Verde: 0,
+    pallets600Ambar: 0,
+    palletsPbr: 26,
+    totalPallets: 26,
+    conferente: 'SYS',
+    status: 'done',
+    criadoEm: '2026-12-01T08:00:00.000Z'
+  };
+
+  assert.equal(isValidAllowedTmrDemand(numericMockDemand), false);
+  assert.equal(isValidAllowedTmrDemand(nonOfficialCarretaDemand), false);
+
+  const parsedJson = parseTmrJson(
+    [
+      {
+        CARRETA: 'QFS8B22',
+        EMPILHADOR: 'MARIVALDO',
+        INICIO: '2026-12-01T08:00:00',
+        FIM: '2026-12-01T09:00:00'
+      },
+      {
+        CARRETA: 'RLU5F39',
+        EMPILHADOR: 'MARIVALDO',
+        INICIO: '2026-12-01T10:00:00',
+        FIM: '2026-12-01T11:15:00'
+      }
+    ],
+    'demo'
+  );
+  assert.equal(parsedJson.valid, true);
+  assert.equal(parsedJson.items.length, 1);
+  assert.equal(parsedJson.items[0].carreta, 'RLU5F39');
+
+  const onlyInvalidJson = parseTmrJson(
+    [
+      {
+        CARRETA: 'XYZ1234',
+        EMPILHADOR: 'PAULO',
+        INICIO: '2026-12-01T08:00:00',
+        FIM: '2026-12-01T09:00:00'
+      }
+    ],
+    'demo'
+  );
+  assert.equal(onlyInvalidJson.valid, false);
+  assert.ok(onlyInvalidJson.error?.includes('RLT5J54'));
+});
+
+test('findBelowMinimumTmrAlerts generates alerts when Carregamento or Descarregamento < 10 minutes (600s)', () => {
+  assert.equal(TMR_MIN_PROCESS_MINUTES, 10);
+  assert.equal(TMR_MIN_PROCESS_SECONDS, 600);
+
+  // Exact boundary check: 599s rounds to 10m, yet is still < 10:00 -> must alert; 600s -> must NOT alert
+  assert.equal(isBelowMinimumTmrDuration(599, 10), true);
+  assert.equal(isBelowMinimumTmrDuration(600, 10), false);
+
+  const shortCarreg = finishTmrProcess(
+    startTmrProcess(createIdleTmrTimerState('demo', 'PAULO', 'Carregamento', 'RLT5J54', BASE_TIME), undefined, BASE_TIME),
+    BASE_TIME + 5 * MIN
+  ).session!;
+
+  const shortDesc = finishTmrProcess(
+    startTmrProcess(
+      createIdleTmrTimerState('demo', 'RONILDO', 'Descarregamento', 'RLT5J44', BASE_TIME + 20 * MIN),
+      undefined,
+      BASE_TIME + 20 * MIN
+    ),
+    BASE_TIME + 29 * MIN + 59 * 1000
+  ).session!;
+
+  const exactTenMin = finishTmrProcess(
+    startTmrProcess(
+      createIdleTmrTimerState('demo', 'MARIVALDO', 'Carregamento', 'RLU5F39', BASE_TIME + 40 * MIN),
+      undefined,
+      BASE_TIME + 40 * MIN
+    ),
+    BASE_TIME + 50 * MIN
+  ).session!;
+
+  const alerts = findBelowMinimumTmrAlerts([shortCarreg, shortDesc, exactTenMin]);
+  assert.equal(alerts.length, 2);
+  // Sorted newest first: shortDesc (29m59s) then shortCarreg (5m)
+  assert.equal(alerts[0].carreta, 'RLT5J44');
+  assert.equal(alerts[0].tipoProcesso, 'Descarregamento');
+  assert.equal(alerts[0].deficitSeconds, 1);
+
+  assert.equal(alerts[1].carreta, 'RLT5J54');
+  assert.equal(alerts[1].tipoProcesso, 'Carregamento');
+  assert.equal(alerts[1].duracaoMin, 5);
+  assert.equal(alerts[1].deficitSeconds, 5 * 60);
+});
+
+
 
 
 

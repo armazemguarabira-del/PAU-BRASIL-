@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { TarefasRepository, getRepository } from '../db';
+import { getRepository } from '../db';
 const registrosRepo = getRepository<any>('registros');
 import { Usuario, Empresa, Tarefa, TmrDemand, FefoRelocationDemand } from '../types';
 import { useEmpresaData } from '../context/EmpresaDataContext';
@@ -22,6 +22,13 @@ import {
 } from '../utils/fefoDemandManager';
 import { isSameCollaborator } from '../utils/colaboradorUtils';
 import { isTaskExpired, filterExpiredOpenTasks, purgeExpiredOpenTasks, deduplicateTasks } from '../utils/taskExpirationUtils';
+import {
+  mergeRrTasks,
+  readLocalRrTasks,
+  writeLocalRrTasks,
+  subscribeRrTasksChannel,
+  updateRrTaskReliable
+} from '../utils/rrSyncService';
 import { OperationalCollaboratorPnpBanner } from './OperationalCollaboratorPnpBanner';
 import { ImportTmrJsonModal } from './ImportTmrJsonModal';
 import { ImportRrJsonModal } from './ImportRrJsonModal';
@@ -32,10 +39,11 @@ import {
   FIXED_TMR_CARRETA_PLATES,
   TMR_CARRETA_META_LABEL,
   TMR_CARRETA_META_MINUTES,
+  TMR_MIN_PROCESS_MINUTES,
+  TMR_MIN_PROCESS_SECONDS,
   TMR_PRODUCTION_UPDATED_EVENT,
   TmrProcessType,
   TmrProductionSession,
-  addCustomTmrCarretaPlate,
   consolidateTmrByDay,
   evaluateDailyTmrCarretaGoal,
   subscribeTmrProductionSessions,
@@ -47,6 +55,7 @@ import {
   getCurrentTmrElapsedSeconds,
   getCurrentTmrPausedSeconds,
   getLocalDateISO,
+  isBelowMinimumTmrDuration,
   isFixedTmrCarretaPlate,
   loadActiveTmrTimerState,
   loadStickyTmrCarretaPlate,
@@ -55,7 +64,6 @@ import {
   matchesOperadorFilter,
   normalizeCarretaPlate,
   pauseTmrProcess,
-  removeCustomTmrCarretaPlate,
   resumeTmrProcess,
   saveActiveTmrTimerState,
   saveStickyTmrCarretaPlate,
@@ -78,9 +86,7 @@ import {
   FileText,
   FileCode,
   X,
-  Plus,
   ChevronDown,
-  Trash2,
   Award,
   Download,
   SquareCheck
@@ -596,8 +602,6 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
     const opName = user.nome || 'PAULO PEREIRA';
     return loadActiveTmrTimerState(empresaId, opName).carreta || loadStickyTmrCarretaPlate(empresaId, opName) || '';
   });
-  const [showAddCarretaInput, setShowAddCarretaInput] = useState<boolean>(false);
-  const [newCarretaPlateDraft, setNewCarretaPlateDraft] = useState<string>('');
   const [carretaSelectionError, setCarretaSelectionError] = useState<boolean>(false);
   const [pendingTmrConfirm, setPendingTmrConfirm] = useState<'start' | 'finish' | 'pause' | 'resume' | null>(null);
   const [tmrFeedback, setTmrFeedback] = useState<string>('');
@@ -652,8 +656,10 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
     }
   });
 
-  // Picking Tasks state
+  // Picking Tasks state + real-time R&R server channel (works even when Firestore quota is exhausted)
   const [tasks, setTasks] = useState<Tarefa[]>([]);
+  const [serverRrTasks, setServerRrTasks] = useState<Tarefa[]>([]);
+  const [serverDeletedIds, setServerDeletedIds] = useState<string[]>([]);
 
   // Only subscribe to tarefas & colaboradores (validades was unused and bloated Firestore reads), and only after checklist is unlocked
   const empilhadorCollections = useMemo(
@@ -670,6 +676,11 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
       setEfcVehicles(list);
     });
 
+    const unsubRrServer = subscribeRrTasksChannel(empresaId, (srvTasks, deletedIds) => {
+      setServerRrTasks(srvTasks);
+      setServerDeletedIds(deletedIds);
+    });
+
     const reloadTmr = () => {
       setTmrDemands(getStoredTmrDemands(empresaId));
     };
@@ -684,38 +695,33 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
 
     return () => {
       unsubEfc();
+      unsubRrServer();
       window.removeEventListener('tmr_demands_updated', reloadTmr);
       window.removeEventListener('tmr_history_imported', reloadTmr);
       window.removeEventListener('fefo_demands_updated', reloadFefoStoredOnly);
     };
   }, [empresaId, checklistDone]);
 
-  // Sync tasks + Auto-Purge expired tasks (> 5h) + Deduplicate
-  useEffect(() => {
+  // Merge tasks from ALL sources (Firestore/Context + Server R&R channel + LocalStorage) — never discard remote tasks!
+  const syncAndMergeEmpilhadorTasks = React.useCallback(() => {
     if (!checklistDone) return;
-
-    let rows: Tarefa[] = [];
-    if (empresaData.tarefas && empresaData.tarefas.length > 50) {
-      rows = [...empresaData.tarefas];
-    } else {
-      try {
-        const saved = localStorage.getItem(`tasks_${empresaId}`) || localStorage.getItem(`tarefas_rows_${empresaId}`);
-        if (saved) rows = JSON.parse(saved);
-      } catch (e) {}
+    const localRows = readLocalRrTasks(empresaId);
+    const merged = mergeRrTasks(
+      [empresaData.tarefas || [], serverRrTasks, localRows],
+      empresaId,
+      5,
+      serverDeletedIds
+    );
+    setTasks(merged);
+    if (merged.length > 0) {
+      writeLocalRrTasks(empresaId, merged);
+      purgeExpiredOpenTasks(empresaId, merged, 5).catch(() => {});
     }
+  }, [checklistDone, empresaData.tarefas, serverRrTasks, serverDeletedIds, empresaId]);
 
-    if (rows.length === 0 && empresaData.tarefas && empresaData.tarefas.length > 0) {
-      rows = [...empresaData.tarefas];
-    }
-
-    if (rows.length > 0) {
-      purgeExpiredOpenTasks(empresaId, rows, 5).then((cleaned) => {
-        setTasks(deduplicateTasks(cleaned));
-      });
-    } else {
-      setTasks([]);
-    }
-  }, [empresaData.tarefas, empresaId, checklistDone]);
+  useEffect(() => {
+    syncAndMergeEmpilhadorTasks();
+  }, [syncAndMergeEmpilhadorTasks]);
 
   // Periodic check to auto-purge tasks that reach 5 hours
   useEffect(() => {
@@ -736,7 +742,7 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
     return () => clearInterval(timer);
   }, [empresaId, checklistDone]);
 
-  // Real-time synchronization listeners for local and cross-tab events
+  // Real-time synchronization listeners for local and cross-tab events (always merges remote/server tasks)
   useEffect(() => {
     if (!checklistDone) return;
 
@@ -744,17 +750,8 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
     const reloadLocalTasks = () => {
       if (debounceTimer) clearTimeout(debounceTimer);
       debounceTimer = setTimeout(() => {
-        try {
-          const saved = localStorage.getItem(`tasks_${empresaId}`) || localStorage.getItem(`tarefas_rows_${empresaId}`);
-          if (saved) {
-            const parsed = JSON.parse(saved);
-            if (Array.isArray(parsed)) {
-              const { activeTasks } = filterExpiredOpenTasks(deduplicateTasks(parsed), 5);
-              setTasks(activeTasks);
-            }
-          }
-        } catch (e) {}
-      }, 50);
+        syncAndMergeEmpilhadorTasks();
+      }, 60);
     };
 
     window.addEventListener('app_data_updated', reloadLocalTasks);
@@ -771,7 +768,7 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
       window.removeEventListener('tarefas_updated', reloadLocalTasks);
       window.removeEventListener('storage', reloadLocalTasks);
     };
-  }, [empresaId, checklistDone]);
+  }, [checklistDone, syncAndMergeEmpilhadorTasks]);
 
   // Helpers
   const triggerToast = (msg: string, err?: boolean) => {
@@ -880,6 +877,10 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
   const handleSelectCarretaPlate = (plate: string) => {
     if (activeTmrTimer.status !== 'idle') return;
     const norm = normalizeCarretaPlate(plate);
+    if (!norm || !isFixedTmrCarretaPlate(norm)) {
+      handleMissingCarreta();
+      return;
+    }
     setCarretaPlacaInput(norm);
     setCarretaSelectionError(false);
     saveStickyTmrCarretaPlate(empresaId, effectiveOperatorName, norm);
@@ -906,37 +907,12 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
   };
 
   const handleRequestTmrAction = (action: 'start' | 'finish' | 'pause' | 'resume') => {
-    if (action === 'start' && !normalizeCarretaPlate(carretaPlacaInput || activeTmrTimer.carreta)) {
+    const chosen = normalizeCarretaPlate(carretaPlacaInput || activeTmrTimer.carreta);
+    if (action === 'start' && (!chosen || !isFixedTmrCarretaPlate(chosen))) {
       handleMissingCarreta();
       return;
     }
     setPendingTmrConfirm(action);
-  };
-
-  const handleAddCustomCarretaPlate = () => {
-    if (activeTmrTimer.status !== 'idle') return;
-    const norm = normalizeCarretaPlate(newCarretaPlateDraft);
-    if (!norm || norm.length < 3) {
-      triggerToast('Informe uma placa válida (mínimo 3 caracteres) para adicionar.', true);
-      return;
-    }
-    const updatedList = addCustomTmrCarretaPlate(empresaId, norm);
-    setCarretaPlatesList(updatedList);
-    setNewCarretaPlateDraft('');
-    setShowAddCarretaInput(false);
-    handleSelectCarretaPlate(norm);
-    triggerToast(`Placa ${norm} adicionada à lista e selecionada!`);
-  };
-
-  const handleDeleteCustomCarretaPlate = (plate: string) => {
-    if (activeTmrTimer.status !== 'idle' || isFixedTmrCarretaPlate(plate)) return;
-    const updatedList = removeCustomTmrCarretaPlate(empresaId, plate);
-    setCarretaPlatesList(updatedList);
-    if (normalizeCarretaPlate(carretaPlacaInput) === normalizeCarretaPlate(plate)) {
-      handleClearSelectedCarretaPlate();
-    } else {
-      triggerToast(`Placa ${plate} removida da lista.`);
-    }
   };
 
   const handleConfirmTmrAction = async () => {
@@ -948,7 +924,7 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
 
     if (action === 'start') {
       const selectedPlate = normalizeCarretaPlate(carretaPlacaInput || activeTmrTimer.carreta);
-      if (!selectedPlate) {
+      if (!selectedPlate || !isFixedTmrCarretaPlate(selectedPlate)) {
         handleMissingCarreta();
         return;
       }
@@ -1018,7 +994,22 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
         });
 
         const sessionHHMM = formatSecondsToHourMin(session.netSeconds);
-        if (evalResult.atingiuMeta) {
+        const isBelowMin = isBelowMinimumTmrDuration(
+          session.netSeconds,
+          session.duracaoMin,
+          TMR_MIN_PROCESS_MINUTES
+        );
+
+        if (isBelowMin) {
+          const clock = formatSecondsToClock(session.netSeconds);
+          showTmrTimerFeedback(
+            `ALERTA: ${session.tipoProcesso} (${session.carreta}) finalizado com ${clock} — abaixo do tempo mínimo de ${TMR_MIN_PROCESS_MINUTES} min. Alerta gerado no Dashboard TMR.`
+          );
+          triggerToast(
+            `Alerta: ${session.tipoProcesso} abaixo do mínimo de ${TMR_MIN_PROCESS_MINUTES} min (${clock})!`,
+            true
+          );
+        } else if (evalResult.atingiuMeta) {
           showTmrTimerFeedback(
             `${session.tipoProcesso} finalizado (${sessionHHMM}). Meta diária ATINGIDA: média de ${evalResult.avgFormattedHHMM}/carreta (≤ ${TMR_CARRETA_META_LABEL})!`
           );
@@ -1298,24 +1289,17 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
   const handleStartPickingTask = async (t: Tarefa) => {
     const nowISO = new Date().toISOString();
     const updatedOperador = user.nome || operatorName;
-    if (t._docId) {
-      await TarefasRepository.update(t._docId, {
+    const { updatedTask } = await updateRrTaskReliable(
+      t,
+      {
         status: 'in_progress',
         iniciadoEm: nowISO,
         operador: updatedOperador
-      }, empresaId);
-    }
-    const updated = tasks.map(x => x.id === t.id ? { ...x, status: 'in_progress' as const, iniciadoEm: nowISO, operador: updatedOperador } : x);
-    setTasks(updated);
-    localStorage.setItem(`tasks_${empresaId}`, JSON.stringify(updated));
-    localStorage.setItem(`tarefas_rows_${empresaId}`, JSON.stringify(updated));
-
-    window.dispatchEvent(new CustomEvent('app_data_updated'));
-    window.dispatchEvent(new CustomEvent('local_data_changed'));
-    window.dispatchEvent(new CustomEvent('tasks_updated'));
-    window.dispatchEvent(new CustomEvent('tarefas_updated'));
-
-    triggerToast(`Tarefa de picking #${t.id} INICIADA por ${user.nome || operatorName}`);
+      },
+      empresaId
+    );
+    setTasks(prev => mergeRrTasks([[updatedTask], prev], empresaId, 5, serverDeletedIds));
+    triggerToast(`Tarefa de picking #${t.id} INICIADA por ${updatedOperador}`);
   };
 
   const handleFinishPickingTask = async (t: Tarefa) => {
@@ -1323,15 +1307,19 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
     const duration = Math.max(1, Math.round((new Date(nowISO).getTime() - new Date(t.iniciadoEm || nowISO).getTime()) / 60000));
     const updatedOperador = user.nome || operatorName;
 
-    if (t._docId) {
-      await TarefasRepository.update(t._docId, {
+    const { updatedTask } = await updateRrTaskReliable(
+      t,
+      {
         status: 'done',
         finalizadoEm: nowISO,
         duracaoMin: duration,
         operador: updatedOperador
-      }, empresaId);
+      },
+      empresaId
+    );
 
-      await registrosRepo.create({
+    if (t._docId) {
+      registrosRepo.create({
         empresaId,
         id: t.id,
         codigo: t.codigo,
@@ -1345,20 +1333,11 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
         duracaoMin: duration,
         enviadoEm: nowISO,
         tipoOperacao: 'Ressuprimento de Picking'
-      }, empresaId);
+      }, empresaId).catch(() => {});
     }
 
-    const updated = tasks.map(x => x.id === t.id ? { ...x, status: 'done' as const, finalizadoEm: nowISO, duracaoMin: duration, operador: updatedOperador } : x);
-    setTasks(updated);
-    localStorage.setItem(`tasks_${empresaId}`, JSON.stringify(updated));
-    localStorage.setItem(`tarefas_rows_${empresaId}`, JSON.stringify(updated));
-
-    window.dispatchEvent(new CustomEvent('app_data_updated'));
-    window.dispatchEvent(new CustomEvent('local_data_changed'));
-    window.dispatchEvent(new CustomEvent('tasks_updated'));
-    window.dispatchEvent(new CustomEvent('tarefas_updated'));
-
-    triggerToast(`Picking #${t.id} CONCLUÍDO por ${user.nome || operatorName}! Duration: ${duration} min`);
+    setTasks(prev => mergeRrTasks([[updatedTask], prev], empresaId, 5, serverDeletedIds));
+    triggerToast(`Picking #${t.id} CONCLUÍDO por ${updatedOperador}! Duração: ${duration} min`);
   };
 
   // --- Productivity Metrics for the Logged-in Operator ---
@@ -1986,6 +1965,34 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
               </button>
             </div>
 
+            {demandTab !== 'rr' && myAssignedTasks.filter(t => t.status !== 'done').length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setDemandTab('rr');
+                  setRrHistoryView(false);
+                }}
+                className="w-full p-3 rounded-xl bg-emerald-950/35 border border-emerald-500/45 hover:bg-emerald-950/50 transition-colors flex items-center justify-between gap-3 text-left cursor-pointer"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="w-8 h-8 rounded-lg bg-emerald-500/20 flex items-center justify-center shrink-0">
+                    <Package className="w-4 h-4 text-emerald-400" />
+                  </span>
+                  <div className="min-w-0">
+                    <span className="text-xs font-black text-emerald-300 block uppercase tracking-wider">
+                      {myAssignedTasks.filter(t => t.status !== 'done').length} Ressuprimento(s) R&R pendente(s) do Conferente
+                    </span>
+                    <span className="text-[11px] text-slate-300 block truncate">
+                      Toque aqui para visualizar e iniciar os itens solicitados no Picking
+                    </span>
+                  </div>
+                </div>
+                <span className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-[10px] font-black uppercase tracking-wider shrink-0">
+                  Abrir R&amp;R
+                </span>
+              </button>
+            )}
+
             {/* ABA 2: TMR REVENDAS / DELEGADAS PELO CONFERENTE */}
             {demandTab === 'tmr' && (
               <div className="flex flex-col gap-4">
@@ -2155,23 +2162,6 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
                           <ChevronDown className="w-4 h-4 text-amber-400 pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
                         </div>
 
-                        <button
-                          type="button"
-                          disabled={activeTmrTimer.status !== 'idle'}
-                          onClick={() => setShowAddCarretaInput(prev => !prev)}
-                          title="Adicionar outra placa na lista"
-                          aria-label="Adicionar outra placa na lista"
-                          className={`w-[42px] h-[42px] shrink-0 rounded-xl border flex items-center justify-center transition-colors ${
-                            activeTmrTimer.status !== 'idle'
-                              ? 'bg-[#151b23] border-[#222d3a] text-slate-500 opacity-60 cursor-not-allowed'
-                              : showAddCarretaInput
-                              ? 'bg-slate-700 border-slate-500 text-white cursor-pointer'
-                              : 'bg-amber-500/15 hover:bg-amber-500/25 border-amber-500/40 text-amber-300 cursor-pointer'
-                          }`}
-                        >
-                          <Plus className="w-4 h-4 shrink-0" />
-                        </button>
-
                         {(activeTmrTimer.status === 'idle' && carretaPlacaInput) && (
                           <button
                             type="button"
@@ -2184,60 +2174,7 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
                             <span className="hidden sm:inline">Limpar</span>
                           </button>
                         )}
-
-                        {activeTmrTimer.status === 'idle' &&
-                          carretaPlacaInput &&
-                          !isFixedTmrCarretaPlate(carretaPlacaInput) && (
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteCustomCarretaPlate(carretaPlacaInput)}
-                              title="Remover placa cadastrada da lista"
-                              aria-label="Remover placa cadastrada da lista"
-                              className="w-[42px] h-[42px] shrink-0 rounded-xl bg-[#151b23] hover:bg-rose-500/20 border border-[#222d3a] hover:border-rose-500/40 text-slate-400 hover:text-rose-300 flex items-center justify-center cursor-pointer transition-colors"
-                            >
-                              <Trash2 className="w-4 h-4 shrink-0" />
-                            </button>
-                          )}
                       </div>
-
-                      {showAddCarretaInput && activeTmrTimer.status === 'idle' && (
-                        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 p-2.5 rounded-xl bg-[#0d1218] border border-amber-500/40 mt-1">
-                          <input
-                            type="text"
-                            value={newCarretaPlateDraft}
-                            onChange={e => setNewCarretaPlateDraft(e.target.value.toUpperCase())}
-                            onKeyDown={e => {
-                              if (e.key === 'Enter') {
-                                e.preventDefault();
-                                handleAddCustomCarretaPlate();
-                              }
-                            }}
-                            placeholder="Digite a placa (Ex: ABC1D23)"
-                            className="flex-1 px-3 py-2 min-h-[40px] rounded-lg bg-[#151b23] border border-[#222d3a] focus:border-amber-400 text-xs font-mono font-bold text-center sm:text-left text-white uppercase outline-none"
-                          />
-                          <div className="grid grid-cols-2 sm:flex items-center gap-1.5 shrink-0">
-                            <button
-                              type="button"
-                              onClick={handleAddCustomCarretaPlate}
-                              className="px-3 py-2 min-h-[40px] rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-black uppercase flex items-center justify-center gap-1 cursor-pointer"
-                            >
-                              <Check className="w-3.5 h-3.5 shrink-0" />
-                              <span>Adicionar</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setShowAddCarretaInput(false);
-                                setNewCarretaPlateDraft('');
-                              }}
-                              className="px-3 py-2 min-h-[40px] rounded-lg bg-[#151b23] hover:bg-slate-800 border border-[#222d3a] text-slate-300 text-[11px] font-bold uppercase flex items-center justify-center gap-1 cursor-pointer"
-                            >
-                              <X className="w-3.5 h-3.5 shrink-0" />
-                              <span>Fechar</span>
-                            </button>
-                          </div>
-                        </div>
-                      )}
 
                       <p className="text-[10px] text-slate-400 text-center lg:text-left leading-snug">
                         {carretaPlacaInput
@@ -3272,6 +3209,15 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
                         Tem certeza que deseja encerrar o processo de{' '}
                         <strong className="text-rose-400">{activeTmrTimer.tipoProcesso}</strong>? O tempo será consolidado na média do dia.
                       </p>
+                      {getCurrentTmrElapsedSeconds(activeTmrTimer) < TMR_MIN_PROCESS_SECONDS && (
+                        <div className="p-3 rounded-xl bg-rose-950/35 border border-rose-500/50 text-rose-200 text-[11px] flex items-start gap-2">
+                          <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                          <span>
+                            <strong>Tempo abaixo do mínimo ({TMR_MIN_PROCESS_MINUTES} min):</strong> este{' '}
+                            {activeTmrTimer.tipoProcesso.toLowerCase()} está abaixo de 10 minutos e gerará um alerta automático no Dashboard TMR ao finalizar.
+                          </span>
+                        </div>
+                      )}
                       <div className="p-3 rounded-xl bg-[#151b23] border border-[#222d3a] font-mono text-xs flex flex-col gap-1">
                         <div className="flex justify-between">
                           <span className="text-slate-400">Processo / Carreta:</span>
@@ -3292,8 +3238,10 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
                           </strong>
                         </div>
                         <div className="flex justify-between border-t border-[#222d3a] pt-1 mt-1">
-                          <span className="text-slate-400">Meta média por carreta:</span>
-                          <strong className="text-amber-400">≤ {TMR_CARRETA_META_LABEL} ({TMR_CARRETA_META_MINUTES} min)</strong>
+                          <span className="text-slate-400">Meta média / Mínimo etapa:</span>
+                          <strong className="text-amber-400">
+                            ≤ {TMR_CARRETA_META_LABEL} / mín. {TMR_MIN_PROCESS_MINUTES} min
+                          </strong>
                         </div>
                       </div>
                     </>
@@ -3409,6 +3357,24 @@ export default function EmpilhadorPanel({ user, empresa, theme = 'dark' }: Empil
                     )}
                   </p>
                 </div>
+
+                {isBelowMinimumTmrDuration(
+                  finishTmrGoalResult.lastSession.netSeconds,
+                  finishTmrGoalResult.lastSession.duracaoMin,
+                  TMR_MIN_PROCESS_MINUTES
+                ) && (
+                  <div className="p-3 rounded-xl bg-rose-950/35 border border-rose-500/50 text-rose-200 text-xs flex items-start gap-2">
+                    <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                    <span>
+                      <strong>Alerta de Tempo Mínimo ({TMR_MIN_PROCESS_MINUTES} min):</strong> este{' '}
+                      {finishTmrGoalResult.lastSession.tipoProcesso.toLowerCase()} foi concluído em{' '}
+                      <strong className="font-mono text-white">
+                        {formatSecondsToClock(finishTmrGoalResult.lastSession.netSeconds)}
+                      </strong>{' '}
+                      e foi sinalizado no Dashboard TMR.
+                    </span>
+                  </div>
+                )}
 
                 <div className="p-3.5 rounded-xl bg-[#151b23] border border-[#222d3a] font-mono text-xs flex flex-col gap-1.5">
                   <div className="flex justify-between">

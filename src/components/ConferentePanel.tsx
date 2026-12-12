@@ -1,9 +1,16 @@
 import React, { useState, useEffect, useTransition, useMemo, lazy, Suspense } from 'react';
 import { isCustomFirebaseConnected } from '../firebase';
-import { TarefasRepository } from '../db';
 import { firestoreDb } from '../database/firestoreDatabase';
 import { Usuario, Empresa, Tarefa, ArmazemTemperaturaLog, TmrDemand } from '../types';
 import { isTaskExpired, filterExpiredOpenTasks, purgeExpiredOpenTasks, deduplicateTasks } from '../utils/taskExpirationUtils';
+import {
+  dispatchRrTaskReliable,
+  deleteRrTaskReliable,
+  mergeRrTasks,
+  readLocalRrTasks,
+  writeLocalRrTasks,
+  subscribeRrTasksChannel
+} from '../utils/rrSyncService';
 import { useEmpresaData } from '../context/EmpresaDataContext';
 import { PRODUCTS } from '../planosData';
 import { getAvailableProductsForConferente } from '../utils/productCatalogData';
@@ -52,7 +59,7 @@ interface ConferentePanelProps {
   initialTab?: 'rr' | 'tmr' | 'validade' | 'temperatura' | 'wlp' | '5s' | 'retorno_rota' | 'acoes' | 'refugo';
 }
 
-const CONFERENTE_REQUIRED_COLLECTIONS = ['tarefas', 'colaboradores', 'validades', 'produtos'] as any;
+const CONFERENTE_REQUIRED_COLLECTIONS = ['tarefas', 'colaboradores', 'produtos'] as any;
 
 export default function ConferentePanel({ user, empresa, initialTab, theme = 'dark' }: ConferentePanelProps) {
   const empresaId = empresa?.id || 'demo';
@@ -112,20 +119,13 @@ export default function ConferentePanel({ user, empresa, initialTab, theme = 'da
     return val === 1 ? '' : (val || '');
   });
   const [operator, setOperator] = useState<string>(() => initialDraft.operator || '');
-  const [operators, setOperators] = useState<string[]>(['MARIVALDO', 'RONILDO', 'PAULO PEREIRA']);
+  const [operators, setOperators] = useState<string[]>(['MARIVALDO', 'RONILDO', 'PAULO PEREIRA', 'TODOS']);
+  const [serverRrTasks, setServerRrTasks] = useState<Tarefa[]>([]);
+  const [serverDeletedIds, setServerDeletedIds] = useState<string[]>([]);
 
   // Tasks lists
   const [tasks, setTasks] = useState<Tarefa[]>(() => {
-    let rows = [...(empresaData.tarefas || [])];
-    if (rows.length === 0) {
-      try {
-        const saved = localStorage.getItem(`tasks_${empresaId}`);
-        if (saved) rows = JSON.parse(saved);
-      } catch (e) {}
-    }
-    // Filter out expired open tasks (> 5h) & remove duplicates
-    const { activeTasks } = filterExpiredOpenTasks(rows, 5);
-    return deduplicateTasks(activeTasks).sort((a, b) => (b.criadoEm || '').localeCompare(a.criadoEm || ''));
+    return mergeRrTasks([empresaData.tarefas || [], readLocalRrTasks(empresaId)], empresaId, 5);
   });
   const [activeTab, setActiveTab] = useState<'open' | 'done'>('open');
   const [creating, setCreating] = useState(false);
@@ -1034,45 +1034,48 @@ export default function ConferentePanel({ user, empresa, initialTab, theme = 'da
     localStorage.setItem(draftKey, JSON.stringify(draftData));
   }, [conferente, searchQuery, selectedProd, quantidade, operator, draftKey]);
 
-  // Sync with Tasks (when tasks from context change) + Auto-Purge expired tasks (> 5h) + Deduplicate
+  // Subscribe to shared R&R server channel (works even when Firestore daily quota is exhausted)
   useEffect(() => {
-    let rows: Tarefa[] = [];
-    if (empresaData.tarefas && empresaData.tarefas.length > 0) {
-      rows = [...empresaData.tarefas];
-    } else {
-      try {
-        const saved = localStorage.getItem(`tasks_${empresaId}`);
-        if (saved) rows = JSON.parse(saved);
-      } catch (e) {}
-    }
+    return subscribeRrTasksChannel(empresaId, (srvTasks, deletedIds) => {
+      setServerRrTasks(srvTasks);
+      setServerDeletedIds(deletedIds);
+    });
+  }, [empresaId]);
 
-    if (rows.length > 0) {
-      purgeExpiredOpenTasks(empresaId, rows, 5).then((cleaned) => {
-        const deduped = deduplicateTasks(cleaned);
-        const sorted = [...deduped].sort((a, b) => (b.criadoEm || '').localeCompare(a.criadoEm || ''));
-        setTasks(sorted);
-      });
-    }
-  }, [empresaData.tarefas, empresaId]);
+  // Lazy-load validades only when user actually opens the Validade tab (saves massive Firestore reads on R&R/TMR)
+  useEffect(() => {
+    if (panelTab !== 'validade') return;
+    return empresaData.subscribeCollection('validades', 'validades');
+  }, [panelTab, empresaData.subscribeCollection]);
 
-  // Real-time synchronization listeners for local and cross-tab events
+  // Sync & merge tasks from Firestore/Context + Server R&R channel + LocalStorage
+  const syncAndMergeTasks = React.useCallback(() => {
+    const localRows = readLocalRrTasks(empresaId);
+    const merged = mergeRrTasks(
+      [empresaData.tarefas || [], serverRrTasks, localRows],
+      empresaId,
+      5,
+      serverDeletedIds
+    );
+    setTasks(merged);
+    writeLocalRrTasks(empresaId, merged);
+    if (merged.length > 0) {
+      purgeExpiredOpenTasks(empresaId, merged, 5).catch(() => {});
+    }
+  }, [empresaData.tarefas, serverRrTasks, serverDeletedIds, empresaId]);
+
+  useEffect(() => {
+    syncAndMergeTasks();
+  }, [syncAndMergeTasks]);
+
+  // Real-time synchronization listeners for local and cross-tab events (merges instead of blind overwrite)
   useEffect(() => {
     let debounceTimer: any = null;
     const reloadLocalTasks = () => {
       if (debounceTimer) clearTimeout(debounceTimer);
       debounceTimer = setTimeout(() => {
-        try {
-          const saved = localStorage.getItem(`tasks_${empresaId}`) || localStorage.getItem(`tarefas_rows_${empresaId}`);
-          if (saved) {
-            const parsed = JSON.parse(saved);
-            if (Array.isArray(parsed)) {
-              const { activeTasks } = filterExpiredOpenTasks(deduplicateTasks(parsed), 5);
-              const sorted = [...activeTasks].sort((a, b) => (b.criadoEm || '').localeCompare(a.criadoEm || ''));
-              setTasks(sorted);
-            }
-          }
-        } catch (e) {}
-      }, 50);
+        syncAndMergeTasks();
+      }, 60);
     };
 
     window.addEventListener('app_data_updated', reloadLocalTasks);
@@ -1089,7 +1092,7 @@ export default function ConferentePanel({ user, empresa, initialTab, theme = 'da
       window.removeEventListener('tarefas_updated', reloadLocalTasks);
       window.removeEventListener('storage', reloadLocalTasks);
     };
-  }, [empresaId]);
+  }, [syncAndMergeTasks]);
 
   // Periodic check to auto-purge tasks that reach 5 hours
   useEffect(() => {
@@ -1113,13 +1116,27 @@ export default function ConferentePanel({ user, empresa, initialTab, theme = 'da
     const list = empresaData.colaboradores || [];
     const confs = list
       .filter((c: any) => (c.funcao || '').toLowerCase() === 'conferente')
-      .map((c: any) => c.nome.toUpperCase());
+      .map((c: any) => String(c.nome || '').toUpperCase().trim())
+      .filter(Boolean);
     if (confs.length > 0) {
       setConferentes(prev => {
         const merged = Array.from(new Set([...prev, ...confs]));
         return merged.length !== prev.length ? merged : prev;
       });
     }
+
+    const empOps = list
+      .filter((c: any) => {
+        const roleText = `${c.funcao || ''} ${c.cargo || ''} ${c.funcaoGroup || ''}`.toLowerCase();
+        return roleText.includes('empilha');
+      })
+      .map((c: any) => String(c.nome || '').toUpperCase().trim())
+      .filter(Boolean);
+    setOperators(prev => {
+      const base = ['MARIVALDO', 'RONILDO', 'PAULO PEREIRA', ...empOps, 'TODOS'];
+      const merged = Array.from(new Set([...base, ...prev]));
+      return merged.length !== prev.length ? merged : prev;
+    });
   }, [empresaData.colaboradores, empresaId]);
 
   const persistState = (extra: Record<string, any> = {}) => {
@@ -1149,32 +1166,22 @@ export default function ConferentePanel({ user, empresa, initialTab, theme = 'da
 
     setCreating(true);
 
-    const newRow: Omit<Tarefa, '_docId'> & { empresaId: string } = {
-      empresaId,
-      id: Date.now() % 100000,
-      codigo: selectedProd.codigo,
-      descricao: selectedProd.descricao,
-      quantidade: Number(quantidade),
-      conferente,
-      operador: operator,
-      status: 'pending',
-      criadoEm: new Date().toISOString(),
-      iniciadoEm: null,
-      finalizadoEm: null,
-      duracaoMin: null
-    };
-
     try {
-      const added = await TarefasRepository.create(newRow, empresaId);
-      const current = deduplicateTasks([...tasks, { _docId: added._docId || added.id, ...newRow }]);
-      setTasks(current);
-      localStorage.setItem(`tasks_${empresaId}`, JSON.stringify(current));
-      localStorage.setItem(`tarefas_rows_${empresaId}`, JSON.stringify(current));
+      const { task: createdTask, deliveredViaServer, quotaLimited } = await dispatchRrTaskReliable({
+        empresaId,
+        codigo: selectedProd.codigo,
+        descricao: selectedProd.descricao,
+        quantidade: Number(quantidade),
+        conferente,
+        operador: operator,
+        status: 'pending',
+        criadoEm: new Date().toISOString(),
+        iniciadoEm: null,
+        finalizadoEm: null,
+        duracaoMin: null
+      }, empresaId);
 
-      window.dispatchEvent(new CustomEvent('app_data_updated'));
-      window.dispatchEvent(new CustomEvent('local_data_changed'));
-      window.dispatchEvent(new CustomEvent('tasks_updated'));
-      window.dispatchEvent(new CustomEvent('tarefas_updated'));
+      setTasks(prev => mergeRrTasks([[createdTask], prev], empresaId, 5, serverDeletedIds));
 
       setSelectedProd(null);
       setSearchQuery('');
@@ -1182,7 +1189,11 @@ export default function ConferentePanel({ user, empresa, initialTab, theme = 'da
       setOperator('');
       setDraftRestored(false);
       localStorage.removeItem(draftKey);
-      toast('Tarefa #' + newRow.id + ' despachada para ' + operator);
+      if (quotaLimited && deliveredViaServer) {
+        toast(`Tarefa #${createdTask.id} enviada para ${operator} via canal R&R direto (cota Firestore em proteção)`);
+      } else {
+        toast('Tarefa #' + createdTask.id + ' despachada para ' + operator);
+      }
     } catch(e) {
       alert('Erro ao despachar tarefa: ' + e);
     } finally {
@@ -1192,19 +1203,8 @@ export default function ConferentePanel({ user, empresa, initialTab, theme = 'da
 
   const handleDeleteTask = async (t: Tarefa) => {
     try {
-      if (t._docId) {
-        await TarefasRepository.delete(t._docId, empresaId);
-      }
-      const remaining = tasks.filter(x => x.id !== t.id);
-      setTasks(remaining);
-      localStorage.setItem(`tasks_${empresaId}`, JSON.stringify(remaining));
-      localStorage.setItem(`tarefas_rows_${empresaId}`, JSON.stringify(remaining));
-
-      window.dispatchEvent(new CustomEvent('app_data_updated'));
-      window.dispatchEvent(new CustomEvent('local_data_changed'));
-      window.dispatchEvent(new CustomEvent('tasks_updated'));
-      window.dispatchEvent(new CustomEvent('tarefas_updated'));
-
+      await deleteRrTaskReliable(t, empresaId);
+      setTasks(prev => prev.filter(x => String(x.id) !== String(t.id) && (!t._docId || String(x._docId) !== String(t._docId))));
       toast('Tarefa #' + t.id + ' removida com sucesso.');
     } catch (e) {
       console.error(e);
@@ -1816,8 +1816,8 @@ export default function ConferentePanel({ user, empresa, initialTab, theme = 'da
                       className="g-input font-mono font-bold text-amber-400 bg-[#151b23] border-[#222d3a]"
                     >
                       <option value="RLT5J54">RLT5J54 (Carreta Própria)</option>
-                      <option value="RLT5J44">RLT 5J44 (Carreta Própria)</option>
-                      <option value="RLU3F59">RLU3F59 (Carreta Própria)</option>
+                      <option value="RLT5J44">RLT5J44 (Carreta Própria)</option>
+                      <option value="RLU5F39">RLU5F39 (Carreta Própria)</option>
                     </select>
                   </div>
                 ) : (

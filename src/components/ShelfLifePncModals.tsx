@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { ShelfItem, PncItem, getProductConversionData, saveShelfItem, importShelfItemsBulk, savePncItem, enrichPncItem } from '../utils/pncManager';
+import { ShelfItem, PncItem, getProductConversionData, saveShelfItem, saveShelfItemWithSync, importShelfItemsBulk, savePncItem, enrichPncItem } from '../utils/pncManager';
 import { PRODUCTS } from '../planosData';
 import { PRODUCT_MASTER_DATA } from '../data/productMasterData';
 import { 
@@ -53,6 +53,7 @@ export const NewShelfItemModal: React.FC<NewShelfItemModalProps> = ({
   const [fatorHectoPorUnidade, setFatorHectoPorUnidade] = useState<number>(0.0035);
   const [precoUnitario, setPrecoUnitario] = useState<number>(2.50);
   const [formError, setFormError] = useState<string>('');
+  const [isSaving, setIsSaving] = useState<boolean>(false);
   const manualDescEditedRef = useRef<boolean>(false);
 
   // Limpa formulário sempre que o modal abre
@@ -70,6 +71,7 @@ export const NewShelfItemModal: React.FC<NewShelfItemModalProps> = ({
       setFatorHectoPorUnidade(0.0035);
       setPrecoUnitario(2.50);
       setFormError('');
+      setIsSaving(false);
       manualDescEditedRef.current = false;
     }
   }, [isOpen]);
@@ -99,48 +101,59 @@ export const NewShelfItemModal: React.FC<NewShelfItemModalProps> = ({
 
   if (!isOpen) return null;
 
-  const qtdNum = Number(quantidadeUnidades) || 0;
-  const calculatedHectolitros = Number((qtdNum * fatorHectoPorUnidade).toFixed(4));
-  const calculatedValorTotal = Number((qtdNum * precoUnitario).toFixed(2));
+  const qtdNum = Number.isFinite(Number(quantidadeUnidades)) ? Math.max(0, Number(quantidadeUnidades)) : 0;
+  const safeFator = Number.isFinite(fatorHectoPorUnidade) && fatorHectoPorUnidade >= 0 ? fatorHectoPorUnidade : 0;
+  const safePreco = Number.isFinite(precoUnitario) && precoUnitario >= 0 ? precoUnitario : 0;
+  const calculatedHectolitros = Number((qtdNum * safeFator).toFixed(4));
+  const calculatedValorTotal = Number((qtdNum * safePreco).toFixed(2));
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSaving) return;
+
     if (!codigo.trim() || qtdNum <= 0) {
       setFormError('Por favor, informe o código SKU e a quantidade em unidades.');
       return;
     }
     setFormError('');
+    setIsSaving(true);
 
-    const conv = getProductConversionData(codigo.trim(), descricao, empresaId);
-    const finalDesc =
-      descricao.trim() && !/^(produto|sku)\s+[a-z0-9_-]+$/i.test(descricao.trim())
-        ? descricao.trim()
-        : conv.descricao;
+    try {
+      const conv = getProductConversionData(codigo.trim(), descricao, empresaId);
+      const finalDesc =
+        descricao.trim() && !/^(produto|sku)\s+[a-z0-9_-]+$/i.test(descricao.trim())
+          ? descricao.trim()
+          : conv.descricao;
 
-    const saved = saveShelfItem({
-      data,
-      codigo: codigo.trim(),
-      descricao: finalDesc || `Produto ${codigo.trim()}`,
-      quantidadeUnidades: qtdNum,
-      codigoMotivo,
-      departamento,
-      motivoDescricao,
-      precoUnitario,
-      valorTotal: calculatedValorTotal,
-      hectolitros: calculatedHectolitros,
-      fatorHectoPorUnidade,
-      lote: lote || `LOTE-${Date.now().toString().substring(8)}`,
-      validade: validade || data,
-      localizacao,
-      bloco,
-      statusDespejo,
-      dataDespejo: statusDespejo === 'Concluído' ? todayISO : undefined,
-      executadoPor: statusDespejo === 'Concluído' ? 'Ajudante de Armazém' : undefined,
-      observacoes
-    }, empresaId);
+      const { item: saved } = await saveShelfItemWithSync({
+        data: data || todayISO,
+        codigo: codigo.trim(),
+        descricao: finalDesc || `Produto ${codigo.trim()}`,
+        quantidadeUnidades: qtdNum,
+        codigoMotivo,
+        departamento,
+        motivoDescricao,
+        precoUnitario: safePreco > 0 ? safePreco : conv.precoUnitario,
+        valorTotal: calculatedValorTotal > 0 ? calculatedValorTotal : Number((qtdNum * conv.precoUnitario).toFixed(2)),
+        hectolitros: calculatedHectolitros > 0 ? calculatedHectolitros : Number((qtdNum * conv.fatorHectoPorUnidade).toFixed(4)),
+        fatorHectoPorUnidade: safeFator > 0 ? safeFator : conv.fatorHectoPorUnidade,
+        lote: lote.trim() || `LOTE-${Date.now().toString().substring(8)}`,
+        validade: validade || data || todayISO,
+        localizacao,
+        bloco,
+        statusDespejo,
+        dataDespejo: statusDespejo === 'Concluído' ? todayISO : undefined,
+        executadoPor: statusDespejo === 'Concluído' ? 'Ajudante de Armazém' : undefined,
+        observacoes
+      }, empresaId);
 
-    onSuccess(saved);
-    onClose();
+      onSuccess(saved);
+      onClose();
+    } catch (err: any) {
+      setFormError(err?.message || 'Não foi possível registrar o item em Shelf. Tente novamente.');
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   return (
@@ -272,8 +285,12 @@ export const NewShelfItemModal: React.FC<NewShelfItemModalProps> = ({
               <input
                 type="number"
                 step="0.01"
-                value={precoUnitario}
-                onChange={(e) => setPrecoUnitario(Number(e.target.value))}
+                min="0"
+                value={Number.isFinite(precoUnitario) ? precoUnitario : 0}
+                onChange={(e) => {
+                  const val = parseFloat(e.target.value);
+                  setPrecoUnitario(Number.isFinite(val) ? val : 0);
+                }}
                 className="w-full px-3.5 py-2 rounded-xl text-xs bg-slate-50 dark:bg-[#0d1117] border border-slate-200 dark:border-[#222d3a] text-slate-900 dark:text-white font-mono focus:ring-2 focus:ring-red-500 outline-hidden"
               />
             </div>
@@ -285,8 +302,12 @@ export const NewShelfItemModal: React.FC<NewShelfItemModalProps> = ({
               <input
                 type="number"
                 step="0.0001"
-                value={fatorHectoPorUnidade}
-                onChange={(e) => setFatorHectoPorUnidade(Number(e.target.value))}
+                min="0"
+                value={Number.isFinite(fatorHectoPorUnidade) ? fatorHectoPorUnidade : 0}
+                onChange={(e) => {
+                  const val = parseFloat(e.target.value);
+                  setFatorHectoPorUnidade(Number.isFinite(val) ? val : 0);
+                }}
                 className="w-full px-3.5 py-2 rounded-xl text-xs bg-slate-50 dark:bg-[#0d1117] border border-slate-200 dark:border-[#222d3a] text-slate-900 dark:text-white font-mono focus:ring-2 focus:ring-red-500 outline-hidden"
               />
             </div>
@@ -374,10 +395,11 @@ export const NewShelfItemModal: React.FC<NewShelfItemModalProps> = ({
             </button>
             <button
               type="submit"
-              className="px-5 py-2 rounded-xl text-xs font-black uppercase tracking-wider bg-red-600 hover:bg-red-500 text-white shadow-md transition-all flex items-center gap-1.5 cursor-pointer"
+              disabled={isSaving}
+              className="px-5 py-2 rounded-xl text-xs font-black uppercase tracking-wider bg-red-600 hover:bg-red-500 disabled:opacity-60 disabled:cursor-wait text-white shadow-md transition-all flex items-center gap-1.5 cursor-pointer"
             >
               <Check className="w-4 h-4" />
-              <span>Salvar Item em Shelf</span>
+              <span>{isSaving ? 'Salvando...' : 'Salvar Item em Shelf'}</span>
             </button>
           </div>
         </form>

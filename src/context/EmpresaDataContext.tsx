@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useState, useCallback, useRef } from 'react';
 import { syncIncremental } from '../utils/syncIncremental';
+import { startWifiRealtimeBridge } from '../utils/realtimeWifiClient';
 import { getHybridMetrics } from '../utils/hybridCacheService';
 import { exportJsonDbSnapshot, importJsonDbSnapshot, getJsonDbMetadata, JsonDbSnapshot } from '../utils/hybridJsonDatabase';
 import { triggerAutoSyncFromState } from '../services/bancoDadosSyncClient';
@@ -175,6 +176,9 @@ export function EmpresaDataProvider({
       if (typeof unsub === 'function') unsub();
     });
     unsubs.current = {};
+
+    if (!empresaId) return;
+    return startWifiRealtimeBridge(empresaId);
   }, [empresaId]);
 
   const subscribeCollection = useCallback(

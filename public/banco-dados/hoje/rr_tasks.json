@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "updatedAt": "2026-12-12T02:49:22.172Z",
+  "empresas": {
+    "demo": {
+      "tasksById": {},
+      "tombstones": {
+        "rr_test_1797042046289_unit": 1797042046293,
+        "rr_test_1797043762166_unit": 1797043762172
+      }
+    }
+  }
+}

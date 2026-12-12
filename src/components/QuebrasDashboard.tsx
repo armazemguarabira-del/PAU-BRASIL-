@@ -13,7 +13,8 @@ import {
   Line,
   PieChart,
   Pie,
-  LabelList
+  LabelList,
+  Legend
 } from 'recharts';
 import { 
   AlertTriangle,
@@ -60,6 +61,15 @@ import { PadraoOperacionalModal } from './PadraoOperacionalModal';
 import { Checklist5SModal } from './Checklist5SModal';
 import { IndicatorActionModal } from './IndicatorActionModal';
 import { QuadroAcoesDpo } from './QuadroAcoesDpo';
+import {
+  RgbGroup,
+  RgbGroupFilter,
+  RGB_GROUP_COSTS,
+  getRgbItemSpec,
+  matchesRgbFilter,
+  calculateRgbSummary,
+  buildMonthlyValorHlSeries
+} from '../utils/rgbQuebrasUtils';
 
 interface QuebrasDashboardProps {
   user: Usuario;
@@ -238,6 +248,27 @@ function QuebrasDashboardInner({ user, empresa, onBack, initialSubTab }: Quebras
   const [filterGrupo, setFilterGrupo] = useState<string>('TODOS');
   const [filterMotivo, setFilterMotivo] = useState<string>('TODOS');
   const [filterColaborador, setFilterColaborador] = useState<string>('TODOS');
+  const [rgbOnly, setRgbOnly] = useState<boolean>(false);
+  const [rgbGroupFilter, setRgbGroupFilter] = useState<RgbGroupFilter>('TODOS');
+
+  const handleSelectRgbGroup = (group: RgbGroup | 'TODOS_RGB' | 'GERAL') => {
+    if (group === 'GERAL') {
+      setRgbOnly(false);
+      setRgbGroupFilter('TODOS');
+      return;
+    }
+    if (group === 'TODOS_RGB') {
+      setRgbOnly(true);
+      setRgbGroupFilter('TODOS');
+      return;
+    }
+    if (rgbOnly && rgbGroupFilter === group) {
+      setRgbGroupFilter('TODOS');
+    } else {
+      setRgbOnly(true);
+      setRgbGroupFilter(group);
+    }
+  };
 
   const handleResetAllFilters = () => {
     clearAllFilters();
@@ -249,6 +280,8 @@ function QuebrasDashboardInner({ user, empresa, onBack, initialSubTab }: Quebras
     setFilterGrupo('TODOS');
     setFilterMotivo('TODOS');
     setFilterColaborador('TODOS');
+    setRgbOnly(false);
+    setRgbGroupFilter('TODOS');
   };
 
   const hasActiveHeaderFilters = filterArea !== 'TODAS' || 
@@ -256,7 +289,9 @@ function QuebrasDashboardInner({ user, empresa, onBack, initialSubTab }: Quebras
     filterEmbalagem !== 'TODAS' || 
     filterGrupo !== 'TODOS' || 
     filterMotivo !== 'TODOS' || 
-    filterColaborador !== 'TODOS' ||
+    filterColaborador !== 'TODOS' || 
+    rgbOnly ||
+    rgbGroupFilter !== 'TODOS' ||
     Boolean(startDate) || 
     Boolean(endDate);
   const [secondChartMode, setSecondChartMode] = useState<'grupo' | 'embalagem'>('grupo');
@@ -276,12 +311,12 @@ function QuebrasDashboardInner({ user, empresa, onBack, initialSubTab }: Quebras
   const [isActionModalOpen, setIsActionModalOpen] = useState(false);
   const [viewUnit, setViewUnit] = useState<'rs' | 'hl' | 'sku'>(() => {
     const saved = localStorage.getItem('dashboard_view_unit');
-    if (saved === 'rs' || saved === 'hl' || saved === 'sku') return saved;
+    if (saved === 'rs' || saved === 'hl') return saved;
     return 'rs';
   });
 
   useEffect(() => {
-    localStorage.setItem('dashboard_view_unit', viewUnit);
+    localStorage.setItem('dashboard_view_unit', viewUnit === 'hl' ? 'hl' : 'rs');
   }, [viewUnit]);
 
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
@@ -290,6 +325,10 @@ function QuebrasDashboardInner({ user, empresa, onBack, initialSubTab }: Quebras
   const [treeViewMode, setTreeViewMode] = useState<'diagram' | 'classic'>('diagram');
   const [skuPage, setSkuPage] = useState(1);
   const SKU_PAGE_SIZE = 15;
+
+  useEffect(() => {
+    setSkuPage(1);
+  }, [rgbOnly, rgbGroupFilter, filterArea, filterTurno, filterEmbalagem, filterGrupo, filterMotivo, filterColaborador, startDate, endDate]);
 
   const toggleTheme = () => {
     const nextTheme = theme === 'light' ? 'dark' : 'light';
@@ -446,6 +485,8 @@ function QuebrasDashboardInner({ user, empresa, onBack, initialSubTab }: Quebras
         }
       }
 
+      if (!matchesRgbFilter(q, rgbOnly, rgbGroupFilter)) return false;
+
       if (startDate || endDate) {
         let rowISO = '';
         if (q.dataISO) {
@@ -468,12 +509,22 @@ function QuebrasDashboardInner({ user, empresa, onBack, initialSubTab }: Quebras
       }
       return true;
     });
-  }, [quebras, filterArea, filterTurno, filterEmbalagem, filterGrupo, filterMotivo, filterColaborador, startDate, endDate]);
+  }, [quebras, filterArea, filterTurno, filterEmbalagem, filterGrupo, filterMotivo, filterColaborador, rgbOnly, rgbGroupFilter, startDate, endDate]);
 
   // Full Cross-Filtered Data for KPIs and Tables
   const crossFilteredData = useMemo(() => {
     return filterData(baseFilteredData);
   }, [baseFilteredData, filterData]);
+
+  // RGB Packaging Cost & Group Summary (600, 1L, 300)
+  const rgbSummary = useMemo(() => {
+    return calculateRgbSummary(crossFilteredData, rgbGroupFilter);
+  }, [crossFilteredData, rgbGroupFilter]);
+
+  // Month-by-Month Bar Chart Data (Valor R$ and Volume HL)
+  const monthlyEvolutionData = useMemo(() => {
+    return buildMonthlyValorHlSeries(crossFilteredData);
+  }, [crossFilteredData]);
 
   // Operational count of items collected by Ajudante / Operation
   const customOperationalCount = useMemo(() => {
@@ -749,6 +800,10 @@ function QuebrasDashboardInner({ user, empresa, onBack, initialSubTab }: Quebras
         const motivosList = Object.values(item.motivos)
           .sort((a, b) => b.qty - a.qty);
 
+        const rgbSpec = getRgbItemSpec({ codProduto: cod, descricao: item.desc });
+        const rgbUnitPkgCost = rgbSpec ? rgbSpec.custoEmbalagem : 0;
+        const rgbTotalPkgCost = rgbSpec ? Math.round(item.quantCx * rgbSpec.custoEmbalagem * 100) / 100 : 0;
+
         return {
           cod,
           desc: item.desc,
@@ -756,6 +811,9 @@ function QuebrasDashboardInner({ user, empresa, onBack, initialSubTab }: Quebras
           quantHE: Math.round(item.quantHE * 100) / 100,
           valorTotal: Math.round(item.valorTotal * 100) / 100,
           quant: viewUnit === 'sku' ? item.quantCx : viewUnit === 'hl' ? Math.round(item.quantHE * 100) / 100 : Math.round(item.valorTotal * 100) / 100,
+          rgbGroup: rgbSpec?.grupoRgb || null,
+          rgbUnitPkgCost,
+          rgbTotalPkgCost,
           topSetor: setoresList[0]?.setor || 'ARMAZEM',
           topSetorLabel: setoresList[0]?.label || 'Armazém',
           setoresList,
@@ -1310,7 +1368,7 @@ function QuebrasDashboardInner({ user, empresa, onBack, initialSubTab }: Quebras
             <CheckCircle2 className="w-3.5 h-3.5 text-emerald-300" /> Gerar Ações
           </button>
 
-          {/* REQUISITO 23: 3 SELETORES LADO A LADO: R$, HL, SKU */}
+          {/* SELETORES LADO A LADO: R$, HL, RGB */}
           <div className={`flex items-center p-1 rounded-xl border ${
             theme === 'dark' ? 'bg-[#131d38] border-slate-700/80' : 'bg-gray-100 border-gray-200/80'
           }`}>
@@ -1321,6 +1379,7 @@ function QuebrasDashboardInner({ user, empresa, onBack, initialSubTab }: Quebras
                   ? 'bg-emerald-600 text-white shadow-sm'
                   : (theme === 'dark' ? 'text-slate-400 hover:text-white' : 'text-slate-600 hover:text-slate-900')
               }`}
+              title="Exibir valores financeiros em R$"
             >
               R$
             </button>
@@ -1331,18 +1390,27 @@ function QuebrasDashboardInner({ user, empresa, onBack, initialSubTab }: Quebras
                   ? 'bg-blue-600 text-white shadow-sm'
                   : (theme === 'dark' ? 'text-slate-400 hover:text-white' : 'text-slate-600 hover:text-slate-900')
               }`}
+              title="Exibir volumes em Hectolitros (HL)"
             >
               HL
             </button>
             <button
-              onClick={() => setViewUnit('sku')}
-              className={`px-3 py-1.5 rounded-lg font-black text-[10px] uppercase tracking-wider transition-all border-none cursor-pointer ${
-                viewUnit === 'sku'
+              onClick={() => {
+                if (rgbOnly) {
+                  setRgbOnly(false);
+                  setRgbGroupFilter('TODOS');
+                } else {
+                  setRgbOnly(true);
+                }
+              }}
+              className={`px-3 py-1.5 rounded-lg font-black text-[10px] uppercase tracking-wider transition-all border-none cursor-pointer flex items-center gap-1 ${
+                rgbOnly
                   ? 'bg-amber-600 text-white shadow-sm'
                   : (theme === 'dark' ? 'text-slate-400 hover:text-white' : 'text-slate-600 hover:text-slate-900')
               }`}
+              title="Filtrar apenas pelos 21 itens RGB da planilha (grupos 600, 1L e 300) e calcular Custo por Embalagem"
             >
-              SKU
+              <span>RGB</span>
             </button>
           </div>
 
@@ -1531,6 +1599,53 @@ function QuebrasDashboardInner({ user, empresa, onBack, initialSubTab }: Quebras
                   ))}
                 </select>
               </div>
+              {/* Filtro rápido por Grupo RGB (1L / 300 / 600) */}
+              <div className="flex flex-col gap-1">
+                <span className={`text-[9px] font-black uppercase tracking-widest ${theme === 'dark' ? 'text-amber-300' : 'text-amber-700'}`}>
+                  Grupo RGB
+                </span>
+                <div className={`flex items-center p-0.5 rounded-lg border h-[28px] ${
+                  theme === 'dark' ? 'bg-[#1e2942] border-slate-600' : 'bg-slate-50 border-gray-200'
+                }`}>
+                  <button
+                    type="button"
+                    onClick={() => handleSelectRgbGroup('GERAL')}
+                    className={`px-2 py-0.5 rounded-md text-[10px] font-black uppercase cursor-pointer transition-all ${
+                      !rgbOnly
+                        ? 'bg-slate-700 text-white shadow-xs'
+                        : (theme === 'dark' ? 'text-slate-400 hover:text-white' : 'text-slate-600 hover:text-slate-900')
+                    }`}
+                  >
+                    Todos
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSelectRgbGroup('TODOS_RGB')}
+                    className={`px-2 py-0.5 rounded-md text-[10px] font-black uppercase cursor-pointer transition-all ${
+                      rgbOnly && rgbGroupFilter === 'TODOS'
+                        ? 'bg-amber-600 text-white shadow-xs'
+                        : (theme === 'dark' ? 'text-amber-300/80 hover:text-amber-200' : 'text-amber-700 hover:bg-amber-50')
+                    }`}
+                  >
+                    RGB
+                  </button>
+                  {(['600', '1L', '300'] as RgbGroup[]).map(grp => (
+                    <button
+                      key={grp}
+                      type="button"
+                      onClick={() => handleSelectRgbGroup(grp)}
+                      className={`px-2.5 py-0.5 rounded-md text-[10px] font-black uppercase cursor-pointer transition-all ${
+                        rgbOnly && rgbGroupFilter === grp
+                          ? 'bg-amber-500 text-slate-950 shadow-xs'
+                          : (theme === 'dark' ? 'text-slate-300 hover:text-white hover:bg-slate-700/60' : 'text-slate-700 hover:bg-amber-100/70')
+                      }`}
+                      title={`Filtrar apenas itens RGB do grupo ${grp} (Custo emb.: R$ ${RGB_GROUP_COSTS[grp].toLocaleString('pt-BR', { minimumFractionDigits: 2 })})`}
+                    >
+                      {grp}
+                    </button>
+                  ))}
+                </div>
+              </div>
             </div>
 
             <div className="flex items-center gap-2">
@@ -1667,6 +1782,101 @@ function QuebrasDashboardInner({ user, empresa, onBack, initialSubTab }: Quebras
 
           </div>
 
+          {/* INDICADOR TOTAL RGB & CUSTO POR EMBALAGEM (600, 1L, 300) */}
+          <div className={`p-4 rounded-xl border shadow-sm transition-colors ${
+            rgbOnly
+              ? (theme === 'dark'
+                  ? 'bg-gradient-to-r from-amber-950/50 via-[#131d38] to-[#131d38] border-amber-500/50 text-slate-100'
+                  : 'bg-gradient-to-r from-amber-50 via-white to-white border-amber-300 text-slate-900')
+              : (theme === 'dark'
+                  ? 'bg-[#131d38] border-slate-700/80 text-slate-100'
+                  : 'bg-white border-gray-200 text-slate-900')
+          }`}>
+            <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+              <div className="flex items-start sm:items-center gap-3">
+                <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border ${
+                  rgbOnly
+                    ? 'bg-amber-500 text-slate-950 border-amber-400'
+                    : (theme === 'dark' ? 'bg-amber-500/15 text-amber-300 border-amber-500/30' : 'bg-amber-50 text-amber-700 border-amber-200')
+                }`}>
+                  <Package className="w-5 h-5" />
+                </div>
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className={`text-[10px] font-black uppercase tracking-wider ${
+                      theme === 'dark' ? 'text-amber-300' : 'text-amber-800'
+                    }`}>
+                      INDICADOR TOTAL RGB — CUSTO POR EMBALAGEM
+                    </span>
+                    {rgbOnly && (
+                      <span className="px-2 py-0.5 rounded-md bg-amber-500 text-slate-950 text-[9px] font-black uppercase">
+                        Filtro RGB {rgbGroupFilter === 'TODOS' ? '(Todos 21 SKUs)' : `Grupo ${rgbGroupFilter}`}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 mt-1">
+                    <span className={`text-xl font-black tracking-tight ${theme === 'dark' ? 'text-white' : 'text-[#032b5e]'}`}>
+                      R$ {rgbSummary.totalCustoEmbalagem.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </span>
+                    <span className={`text-[11px] font-bold ${theme === 'dark' ? 'text-slate-300' : 'text-slate-600'}`}>
+                      {rgbSummary.totalUnidades.toLocaleString('pt-BR')} garrafas/emb. ({rgbSummary.distinctSkusCount} SKUs · {rgbSummary.totalOcorrencias} registros)
+                    </span>
+                    <span className={`text-[11px] font-bold ${theme === 'dark' ? 'text-emerald-400' : 'text-emerald-700'}`}>
+                      Avaria Produto: R$ {rgbSummary.totalValorProduto.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </span>
+                    <span className={`text-[11px] font-bold ${theme === 'dark' ? 'text-blue-300' : 'text-blue-700'}`}>
+                      Volume: {rgbSummary.totalVolumeHl.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} HL
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Group Cost Breakdown & One-Click Filter Buttons: 600, 1L, 300 */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 shrink-0">
+                {(['600', '1L', '300'] as RgbGroup[]).map(grp => {
+                  const gData = rgbSummary.byGroup[grp];
+                  const isActiveGroup = rgbOnly && rgbGroupFilter === grp;
+                  return (
+                    <button
+                      key={grp}
+                      type="button"
+                      onClick={() => handleSelectRgbGroup(grp)}
+                      className={`text-left px-3 py-2 rounded-xl border transition-all cursor-pointer ${
+                        isActiveGroup
+                          ? 'bg-amber-500 text-slate-950 border-amber-400 shadow-sm'
+                          : (theme === 'dark'
+                              ? 'bg-slate-900/70 border-slate-700 hover:border-amber-400/60 text-slate-100'
+                              : 'bg-slate-50 border-gray-200 hover:border-amber-400 text-slate-800')
+                      }`}
+                      title={`Clique para filtrar apenas o grupo RGB ${grp}`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] font-black uppercase tracking-wider">
+                          Grupo {grp}
+                        </span>
+                        <span className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded ${
+                          isActiveGroup
+                            ? 'bg-slate-950/15 text-slate-950'
+                            : (theme === 'dark' ? 'bg-slate-800 text-amber-300' : 'bg-amber-100 text-amber-800')
+                        }`}>
+                          R$ {gData.custoUnitario.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}/un
+                        </span>
+                      </div>
+                      <div className="text-sm font-black mt-1">
+                        R$ {gData.custoEmbalagemTotal.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                      </div>
+                      <div className={`text-[10px] font-semibold ${
+                        isActiveGroup ? 'text-slate-900' : (theme === 'dark' ? 'text-slate-400' : 'text-slate-500')
+                      }`}>
+                        {gData.unidades.toLocaleString('pt-BR')} un · {gData.volumeHlTotal.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} HL
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
           {/* CHARTS CONTAINER - TOP ROW (3 CHARTS) */}
           {crossFilteredData.length === 0 && (
             <div className="bg-slate-50 dark:bg-slate-900 border-2 border-dashed border-slate-300 dark:border-slate-700 rounded-2xl p-6 text-center mb-4 flex flex-col items-center justify-center">
@@ -1675,10 +1885,182 @@ function QuebrasDashboardInner({ user, empresa, onBack, initialSubTab }: Quebras
                 Nenhum dado importado para o período selecionado
               </h4>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 max-w-md mt-1">
-                Não existem lançamentos ou registros de quebras para os filtros aplicados. As métricas em R$, HL e SKU foram zeradas e nenhum gráfico fictício é gerado.
+                Não existem lançamentos ou registros de quebras para os filtros aplicados. As métricas em R$, HL e RGB foram zeradas e nenhum gráfico fictício é gerado.
               </p>
             </div>
           )}
+
+          {/* TOP MONTHLY BAR CHART: EVOLUÇÃO MÊS A MÊS (VALOR R$ & HECTOLITROS HL) */}
+          <div className={`p-4.5 rounded-xl border shadow-sm transition-colors ${
+            theme === 'dark' ? 'bg-[#131d38] border-slate-700/80 text-slate-100' : 'bg-white border-gray-200'
+          }`}>
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-3">
+              <div>
+                <h3 className={`font-sans font-black text-xs uppercase tracking-wider flex items-center gap-2 ${
+                  theme === 'dark' ? 'text-blue-300' : 'text-[#032b5e]'
+                }`}>
+                  <BarChart2 className="w-4 h-4 text-emerald-500" />
+                  EVOLUÇÃO MÊS A MÊS — VALOR (R$) E HECTOLITROS (HL)
+                </h3>
+                <span className="text-[10px] text-gray-400 font-bold block mt-0.5">
+                  Comparativo mensal em barras de perda financeira (R$) e volume perdido (HL) · Clique na barra do mês para filtrar o período
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className={`px-2.5 py-1 rounded-lg text-[10px] font-black border ${
+                  theme === 'dark' ? 'bg-rose-500/10 border-rose-500/30 text-rose-300' : 'bg-rose-50 border-rose-200 text-rose-700'
+                }`}>
+                  Total Valor: R$ {totalQuantReal.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                </span>
+                <span className={`px-2.5 py-1 rounded-lg text-[10px] font-black border ${
+                  theme === 'dark' ? 'bg-blue-500/10 border-blue-500/30 text-blue-300' : 'bg-blue-50 border-blue-200 text-blue-700'
+                }`}>
+                  Total Volume: {totalQuantHE.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} HL
+                </span>
+              </div>
+            </div>
+
+            <div className="h-[250px] w-full">
+              {monthlyEvolutionData.length === 0 ? (
+                <div className="w-full h-full flex items-center justify-center text-xs text-gray-400">
+                  Sem registros mensais disponíveis para os filtros selecionados.
+                </div>
+              ) : (
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={monthlyEvolutionData} margin={{ top: 20, right: 16, left: 8, bottom: 5 }} accessibilityLayer={false}>
+                    <CartesianGrid strokeDasharray="3 3" stroke={theme === 'dark' ? '#1e293b' : '#f1f5f9'} vertical={false} />
+                    <XAxis
+                      dataKey="monthLabel"
+                      stroke={theme === 'dark' ? '#cbd5e1' : '#334155'}
+                      fontSize={10}
+                      fontWeight={700}
+                      tickLine={false}
+                      axisLine={false}
+                    />
+                    <YAxis
+                      yAxisId="rs"
+                      orientation="left"
+                      stroke="#ef4444"
+                      fontSize={9.5}
+                      fontWeight={700}
+                      tickLine={false}
+                      axisLine={false}
+                      tickFormatter={(val: number) =>
+                        val >= 1000 ? `R$ ${(val / 1000).toFixed(1)}k` : `R$ ${val.toFixed(0)}`
+                      }
+                    />
+                    <YAxis
+                      yAxisId="hl"
+                      orientation="right"
+                      stroke="#3b82f6"
+                      fontSize={9.5}
+                      fontWeight={700}
+                      tickLine={false}
+                      axisLine={false}
+                      tickFormatter={(val: number) => `${val.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} HL`}
+                    />
+                    <Legend
+                      wrapperStyle={{ fontSize: '11px', fontWeight: 700, paddingTop: '6px' }}
+                    />
+                    <Tooltip
+                      contentStyle={{
+                        backgroundColor: theme === 'dark' ? '#0f172a' : '#fff',
+                        border: theme === 'dark' ? '2px solid #334155' : '2px solid #cbd5e1',
+                        borderRadius: '12px',
+                        padding: '10px 14px',
+                        fontSize: 12,
+                        color: theme === 'dark' ? '#f8fafc' : '#0f172a'
+                      }}
+                      formatter={(val: any, name: string) => {
+                        if (String(name).includes('Valor')) {
+                          return [`R$ ${Number(val).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, 'Valor (R$)'];
+                        }
+                        return [`${Number(val).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} HL`, 'Volume (HL)'];
+                      }}
+                      labelFormatter={(label: string, payload: any) => {
+                        const row = payload?.[0]?.payload;
+                        if (!row) return label;
+                        const rgbSuffix = row.custoEmbalagemRgb > 0
+                          ? ` · Emb. RGB: R$ ${row.custoEmbalagemRgb.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                          : '';
+                        return `${label} (${row.unidades.toLocaleString('pt-BR')} un${rgbSuffix})`;
+                      }}
+                    />
+                    <Bar
+                      yAxisId="rs"
+                      dataKey="valorRS"
+                      name="Valor (R$)"
+                      fill="#ef4444"
+                      radius={[4, 4, 0, 0]}
+                      maxBarSize={32}
+                      className="cursor-pointer"
+                      isAnimationActive={false}
+                      onClick={(entry: any) => {
+                        const mk = entry?.monthKey;
+                        if (!mk || !/^\d{4}-\d{2}$/.test(mk)) return;
+                        const [yr, mo] = mk.split('-').map(Number);
+                        const lastDay = new Date(yr, mo, 0).getDate();
+                        const mStart = `${mk}-01`;
+                        const mEnd = `${mk}-${String(lastDay).padStart(2, '0')}`;
+                        if (startDate === mStart && endDate === mEnd) {
+                          setStartDate('');
+                          setEndDate('');
+                        } else {
+                          setStartDate(mStart);
+                          setEndDate(mEnd);
+                        }
+                      }}
+                    >
+                      <LabelList
+                        dataKey="valorRS"
+                        position="top"
+                        fontSize={8.5}
+                        fontWeight={800}
+                        fill={theme === 'dark' ? '#fca5a5' : '#b91c1c'}
+                        formatter={(val: number) =>
+                          val >= 1000 ? `R$ ${(val / 1000).toFixed(1)}k` : `R$ ${val.toFixed(0)}`
+                        }
+                      />
+                    </Bar>
+                    <Bar
+                      yAxisId="hl"
+                      dataKey="volumeHL"
+                      name="Volume (HL)"
+                      fill="#3b82f6"
+                      radius={[4, 4, 0, 0]}
+                      maxBarSize={32}
+                      className="cursor-pointer"
+                      isAnimationActive={false}
+                      onClick={(entry: any) => {
+                        const mk = entry?.monthKey;
+                        if (!mk || !/^\d{4}-\d{2}$/.test(mk)) return;
+                        const [yr, mo] = mk.split('-').map(Number);
+                        const lastDay = new Date(yr, mo, 0).getDate();
+                        const mStart = `${mk}-01`;
+                        const mEnd = `${mk}-${String(lastDay).padStart(2, '0')}`;
+                        if (startDate === mStart && endDate === mEnd) {
+                          setStartDate('');
+                          setEndDate('');
+                        } else {
+                          setStartDate(mStart);
+                          setEndDate(mEnd);
+                        }
+                      }}
+                    >
+                      <LabelList
+                        dataKey="volumeHL"
+                        position="top"
+                        fontSize={8.5}
+                        fontWeight={800}
+                        fill={theme === 'dark' ? '#93c5fd' : '#1d4ed8'}
+                        formatter={(val: number) => `${Number(val).toFixed(1)} HL`}
+                      />
+                    </Bar>
+                  </BarChart>
+                </ResponsiveContainer>
+              )}
+            </div>
+          </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             
@@ -2628,7 +3010,9 @@ function QuebrasDashboardInner({ user, empresa, onBack, initialSubTab }: Quebras
                       <th className="p-2.5 text-left uppercase tracking-wider text-[9px]">Descrição</th>
                       <th className="p-2.5 text-left uppercase tracking-wider text-[9px]">Setor</th>
                       <th className="p-2.5 text-left uppercase tracking-wider text-[9px]">Motivo da Avaria (Cód.)</th>
+                      <th className="p-2.5 text-left uppercase tracking-wider text-[9px]">Grupo RGB</th>
                       <th className="p-2.5 text-right uppercase tracking-wider text-[9px]">Unidades Avariadas</th>
+                      <th className="p-2.5 text-right uppercase tracking-wider text-[9px]">Custo Embalagem RGB</th>
                       <th className="p-2.5 text-right uppercase tracking-wider text-[9px]">Impacto Financeiro</th>
                       <th className="p-2.5 text-right uppercase tracking-wider text-[9px]">Impacto em Hectolitro (HE)</th>
                     </tr>
@@ -2636,7 +3020,7 @@ function QuebrasDashboardInner({ user, empresa, onBack, initialSubTab }: Quebras
                   <tbody className={`divide-y ${theme === 'dark' ? 'divide-slate-800' : 'divide-gray-100'}`}>
                     {sortedSkus.length === 0 ? (
                       <tr>
-                        <td colSpan={8} className="p-6 text-center text-gray-400 font-bold uppercase text-[10px]">
+                        <td colSpan={10} className="p-6 text-center text-gray-400 font-bold uppercase text-[10px]">
                           Sem produtos no ranking para os filtros selecionados
                         </td>
                       </tr>
@@ -2702,7 +3086,29 @@ function QuebrasDashboardInner({ user, empresa, onBack, initialSubTab }: Quebras
                                 )}
                               </div>
                             </td>
+                            <td className="p-2.5">
+                              {item.rgbGroup ? (
+                                <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-black uppercase ${
+                                  theme === 'dark'
+                                    ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                                    : 'bg-amber-50 text-amber-800 border-amber-200'
+                                }`}>
+                                  RGB {item.rgbGroup} · R$ {item.rgbUnitPkgCost.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                                </span>
+                              ) : (
+                                <span className="text-[10px] text-slate-400 font-medium">—</span>
+                              )}
+                            </td>
                             <td className="p-2.5 text-right text-[#ef4444] font-black">{item.quantCx.toLocaleString('pt-BR')} un</td>
+                            <td className={`p-2.5 text-right font-bold font-mono ${
+                              item.rgbGroup
+                                ? (theme === 'dark' ? 'text-amber-300' : 'text-amber-700')
+                                : 'text-slate-400'
+                            }`}>
+                              {item.rgbGroup
+                                ? item.rgbTotalPkgCost.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
+                                : '—'}
+                            </td>
                             <td className={`p-2.5 text-right font-bold font-mono ${theme === 'dark' ? 'text-emerald-400' : 'text-emerald-700'}`}>
                               {item.valorTotal.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}
                             </td>

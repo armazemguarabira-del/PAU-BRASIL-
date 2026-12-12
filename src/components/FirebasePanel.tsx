@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { db, isCustomFirebaseConnected, getActiveConfig, isUsingCustomFirebase } from '../firebase';
 import { doc, getDocFromServer } from 'firebase/firestore';
-import { Save, RefreshCw, Trash2, Database, AlertCircle, CheckCircle2, Layers, Download, Upload, Zap, ShieldCheck, Calendar, ArrowRight, FolderArchive, Play, Clock, FileCheck, Radio, Activity, Table, CheckCheck, Filter } from 'lucide-react';
+import { Save, RefreshCw, Trash2, Database, AlertCircle, CheckCircle2, Layers, Download, Upload, Zap, ShieldCheck, Calendar, ArrowRight, FolderArchive, Play, Clock, FileCheck, Radio, Activity, Table, CheckCheck, Filter, Wifi, Copy } from 'lucide-react';
 import { getHybridMetrics, invalidateHybridCache } from '../utils/hybridCacheService';
 import { exportJsonDbSnapshot, importJsonDbSnapshot, getJsonDbMetadata, JsonDbSnapshot } from '../utils/hybridJsonDatabase';
 import { database } from '../database/database';
@@ -63,6 +63,27 @@ export default function FirebasePanel({ theme }: FirebasePanelProps = {}) {
   const [dedupLoading, setDedupLoading] = useState(false);
   const [dedupResult, setDedupResult] = useState<{ totalRequests: number; executedCalls: number; deduplicatedCalls: number; durationMs: number } | null>(null);
   const [routerStats, setRouterStats] = useState(DatabaseRouter.getInstance().getPerformanceStats());
+  const [wifiInfo, setWifiInfo] = useState<{
+    port?: number;
+    hostname?: string;
+    connectedDevices?: number;
+    lanAddresses?: Array<{ interfaceName: string; ip: string; url: string }>;
+  } | null>(null);
+  const [wifiMsg, setWifiMsg] = useState<string | null>(null);
+
+  const loadWifiNetworkInfo = async () => {
+    try {
+      const resp = await fetch('/api/wifi/network-info', { cache: 'no-store' });
+      if (resp.ok) {
+        const json = await resp.json();
+        setWifiInfo(json);
+      }
+    } catch (_) {}
+  };
+
+  useEffect(() => {
+    loadWifiNetworkInfo();
+  }, []);
 
   // Estados da Tabela de Migração (Item 18)
   const [selectedMigModulo, setSelectedMigModulo] = useState<string>('Todos');
@@ -1528,6 +1549,139 @@ export default function FirebasePanel({ theme }: FirebasePanelProps = {}) {
             <span>No menu lateral do console do Firebase, acesse <b>Firestore Database → Regras</b> e certifique-se de publicar permissões abertas para testes iniciais (ex: <code>allow read, write: if true;</code>) ou conforme suas diretrizes corporativas de segurança.</span>
           </li>
         </ol>
+      </div>
+
+      {/* HYBRID WI-FI + SERVER REAL-TIME CARD */}
+      <div className="g-card p-5 bg-[#0f1318]/60 border border-emerald-500/30 mt-6">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+          <div>
+            <h4 className="font-sans font-bold text-xs tracking-wider uppercase text-emerald-400 flex items-center gap-2">
+              <Wifi className="w-4 h-4" /> Modo Híbrido Wi-Fi + Servidor em Tempo Real (Sem Cota Firebase)
+            </h4>
+            <p className="text-xs text-[#6a7d92] mt-1">
+              Todos os aparelhos conectados no Wi-Fi sincronizam R&amp;R, TMR, FEFO, Shelf, Quebras e Veículos diretamente pelo servidor em tempo real e gravam em disco local.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={loadWifiNetworkInfo}
+            className="px-3 py-1.5 bg-[#151b23] border border-[#222d3a] text-[#e8eef5] hover:border-emerald-500/40 rounded-lg text-[10px] font-bold uppercase tracking-wider cursor-pointer flex items-center gap-1.5 shrink-0"
+          >
+            <RefreshCw className="w-3.5 h-3.5" /> Atualizar Rede
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mb-4">
+          <div className="p-3.5 rounded-xl bg-[#07090d] border border-[#222d3a]">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-[#6a7d92] block mb-1">
+              Endereço para Celulares / Coletores no Wi-Fi
+            </span>
+            {wifiInfo?.lanAddresses && wifiInfo.lanAddresses.length > 0 ? (
+              <div className="flex flex-col gap-1.5">
+                {wifiInfo.lanAddresses.map((addr) => (
+                  <div key={addr.url} className="flex items-center justify-between gap-2 text-xs font-mono text-emerald-300">
+                    <span className="truncate">{addr.url}</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(addr.url);
+                        setWifiMsg(`Copiado: ${addr.url}`);
+                      }}
+                      className="px-2 py-0.5 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 rounded text-[10px] font-bold cursor-pointer flex items-center gap-1 shrink-0"
+                    >
+                      <Copy className="w-3 h-3" /> Copiar
+                    </button>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <span className="text-xs font-mono text-emerald-300 break-all">
+                {typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000'}
+              </span>
+            )}
+          </div>
+
+          <div className="p-3.5 rounded-xl bg-[#07090d] border border-[#222d3a] flex flex-col justify-between">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-[#6a7d92] block mb-1">
+              Dispositivos Conectados no Canal Wi-Fi Ao Vivo
+            </span>
+            <div className="flex items-baseline gap-2">
+              <span className="text-xl font-black text-emerald-400 font-mono">
+                {wifiInfo?.connectedDevices ?? 0}
+              </span>
+              <span className="text-[11px] text-slate-400">
+                sessão(ões) em tempo real ({wifiInfo?.hostname || 'servidor ativo'})
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5 mb-3">
+          <button
+            type="button"
+            onClick={async () => {
+              try {
+                const resp = await fetch('/api/wifi/snapshot/export?empresaId=demo');
+                const data = await resp.json();
+                const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `armazem_wifi_backup_${new Date().toISOString().slice(0, 10)}.json`;
+                a.click();
+                URL.revokeObjectURL(url);
+                setWifiMsg('Backup completo do canal Wi-Fi exportado!');
+              } catch (err) {
+                setWifiMsg('Erro ao exportar backup Wi-Fi.');
+              }
+            }}
+            className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold uppercase tracking-wider cursor-pointer flex items-center gap-1.5"
+          >
+            <Download className="w-3.5 h-3.5" /> Exportar Backup Wi-Fi (JSON)
+          </button>
+
+          <label className="px-4 py-2 bg-[#151b23] hover:border-emerald-500/40 border border-[#222d3a] text-[#e8eef5] rounded-lg text-xs font-bold uppercase tracking-wider cursor-pointer flex items-center gap-1.5">
+            <Upload className="w-3.5 h-3.5" /> Importar Backup (JSON)
+            <input
+              type="file"
+              accept=".json,application/json"
+              className="hidden"
+              onChange={async (e) => {
+                const file = e.target.files?.[0];
+                if (!file) return;
+                try {
+                  const text = await file.text();
+                  const parsed = JSON.parse(text);
+                  const resp = await fetch('/api/wifi/snapshot/import', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                      empresaId: parsed.empresaId || 'demo',
+                      channels: parsed.channels || {}
+                    })
+                  });
+                  if (resp.ok) {
+                    setWifiMsg('Backup Wi-Fi importado e sincronizado com todos os aparelhos!');
+                  } else {
+                    setWifiMsg('Arquivo de backup inválido.');
+                  }
+                } catch {
+                  setWifiMsg('Erro ao ler arquivo JSON.');
+                } finally {
+                  e.target.value = '';
+                }
+              }}
+            />
+          </label>
+        </div>
+
+        {wifiMsg && (
+          <p className="text-xs text-emerald-300 font-medium mb-2">{wifiMsg}</p>
+        )}
+
+        <p className="text-[11px] text-[#6a7d92] leading-relaxed">
+          Para rodar 100% interno no Wi-Fi sem internet em um computador do armazém: baixe o projeto, execute <code className="text-emerald-300">npm install</code>, <code className="text-emerald-300">npm run build</code> e <code className="text-emerald-300">npm start</code>, e abra o endereço IP exibido acima nos celulares conectados ao mesmo Wi-Fi.
+        </p>
       </div>
 
     </div>

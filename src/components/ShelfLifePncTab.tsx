@@ -93,7 +93,7 @@ export const ShelfLifePncTab: React.FC<ShelfLifePncTabProps> = ({
   onRefresh,
   onNavigateToDespejo
 }) => {
-  const empresaId = empresa?.id || 'demo';
+  const empresaId = empresa?.id || user?.empresaId || 'demo';
   const todayISO = new Date().toISOString().substring(0, 10);
 
   // Subtab navigation: 1. PNC (Quarentena/Escoamento), 2. Shelf (Vencidos), 3. Aderência ao Despejo
@@ -505,8 +505,16 @@ export const ShelfLifePncTab: React.FC<ShelfLifePncTabProps> = ({
     const shelfTotalUnidades = filteredShelfItems.reduce((acc, i) => acc + (Number(i.quantidadeUnidades) || 0), 0);
     const shelfTotalHectolitros = filteredShelfItems.reduce((acc, i) => acc + (Number(i.hectolitros) || 0), 0);
     const shelfTotalValor = filteredShelfItems.reduce((acc, i) => acc + (Number(i.valorTotal) || 0), 0);
-    const shelfDespejadosCount = filteredShelfItems.filter(i => i.statusDespejo === 'Concluído').length;
-    const shelfPendentesCount = filteredShelfItems.filter(i => i.statusDespejo !== 'Concluído').length;
+    const shelfDespejados = filteredShelfItems.filter(i => i.statusDespejo === 'Concluído');
+    const shelfPendentes = filteredShelfItems.filter(i => i.statusDespejo !== 'Concluído');
+    const shelfDespejadosCount = shelfDespejados.length;
+    const shelfPendentesCount = shelfPendentes.length;
+    const shelfDespejadoUnidades = shelfDespejados.reduce((acc, i) => acc + (Number(i.quantidadeUnidades) || 0), 0);
+    const shelfDespejadoHl = shelfDespejados.reduce((acc, i) => acc + (Number(i.hectolitros) || 0), 0);
+    const shelfPendenteUnidades = shelfPendentes.reduce((acc, i) => acc + (Number(i.quantidadeUnidades) || 0), 0);
+    const shelfPendenteHl = shelfPendentes.reduce((acc, i) => acc + (Number(i.hectolitros) || 0), 0);
+    const shelfPendenteValor = shelfPendentes.reduce((acc, i) => acc + (Number(i.valorTotal) || 0), 0);
+    const shelfTaxaDespejoPct = shelfTotalUnidades > 0 ? Math.round((shelfDespejadoUnidades / shelfTotalUnidades) * 100) : 0;
 
     return {
       pncSkus: activePncList.length,
@@ -519,7 +527,13 @@ export const ShelfLifePncTab: React.FC<ShelfLifePncTabProps> = ({
       shelfTotalHectolitros: Number(shelfTotalHectolitros.toFixed(4)),
       shelfTotalValor: Number(shelfTotalValor.toFixed(2)),
       shelfDespejadosCount,
-      shelfPendentesCount
+      shelfPendentesCount,
+      shelfDespejadoUnidades,
+      shelfDespejadoHl: Number(shelfDespejadoHl.toFixed(4)),
+      shelfPendenteUnidades,
+      shelfPendenteHl: Number(shelfPendenteHl.toFixed(4)),
+      shelfPendenteValor: Number(shelfPendenteValor.toFixed(2)),
+      shelfTaxaDespejoPct
     };
   }, [activePncList, filteredShelfItems]);
 
@@ -719,45 +733,43 @@ export const ShelfLifePncTab: React.FC<ShelfLifePncTabProps> = ({
         </div>
       )}
 
-      {/* NAVEGAÇÃO PRINCIPAL DE SUB-GUIAS (PNC / SHELF / ADERÊNCIA) */}
-      <div className="flex items-center justify-between flex-wrap gap-3 bg-white dark:bg-[#151b23] p-2 rounded-2xl border border-slate-200 dark:border-[#222d3a] shadow-xs">
+      {/* NAVEGAÇÃO PRINCIPAL DE SUB-GUIAS (PNC / SHELF) */}
+      <div className="flex items-center justify-between flex-wrap gap-3 bg-white dark:bg-[#11151c] p-2 rounded-xl border border-slate-200 dark:border-slate-800">
         <div className="flex items-center gap-2 flex-wrap">
-          {/* Subtab 1: PNC */}
           <button
             type="button"
             onClick={() => setActiveSubTab('pnc')}
-            className={`px-4 py-2.5 rounded-xl font-black text-xs uppercase tracking-wider transition-all cursor-pointer flex items-center gap-2 ${
+            className={`px-4 py-2 rounded-lg font-bold text-xs uppercase tracking-wider transition-colors cursor-pointer flex items-center gap-2 whitespace-nowrap ${
               activeSubTab === 'pnc'
-                ? 'bg-rose-600 text-white shadow-md'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-[#161b22]'
+                ? 'bg-rose-600 text-white'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
           >
             <ShieldAlert className="w-4 h-4" />
-            <span>1. PNC (Quarentena & Escoamento)</span>
-            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-              activeSubTab === 'pnc' ? 'bg-white/25 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+            <span>1. PNC (Quarentena &amp; Escoamento)</span>
+            <span className={`font-mono tabular-nums text-[11px] font-bold ${
+              activeSubTab === 'pnc' ? 'text-white/90' : 'text-slate-500 dark:text-slate-400'
             }`}>
-              {pncOfficialCount > 0 ? pncOfficialCount : activePncList.length}
+              ({pncOfficialCount > 0 ? pncOfficialCount : activePncList.length})
             </span>
           </button>
 
-          {/* Subtab 2: SHELF */}
           <button
             type="button"
             onClick={() => setActiveSubTab('shelf')}
-            className={`px-4 py-2.5 rounded-xl font-black text-xs uppercase tracking-wider transition-all cursor-pointer flex items-center gap-2 relative ${
+            className={`px-4 py-2 rounded-lg font-bold text-xs uppercase tracking-wider transition-colors cursor-pointer flex items-center gap-2 whitespace-nowrap ${
               activeSubTab === 'shelf'
-                ? 'bg-gradient-to-r from-red-600 to-rose-700 text-white shadow-md'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-[#161b22]'
+                ? 'bg-rose-600 text-white'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
           >
             <PackageX className="w-4 h-4" />
             <span>2. SHELF (Produtos Vencidos no Armazém)</span>
             {shelfItems.length > 0 && (
-              <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold animate-pulse ${
-                activeSubTab === 'shelf' ? 'bg-white/30 text-white' : 'bg-rose-600 text-white'
+              <span className={`font-mono tabular-nums text-[11px] font-bold ${
+                activeSubTab === 'shelf' ? 'text-white/90' : 'text-rose-500 dark:text-rose-400'
               }`}>
-                {shelfItems.length}
+                ({shelfItems.length})
               </span>
             )}
           </button>
@@ -767,9 +779,9 @@ export const ShelfLifePncTab: React.FC<ShelfLifePncTabProps> = ({
           <button
             type="button"
             onClick={() => exportToExcel(activeSubTab)}
-            className="px-3.5 py-2 rounded-xl text-xs font-bold bg-white dark:bg-[#161b22] hover:bg-slate-50 dark:hover:bg-[#1f242c] text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-[#2b313a] flex items-center gap-1.5 cursor-pointer shadow-2xs"
+            className="px-3.5 py-2 rounded-lg text-xs font-bold bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
           >
-            <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
+            <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-500" />
             <span>Exportar Excel</span>
           </button>
         )}
@@ -783,11 +795,11 @@ export const ShelfLifePncTab: React.FC<ShelfLifePncTabProps> = ({
       )}
 
       {/* ========================================================================= */}
-      {/* SUB-GUIAS 2 OU 3: SHELF & ADERÊNCIA AO DESPEJO                            */}
+      {/* CABEÇALHO/FILTROS EXCLUSIVO DA SUB-GUIA ADERÊNCIA AO DESPEJO              */}
       {/* ========================================================================= */}
-      {activeSubTab !== 'pnc' && (
-        <>
-          {/* HEADER PRINCIPAL DO SHELF */}
+      {activeSubTab === 'aderencia' && (
+        <div className="flex flex-col gap-4">
+          {/* HEADER PRINCIPAL DE ADERÊNCIA */}
           <div className="bg-white dark:bg-[#151b23] p-5 sm:p-6 rounded-2xl border border-slate-200 dark:border-[#222d3a] shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
             <div className="flex items-start sm:items-center gap-3.5">
               <div className="p-3 rounded-2xl bg-gradient-to-br from-rose-500 to-amber-600 text-white shadow-md">
@@ -1028,87 +1040,57 @@ export const ShelfLifePncTab: React.FC<ShelfLifePncTabProps> = ({
                 )}
               </div>
 
-              {activeSubTab === 'shelf' && (
-                <div className="flex items-center gap-2 flex-wrap">
-                  <select
-                    value={filterOrigemShelf}
-                    onChange={e => setFilterOrigemShelf(e.target.value as any)}
-                    className="px-2.5 py-1.5 text-xs rounded-xl bg-slate-50 dark:bg-[#0d1117] border border-slate-200 dark:border-[#222d3a] text-slate-800 dark:text-slate-200 font-bold focus:outline-hidden"
-                  >
-                    <option value="todos">Origem Shelf: Todas</option>
-                    <option value="vencido_armazem">☠️ Vencido no Armazém</option>
-                    <option value="excedeu_30d_pnc">⏰ Estourou 30d no PNC</option>
-                  </select>
-
-                  <select
-                    value={filterStatusDespejo}
-                    onChange={e => setFilterStatusDespejo(e.target.value as any)}
-                    className="px-2.5 py-1.5 text-xs rounded-xl bg-slate-50 dark:bg-[#0d1117] border border-slate-200 dark:border-[#222d3a] text-slate-800 dark:text-slate-200 font-bold focus:outline-hidden"
-                  >
-                    <option value="todos">Status Despejo: Todos</option>
-                    <option value="Pendente">🟡 Fila de Despejo (Pendente)</option>
-                    <option value="Concluído">🟢 Despejado pelo Ajudante</option>
-                  </select>
-                </div>
-              )}
-
-              {activeSubTab === 'aderencia' && (
-                <div className="flex items-center gap-2 flex-wrap">
-                  <select
-                    value={filterStatusDespejo}
-                    onChange={e => setFilterStatusDespejo(e.target.value as any)}
-                    className="px-2.5 py-1.5 text-xs rounded-xl bg-slate-50 dark:bg-[#0d1117] border border-slate-200 dark:border-[#222d3a] text-slate-800 dark:text-slate-200 font-bold focus:outline-hidden"
-                  >
-                    <option value="todos">Status Tarefa: Todas</option>
-                    <option value="Pendente">🟡 Aguardando Ajudante (Pendente)</option>
-                    <option value="Concluído">🟢 Executado / Despejado</option>
-                  </select>
-                </div>
-              )}
+              <div className="flex items-center gap-2 flex-wrap">
+                <select
+                  value={filterStatusDespejo}
+                  onChange={e => setFilterStatusDespejo(e.target.value as any)}
+                  className="px-2.5 py-1.5 text-xs rounded-xl bg-slate-50 dark:bg-[#0d1117] border border-slate-200 dark:border-[#222d3a] text-slate-800 dark:text-slate-200 font-bold focus:outline-hidden"
+                >
+                  <option value="todos">Status Tarefa: Todas</option>
+                  <option value="Pendente">🟡 Aguardando Ajudante (Pendente)</option>
+                  <option value="Concluído">🟢 Executado / Despejado</option>
+                </select>
+              </div>
             </div>
           </div>
+        </div>
+      )}
 
       {/* ========================================================================= */}
-      {/* SUB-GUIA 2: SHELF - PRODUTOS VENCIDOS NO ARMAZÉM OU >30 DIAS NO PNC       */}
+      {/* SUB-GUIA 2: SHELF - PRODUTOS VENCIDOS NO ARMAZÉM (LAYOUT AMPLO)           */}
       {/* ========================================================================= */}
       {activeSubTab === 'shelf' && (
-        <div className="flex flex-col gap-4">
-          {/* BANNER SHELF COM AÇÕES OPERACIONAIS */}
-          <div className="p-5 rounded-2xl bg-gradient-to-r from-red-950/60 via-slate-900/70 to-slate-900/60 border border-red-500/40 text-xs flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4 shadow-md">
-            <div className="flex items-center gap-3.5">
-              <div className="p-2.5 rounded-2xl bg-red-600 text-white shrink-0 shadow-lg shadow-red-600/30">
+        <div className="w-full flex flex-col gap-5">
+          {/* CABEÇALHO UNIFICADO DE SHELF LIFE */}
+          <div className="w-full bg-white dark:bg-[#11151c] px-6 py-4 rounded-xl border border-slate-200 dark:border-slate-800 flex flex-col xl:flex-row xl:items-center justify-between gap-4">
+            <div className="flex items-start sm:items-center gap-3.5">
+              <div className="p-2.5 rounded-xl bg-rose-500/10 text-rose-500 border border-rose-500/20 shrink-0">
                 <PackageX className="w-6 h-6" />
               </div>
               <div>
-                <div className="flex items-center gap-2">
-                  <h4 className="font-black text-red-300 uppercase tracking-wider text-sm">
-                    Produtos Vencidos no Armazém (Shelf Life)
-                  </h4>
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-red-500/20 text-red-300 border border-red-500/40">
-                    {filteredShelfItems.length} Itens
-                  </span>
-                </div>
-                <p className="text-[11px] text-slate-300 mt-1 max-w-2xl">
-                  Itens recolhidos em shelf com conversão automática de <strong>Unidades para Hectolitros (hL)</strong> e <strong>Perda Financeira (R$)</strong> de acordo com o cadastro de produtos. Monitore o status de despejo de cada item.
+                <h2 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white tracking-tight uppercase">
+                  Produtos Vencidos no Armazém (Shelf Life)
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Centro 533 · Conversão automática de unidades vencidas para Hectolitros (hL) e Perda Financeira (R$), com rastreio de despejo.
                 </p>
               </div>
             </div>
 
-            {/* BOTÕES DE AÇÃO: NOVO, IMPORTAR, DESPEJAR */}
-            <div className="flex items-center gap-2 shrink-0 flex-wrap">
+            <div className="flex items-center gap-2 flex-wrap shrink-0">
               <button
                 type="button"
                 onClick={() => setShowNewShelfModal(true)}
-                className="px-3.5 py-2 rounded-xl text-xs font-black uppercase tracking-wider bg-red-600 hover:bg-red-500 text-white shadow-xs cursor-pointer flex items-center gap-1.5 transition-all"
+                className="px-3.5 py-2 rounded-lg text-xs font-extrabold uppercase tracking-wider bg-rose-600 hover:bg-rose-500 text-white cursor-pointer flex items-center gap-1.5 transition-colors whitespace-nowrap"
               >
                 <Plus className="w-3.5 h-3.5" />
-                <span>+ Novo Item Shelf</span>
+                <span>Novo Item Shelf</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setShowImportShelfModal(true)}
-                className="px-3.5 py-2 rounded-xl text-xs font-bold bg-white/10 hover:bg-white/20 text-white border border-white/20 cursor-pointer flex items-center gap-1.5 transition-all"
+                className="px-3.5 py-2 rounded-lg text-xs font-bold bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 cursor-pointer flex items-center gap-1.5 transition-colors whitespace-nowrap"
               >
                 <Upload className="w-3.5 h-3.5" />
                 <span>Importar em Massa</span>
@@ -1137,134 +1119,296 @@ export const ShelfLifePncTab: React.FC<ShelfLifePncTabProps> = ({
                     }
                   });
                 }}
-                className="px-3.5 py-2 rounded-xl text-xs font-black uppercase tracking-wider bg-rose-700 hover:bg-rose-600 text-white shadow-xs cursor-pointer flex items-center gap-1.5 transition-all"
+                className="px-3.5 py-2 rounded-lg text-xs font-bold bg-slate-100 dark:bg-slate-800 hover:bg-rose-600 hover:text-white text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700 cursor-pointer flex items-center gap-1.5 transition-colors whitespace-nowrap"
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 <span>Despejar Pendentes ({kpis.shelfPendentesCount})</span>
               </button>
+
+              <button
+                type="button"
+                onClick={handleSyncValidades}
+                className="px-3.5 py-2 rounded-lg text-xs font-bold bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 cursor-pointer flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                title="Sincronizar coleta de validades"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Sincronizar ({validadesList.length})</span>
+              </button>
             </div>
           </div>
 
-          {/* BARRA DE CONTROLE DE MODO DE EXIBIÇÃO: GRÁFICOS & TABELA */}
-          <div className="flex items-center justify-between flex-wrap gap-2 bg-white dark:bg-[#151b23] p-3 rounded-2xl border border-slate-200 dark:border-[#222d3a] shadow-xs">
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-black uppercase text-slate-500 dark:text-slate-400">
-                Visualização:
-              </span>
-              <div className="flex items-center gap-1 bg-slate-100 dark:bg-[#0d1117] p-1 rounded-xl border border-slate-200 dark:border-[#222d3a]">
-                <button
-                  type="button"
-                  onClick={() => setShelfViewMode('ambos')}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
-                    shelfViewMode === 'ambos'
-                      ? 'bg-white dark:bg-[#1f242c] text-red-600 dark:text-red-400 shadow-2xs font-black'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
-                  }`}
-                >
-                  <BarChart3 className="w-3.5 h-3.5" />
-                  <span>Gráficos & Tabela</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShelfViewMode('graficos')}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
-                    shelfViewMode === 'graficos'
-                      ? 'bg-white dark:bg-[#1f242c] text-red-600 dark:text-red-400 shadow-2xs font-black'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
-                  }`}
-                >
-                  <BarChart3 className="w-3.5 h-3.5" />
-                  <span>Apenas Gráficos</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShelfViewMode('tabela')}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
-                    shelfViewMode === 'tabela'
-                      ? 'bg-white dark:bg-[#1f242c] text-red-600 dark:text-red-400 shadow-2xs font-black'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
-                  }`}
-                >
-                  <TableIcon className="w-3.5 h-3.5" />
-                  <span>Apenas Tabela</span>
-                </button>
+          {/* FAIXA ÚNICA DE KPIS EXECUTIVOS */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+            <div className="bg-white dark:bg-[#11151c] p-5 rounded-xl border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+              <div>
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block">
+                  Perda Financeira Total
+                </span>
+                <span className="text-2xl font-extrabold font-mono tabular-nums text-rose-600 dark:text-rose-400 mt-1 block">
+                  {kpis.shelfTotalValor.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}
+                </span>
+                <span className="text-xs text-slate-500 dark:text-slate-400 mt-1 block font-mono tabular-nums">
+                  {kpis.shelfSkus} lançamentos · Centro 533
+                </span>
+              </div>
+              <div className="p-2.5 rounded-lg bg-rose-500/10 text-rose-500 shrink-0">
+                <DollarSign className="w-5 h-5" />
               </div>
             </div>
 
-            <div className="flex items-center gap-4 text-xs font-mono">
-              <span className="text-slate-500">
-                Total Unidades: <strong className="text-slate-900 dark:text-white font-bold">{kpis.shelfTotalUnidades} un</strong>
-              </span>
-              <span className="text-slate-500">
-                Volume: <strong className="text-blue-600 dark:text-blue-400 font-bold">{kpis.shelfTotalHectolitros} hL</strong>
-              </span>
-              <span className="text-slate-500">
-                Perda Total: <strong className="text-red-600 dark:text-red-400 font-bold">{kpis.shelfTotalValor.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</strong>
-              </span>
+            <div className="bg-white dark:bg-[#11151c] p-5 rounded-xl border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+              <div>
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block">
+                  Volume Perdido (hL)
+                </span>
+                <span className="text-2xl font-extrabold font-mono tabular-nums text-sky-600 dark:text-sky-400 mt-1 block">
+                  {kpis.shelfTotalHectolitros.toFixed(4)} <span className="text-sm font-bold">hL</span>
+                </span>
+                <span className="text-xs text-slate-500 dark:text-slate-400 mt-1 block font-mono tabular-nums">
+                  {kpis.shelfTotalUnidades.toLocaleString('pt-BR')} unidades vencidas
+                </span>
+              </div>
+              <div className="p-2.5 rounded-lg bg-sky-500/10 text-sky-500 shrink-0">
+                <Layers className="w-5 h-5" />
+              </div>
+            </div>
+
+            <div className="bg-white dark:bg-[#11151c] p-5 rounded-xl border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+              <div>
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block">
+                  Executado / Despejado
+                </span>
+                <span className="text-2xl font-extrabold font-mono tabular-nums text-emerald-600 dark:text-emerald-400 mt-1 block">
+                  {kpis.shelfTaxaDespejoPct}%{' '}
+                  <span className="text-sm font-bold text-slate-500 dark:text-slate-400">
+                    ({kpis.shelfDespejadoUnidades} un)
+                  </span>
+                </span>
+                <span className="text-xs text-emerald-600 dark:text-emerald-400/90 mt-1 block font-mono tabular-nums">
+                  {kpis.shelfDespejadoHl.toFixed(4)} hL descartados
+                </span>
+              </div>
+              <div className="p-2.5 rounded-lg bg-emerald-500/10 text-emerald-500 shrink-0">
+                <CheckCircle2 className="w-5 h-5" />
+              </div>
+            </div>
+
+            <div className="bg-white dark:bg-[#11151c] p-5 rounded-xl border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+              <div>
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block">
+                  Pendente na Baia
+                </span>
+                <span className="text-2xl font-extrabold font-mono tabular-nums text-slate-900 dark:text-white mt-1 block">
+                  {kpis.shelfPendenteUnidades.toLocaleString('pt-BR')}{' '}
+                  <span className="text-sm font-bold text-slate-500 dark:text-slate-400">un</span>
+                </span>
+                <span className="text-xs text-slate-500 dark:text-slate-400 mt-1 block font-mono tabular-nums">
+                  {kpis.shelfPendenteValor.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })} · {kpis.shelfPendenteHl.toFixed(4)} hL
+                </span>
+              </div>
+              <div className="p-2.5 rounded-lg bg-amber-500/10 text-amber-500 shrink-0">
+                <Clock className="w-5 h-5" />
+              </div>
             </div>
           </div>
 
-          {/* SEÇÃO 1: GRÁFICOS ANALÍTICOS DE SHELF */}
+          {/* BARRA COMPACTA DE BUSCA, PERÍODO E MODO DE VISUALIZAÇÃO */}
+          <div className="w-full bg-white dark:bg-[#11151c] px-5 py-3.5 rounded-xl border border-slate-200 dark:border-slate-800 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2.5 flex-1">
+              <div className="relative min-w-[240px] flex-1 max-w-md">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  placeholder="Buscar código SKU, produto ou lote..."
+                  value={searchTerm}
+                  onChange={e => setSearchTerm(e.target.value)}
+                  className="w-full pl-9 pr-7 py-1.5 text-xs rounded-lg bg-slate-50 dark:bg-[#0d1218] border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white placeholder-slate-400 focus:outline-hidden focus:ring-2 focus:ring-rose-500"
+                />
+                {searchTerm && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchTerm('')}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs cursor-pointer"
+                  >
+                    ✕
+                  </button>
+                )}
+              </div>
+
+              <select
+                value={filterPeriodo}
+                onChange={e => {
+                  const val = e.target.value as any;
+                  setFilterPeriodo(val);
+                  if (val === 'ano_2026') {
+                    setFilterDataInicio('2026-01-01');
+                    setFilterDataFim('2026-12-31');
+                  } else if (val === 'todos') {
+                    setFilterDataInicio('');
+                    setFilterDataFim('');
+                  }
+                }}
+                className="px-2.5 py-1.5 text-xs rounded-lg bg-slate-50 dark:bg-[#0d1218] border border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-200 font-semibold focus:outline-hidden"
+              >
+                <option value="todos">Todo o Histórico</option>
+                <option value="ano_2026">Ano 2026</option>
+                <option value="personalizado">Período Customizado</option>
+              </select>
+
+              <div className="flex items-center gap-1.5">
+                <span className="text-[11px] text-slate-500">De:</span>
+                <input
+                  type="date"
+                  value={filterDataInicio}
+                  onChange={e => {
+                    setFilterDataInicio(e.target.value);
+                    setFilterPeriodo('personalizado');
+                  }}
+                  className="px-2 py-1 text-xs rounded-lg bg-slate-50 dark:bg-[#0d1218] border border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-200 font-mono"
+                />
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <span className="text-[11px] text-slate-500">Até:</span>
+                <input
+                  type="date"
+                  value={filterDataFim}
+                  onChange={e => {
+                    setFilterDataFim(e.target.value);
+                    setFilterPeriodo('personalizado');
+                  }}
+                  className="px-2 py-1 text-xs rounded-lg bg-slate-50 dark:bg-[#0d1218] border border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-200 font-mono"
+                />
+              </div>
+
+              <select
+                value={filterStatusDespejo}
+                onChange={e => setFilterStatusDespejo(e.target.value as any)}
+                className="px-2.5 py-1.5 text-xs rounded-lg bg-slate-50 dark:bg-[#0d1218] border border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-200 font-semibold focus:outline-hidden"
+              >
+                <option value="todos">Status Despejo: Todos</option>
+                <option value="Pendente">Pendente na Baia</option>
+                <option value="Concluído">Despejado (Concluído)</option>
+              </select>
+
+              {(filterDataInicio || filterDataFim || filterPeriodo !== 'todos' || filterStatusDespejo !== 'todos' || searchTerm) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchTerm('');
+                    setFilterDataInicio('');
+                    setFilterDataFim('');
+                    setFilterPeriodo('todos');
+                    setFilterStatusDespejo('todos');
+                  }}
+                  className="text-xs text-rose-500 hover:text-rose-400 font-semibold cursor-pointer px-1.5"
+                >
+                  Limpar
+                </button>
+              )}
+            </div>
+
+            {/* MODO DE VISUALIZAÇÃO */}
+            <div className="flex items-center gap-1 bg-slate-100 dark:bg-[#0d1218] p-1 rounded-lg border border-slate-200 dark:border-slate-800 shrink-0 self-start xl:self-auto">
+              <button
+                type="button"
+                onClick={() => setShelfViewMode('ambos')}
+                className={`px-3 py-1 rounded-md text-xs font-bold transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
+                  shelfViewMode === 'ambos'
+                    ? 'bg-white dark:bg-slate-800 text-rose-600 dark:text-rose-400 shadow-2xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                <BarChart3 className="w-3.5 h-3.5" />
+                <span>Gráficos & Tabela</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShelfViewMode('graficos')}
+                className={`px-3 py-1 rounded-md text-xs font-bold transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
+                  shelfViewMode === 'graficos'
+                    ? 'bg-white dark:bg-slate-800 text-rose-600 dark:text-rose-400 shadow-2xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                <BarChart3 className="w-3.5 h-3.5" />
+                <span>Apenas Gráficos</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShelfViewMode('tabela')}
+                className={`px-3 py-1 rounded-md text-xs font-bold transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
+                  shelfViewMode === 'tabela'
+                    ? 'bg-white dark:bg-slate-800 text-rose-600 dark:text-rose-400 shadow-2xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                <TableIcon className="w-3.5 h-3.5" />
+                <span>Apenas Tabela</span>
+              </button>
+            </div>
+          </div>
+
+          {/* SEÇÃO 1: GRÁFICOS ANALÍTICOS AMPLOS (MÊS A MÊS R$ & hL + SKUs + DESPEJO) */}
           {(shelfViewMode === 'ambos' || shelfViewMode === 'graficos') && (
-            <div className="animate-in fade-in duration-200">
+            <div className="w-full">
               <ShelfLifeCharts items={filteredShelfItems} />
             </div>
           )}
 
-          {/* SEÇÃO 2: TABELA DE ITENS DE SHELF LIFE */}
+          {/* SEÇÃO 2: TABELA DE PRODUTOS NA PARTE DE BAIXO */}
           {(shelfViewMode === 'ambos' || shelfViewMode === 'tabela') && (
-            <div className="bg-white dark:bg-[#151b23] rounded-2xl border border-slate-200 dark:border-[#222d3a] shadow-xs overflow-hidden">
-              <div className="p-4 border-b border-slate-200 dark:border-[#222d3a] flex items-center justify-between flex-wrap gap-2 bg-slate-50/50 dark:bg-[#0d1117]/50">
-                <div className="flex items-center gap-2">
-                  <h3 className="font-black text-sm uppercase text-slate-900 dark:text-white tracking-wider flex items-center gap-2">
-                    <PackageX className="w-4 h-4 text-red-500" />
-                    Relação Detalhada de Produtos em Shelf ({filteredShelfItems.length} Itens)
+            <div className="w-full bg-white dark:bg-[#11151c] rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden">
+              <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between flex-wrap gap-3 bg-slate-50/60 dark:bg-[#0d1218]/60">
+                <div className="flex items-center gap-2.5">
+                  <PackageX className="w-4 h-4 text-rose-500" />
+                  <h3 className="font-extrabold text-sm uppercase text-slate-900 dark:text-white tracking-wide">
+                    Relação Detalhada de Produtos em Shelf ({filteredShelfItems.length} {filteredShelfItems.length === 1 ? 'Item' : 'Itens'})
                   </h3>
                 </div>
-                <div className="flex items-center gap-3 text-[11px] font-bold">
-                  <span className="text-emerald-600 dark:text-emerald-400">
-                    ✅ {kpis.shelfDespejadosCount} Despejados
+                <div className="flex items-center gap-4 text-xs font-mono tabular-nums">
+                  <span className="text-emerald-600 dark:text-emerald-400 font-bold">
+                    {kpis.shelfDespejadosCount} Despejados
                   </span>
-                  <span className="text-amber-500">
-                    ⏳ {kpis.shelfPendentesCount} Pendentes
+                  <span className="text-slate-400">·</span>
+                  <span className="text-amber-600 dark:text-amber-400 font-bold">
+                    {kpis.shelfPendentesCount} Pendentes
                   </span>
                 </div>
               </div>
 
               {filteredShelfItems.length === 0 ? (
                 <div className="p-12 text-center flex flex-col items-center justify-center gap-3">
-                  <div className="p-4 rounded-full bg-emerald-50 dark:bg-emerald-950/30 text-emerald-500">
-                    <CheckCircle2 className="w-8 h-8" />
+                  <div className="p-3 rounded-full bg-emerald-500/10 text-emerald-500">
+                    <CheckCircle2 className="w-7 h-7" />
                   </div>
                   <h4 className="text-sm font-bold text-slate-700 dark:text-slate-300">
                     Nenhum item em Shelf Life correspondente aos filtros.
                   </h4>
-                  <p className="text-xs text-slate-400 max-w-md">
-                    Clique em "+ Novo Item Shelf" ou "Importar em Massa" para gerenciar registros.
+                  <p className="text-xs text-slate-500 max-w-md">
+                    Clique em "Novo Item Shelf" ou "Importar em Massa" para gerenciar registros.
                   </p>
                 </div>
               ) : (
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
-                      <tr className="bg-slate-100 dark:bg-[#0d1117] border-b border-slate-200 dark:border-[#222d3a] text-[10px] font-black uppercase text-slate-600 dark:text-slate-400 tracking-wider">
-                        <th className="p-3.5">Data</th>
-                        <th className="p-3.5">SKU & Produto</th>
-                        <th className="p-3.5 text-right">Qtd (Unidades)</th>
-                        <th className="p-3.5">Código Motivo & Depto</th>
-                        <th className="p-3.5 text-right">Preço Unit. (R$)</th>
-                        <th className="p-3.5 text-right">Perda Total (R$)</th>
-                        <th className="p-3.5 text-right">Hectolitros (hL)</th>
-                        <th className="p-3.5 text-center">Status Despejo</th>
-                        <th className="p-3.5 text-right">Ações Operacionais</th>
+                      <tr className="bg-slate-50 dark:bg-[#0d1218] border-b border-slate-200 dark:border-slate-800 text-[11px] font-bold uppercase text-slate-500 dark:text-slate-400 tracking-wider">
+                        <th className="px-4 py-3">Data</th>
+                        <th className="px-4 py-3">SKU &amp; Produto</th>
+                        <th className="px-4 py-3 text-right">Qtd (Un)</th>
+                        <th className="px-4 py-3">Motivo &amp; Centro</th>
+                        <th className="px-4 py-3 text-right">Preço Unit.</th>
+                        <th className="px-4 py-3 text-right">Perda Total (R$)</th>
+                        <th className="px-4 py-3 text-right">Volume (hL)</th>
+                        <th className="px-4 py-3 text-center">Status Despejo</th>
+                        <th className="px-4 py-3 text-right">Ações</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-[#222d3a] font-medium text-slate-800 dark:text-slate-200">
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 font-medium text-slate-800 dark:text-slate-200">
                       {filteredShelfItems.map(item => {
                         const isDespejado = item.statusDespejo === 'Concluído';
-                        const isPendente = item.statusDespejo === 'Pendente';
 
-                        // Formatação de Data amigável (DD/MM/YYYY)
                         let displayData = item.data;
                         if (item.data && item.data.includes('-')) {
                           const parts = item.data.split('-');
@@ -1274,95 +1418,83 @@ export const ShelfLifePncTab: React.FC<ShelfLifePncTabProps> = ({
                         }
 
                         return (
-                          <tr key={item.id} className="hover:bg-slate-50 dark:hover:bg-[#161b22] transition-colors">
-                            {/* Data */}
-                            <td className="p-3.5 font-mono text-xs text-slate-700 dark:text-slate-300 font-bold whitespace-nowrap">
+                          <tr key={item.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
+                            <td className="px-4 py-3 font-mono tabular-nums text-xs text-slate-700 dark:text-slate-300 font-semibold whitespace-nowrap">
                               {displayData}
                             </td>
 
-                            {/* SKU & Produto */}
-                            <td className="p-3.5">
+                            <td className="px-4 py-3">
                               <div className="flex items-center gap-2">
-                                <span className="font-mono font-bold text-red-600 dark:text-red-400 text-xs">
+                                <span className="font-mono font-bold text-rose-600 dark:text-rose-400 text-xs">
                                   {item.codigo}
                                 </span>
-                                <span className="px-1.5 py-0.2 rounded text-[9px] font-black uppercase bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300 border border-red-300 dark:border-red-500/40 inline-flex items-center gap-0.5">
-                                  🔒 Bloqueado
+                                <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                                  · Bloqueado
                                 </span>
                               </div>
-                              <div className="font-bold text-slate-900 dark:text-white text-xs max-w-[240px] truncate mt-0.5" title={item.descricao}>
+                              <div className="font-bold text-slate-900 dark:text-white text-xs mt-0.5" title={item.descricao}>
                                 {item.descricao}
                               </div>
                               {item.lote && (
-                                <div className="text-[10px] text-slate-400 font-mono mt-0.5">
+                                <div className="text-[11px] text-slate-500 font-mono mt-0.5">
                                   Lote: {item.lote}
                                 </div>
                               )}
                             </td>
 
-                            {/* Quantidade em Unidades */}
-                            <td className="p-3.5 text-right font-mono">
-                              <span className="font-black text-slate-900 dark:text-white text-xs px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800">
-                                {item.quantidadeUnidades} un
-                              </span>
+                            <td className="px-4 py-3 text-right font-mono tabular-nums font-bold text-slate-900 dark:text-white whitespace-nowrap">
+                              {item.quantidadeUnidades} un
                             </td>
 
-                            {/* Código Motivo & Depto */}
-                            <td className="p-3.5">
-                              <div className="font-mono text-[11px] font-bold text-slate-800 dark:text-slate-200">
-                                {item.codigoMotivo} {item.departamento}
+                            <td className="px-4 py-3">
+                              <div className="font-mono text-xs font-semibold text-slate-700 dark:text-slate-300">
+                                {item.codigoMotivo} · {item.departamento}
                               </div>
-                              <div className="text-[10px] text-red-500 font-semibold truncate max-w-[200px]">
+                              <div className="text-[11px] text-rose-500 dark:text-rose-400 truncate max-w-[240px]">
                                 {item.motivoDescricao}
                               </div>
                             </td>
 
-                            {/* Preço Unitário */}
-                            <td className="p-3.5 text-right font-mono text-xs text-slate-600 dark:text-slate-400">
+                            <td className="px-4 py-3 text-right font-mono tabular-nums text-xs text-slate-600 dark:text-slate-400 whitespace-nowrap">
                               {Number(item.precoUnitario || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}
                             </td>
 
-                            {/* Perda Total (R$) */}
-                            <td className="p-3.5 text-right font-mono font-black text-xs text-red-600 dark:text-red-400 whitespace-nowrap">
+                            <td className="px-4 py-3 text-right font-mono tabular-nums font-extrabold text-xs text-rose-600 dark:text-rose-400 whitespace-nowrap">
                               {Number(item.valorTotal || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}
                             </td>
 
-                            {/* Hectolitros (hL) */}
-                            <td className="p-3.5 text-right font-mono font-bold text-xs text-blue-600 dark:text-blue-400 whitespace-nowrap">
+                            <td className="px-4 py-3 text-right font-mono tabular-nums font-bold text-xs text-sky-600 dark:text-sky-400 whitespace-nowrap">
                               {Number(item.hectolitros || 0).toFixed(4)} hL
                             </td>
 
-                            {/* Status Despejo */}
-                            <td className="p-3.5 text-center">
+                            <td className="px-4 py-3 text-center whitespace-nowrap">
                               {isDespejado ? (
                                 <div className="flex flex-col items-center justify-center gap-0.5">
-                                  <span className="px-3 py-0.5 rounded-full text-[10px] font-black uppercase bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-400/80 flex items-center justify-center gap-1 shadow-2xs tracking-wider">
-                                    <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400 stroke-[3]" />
-                                    <span>DESPEJADO</span>
+                                  <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400 inline-flex items-center gap-1">
+                                    <Check className="w-3.5 h-3.5 stroke-[2.5]" />
+                                    <span>Despejado</span>
                                   </span>
                                   {item.dataDespejo && (
-                                    <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-mono font-bold mt-0.5">
+                                    <span className="text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
                                       {item.dataDespejo}
                                     </span>
                                   )}
                                 </div>
                               ) : (
-                                <span className="px-2.5 py-1 rounded-full text-[10px] font-black uppercase bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-300 animate-pulse flex items-center justify-center gap-1 w-fit mx-auto">
-                                  <Clock className="w-3 h-3" />
-                                  <span>Pendente (Na Baia)</span>
+                                <span className="text-xs font-bold text-amber-600 dark:text-amber-400 inline-flex items-center gap-1">
+                                  <Clock className="w-3.5 h-3.5" />
+                                  <span>Pendente</span>
                                 </span>
                               )}
                             </td>
 
-                            {/* Ações */}
-                            <td className="p-3.5 text-right">
+                            <td className="px-4 py-3 text-right whitespace-nowrap">
                               <div className="flex items-center justify-end gap-1.5">
-                                {/* Botão alternar status rápido */}
                                 <button
                                   type="button"
                                   onClick={() => {
                                     const nextStatus = isDespejado ? 'Pendente' : 'Concluído';
-                                    updateShelfDespejoStatus(item.id, nextStatus, empresaId);
+                                    updateShelfDespejoStatus(item.id, nextStatus, user?.nome || 'Gestor FEFO', empresaId);
                                     refreshLocalData();
                                     showToast(
                                       nextStatus === 'Concluído'
@@ -1371,23 +1503,22 @@ export const ShelfLifePncTab: React.FC<ShelfLifePncTabProps> = ({
                                       nextStatus === 'Concluído' ? 'success' : 'info'
                                     );
                                   }}
-                                  className={`px-2.5 py-1 rounded-lg text-[10px] font-bold cursor-pointer transition-all flex items-center gap-1 ${
+                                  className={`px-2.5 py-1 rounded-md text-[11px] font-bold cursor-pointer transition-colors inline-flex items-center gap-1 ${
                                     isDespejado
                                       ? 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300'
-                                      : 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-2xs'
+                                      : 'bg-emerald-600 hover:bg-emerald-500 text-white'
                                   }`}
                                   title={isDespejado ? 'Reabrir status para pendente' : 'Confirmar que o despejo foi concluído'}
                                 >
                                   <Check className="w-3 h-3" />
-                                  <span>{isDespejado ? 'Reabrir' : 'Marcar Despejado'}</span>
+                                  <span>{isDespejado ? 'Reabrir' : 'Despejar'}</span>
                                 </button>
 
-                                {/* Emitir Ordem de Despejo */}
                                 {!isDespejado && (
                                   <button
                                     type="button"
                                     onClick={() => handleSendToDespejo(item)}
-                                    className="px-2.5 py-1 rounded-lg text-[10px] font-black uppercase bg-red-600 hover:bg-red-500 text-white shadow-xs cursor-pointer flex items-center gap-1 transition-all"
+                                    className="px-2.5 py-1 rounded-md text-[11px] font-bold bg-rose-600 hover:bg-rose-500 text-white cursor-pointer inline-flex items-center gap-1 transition-colors"
                                     title="Emitir Ordem de Despejo na Baia para o Ajudante"
                                   >
                                     <Trash2 className="w-3 h-3" />
@@ -1395,7 +1526,6 @@ export const ShelfLifePncTab: React.FC<ShelfLifePncTabProps> = ({
                                   </button>
                                 )}
 
-                                {/* Excluir Item do Shelf */}
                                 <button
                                   type="button"
                                   onClick={() => {
@@ -1411,7 +1541,7 @@ export const ShelfLifePncTab: React.FC<ShelfLifePncTabProps> = ({
                                       }
                                     });
                                   }}
-                                  className="px-2 py-1 rounded-lg text-slate-400 hover:text-white hover:bg-rose-600 dark:hover:bg-rose-600 bg-slate-100 dark:bg-slate-800 transition-all flex items-center gap-1 text-[10px] font-bold cursor-pointer"
+                                  className="px-2 py-1 rounded-md text-slate-400 hover:text-white hover:bg-rose-600 bg-slate-100 dark:bg-slate-800 transition-colors inline-flex items-center gap-1 text-[11px] font-bold cursor-pointer"
                                   title="Remover este item da lista de Shelf Life"
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
@@ -1641,8 +1771,6 @@ export const ShelfLifePncTab: React.FC<ShelfLifePncTabProps> = ({
             )}
           </div>
         </div>
-      )}
-      </>
       )}
 
       {/* ========================================================================= */}
@@ -2075,15 +2203,21 @@ export const ShelfLifePncTab: React.FC<ShelfLifePncTabProps> = ({
       <NewShelfItemModal
         isOpen={showNewShelfModal}
         onClose={() => setShowNewShelfModal(false)}
-        onSuccess={() => {
+        onSuccess={(savedItem) => {
           setSearchTerm('');
           setFilterStatusDespejo('todos');
           setFilterDataInicio('');
           setFilterDataFim('');
           setFilterPeriodo('todos');
           setActiveSubTab('shelf');
+          if (savedItem) {
+            setShelfItems(prev => {
+              const filtered = prev.filter(i => i.id !== savedItem.id);
+              return [savedItem, ...filtered];
+            });
+          }
           refreshLocalData();
-          showToast('✅ Item de Shelf adicionado e listado com sucesso!', 'success');
+          showToast('✅ Item de Shelf registrado e salvo na plataforma com sucesso!', 'success');
         }}
         empresaId={empresaId}
       />

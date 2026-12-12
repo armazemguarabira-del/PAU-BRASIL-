@@ -17,6 +17,13 @@ import {
 } from './hybridCacheService';
 import { saveJsonTable, getJsonTable } from './hybridJsonDatabase';
 import { isRealtimePermitido, getRealtimeInfo } from './realtimeClassification';
+import {
+  isFirestoreQuotaError,
+  isFirestoreQuotaPaused,
+  markFirestoreQuotaExhausted,
+  clearFirestoreQuotaPause,
+  getFirestoreQuotaPausedUntil
+} from './firestoreQuotaGuard';
 
 export interface SyncIncrementalOptions {
   collectionName: string;
@@ -134,10 +141,33 @@ export function syncIncremental({
     docsMap.set(primaryKey, docItem);
   };
 
+  let retryAfterCooldownTimer: any = null;
+
+  const loadFromLocalJson = async (): Promise<boolean> => {
+    try {
+      const localRecords = await getJsonTable<any>(empresaId, collectionName);
+      if (localRecords && localRecords.length > 0 && !isUnsubscribed) {
+        docsMap.clear();
+        businessIdToDocKey.clear();
+        localRecords.forEach((item: any) => {
+          const id = String(item._docId || item.id || getItemKey(item));
+          storeDoc(id, item);
+        });
+        notify();
+        return true;
+      }
+    } catch (_) {}
+    return false;
+  };
+
   const cleanupActiveListener = () => {
     if (debounceTimer) {
       clearTimeout(debounceTimer);
       debounceTimer = null;
+    }
+    if (retryAfterCooldownTimer) {
+      clearTimeout(retryAfterCooldownTimer);
+      retryAfterCooldownTimer = null;
     }
     if (activeUnsub) {
       try {
@@ -147,11 +177,34 @@ export function syncIncremental({
     }
   };
 
+  const scheduleReconnectAfterQuota = () => {
+    if (isUnsubscribed || retryAfterCooldownTimer) return;
+    const waitMs = Math.max(15000, getFirestoreQuotaPausedUntil() - Date.now() + 500);
+    retryAfterCooldownTimer = setTimeout(() => {
+      retryAfterCooldownTimer = null;
+      if (!isUnsubscribed && !isFirestoreQuotaPaused()) {
+        runSync();
+      }
+    }, Math.min(waitMs, 5 * 60 * 1000));
+  };
+
   const runSync = async () => {
     if (isUnsubscribed) return;
 
     // Garante que não existam múltiplos listeners empilhados antes de iniciar outro
     cleanupActiveListener();
+
+    // Hidrata imediatamente do JSON local (0 leituras no Firestore) enquanto conecta ou se cota pausada
+    const hadLocalData = await loadFromLocalJson();
+
+    if (isFirestoreQuotaPaused()) {
+      console.warn(`[syncIncremental] Cota do Firestore em pausa; mantendo cache local para '${collectionName}'.`);
+      if (!hadLocalData) {
+        onData([]);
+      }
+      scheduleReconnectAfterQuota();
+      return;
+    }
 
     const colRef = collection(db, collectionName);
     const targetEmpresaId = (!empresaId || empresaId === 'emp_dono') ? 'demo' : empresaId;
@@ -171,6 +224,7 @@ export function syncIncremental({
         baseQuery,
         (snap) => {
           if (isUnsubscribed) return;
+          clearFirestoreQuotaPause();
 
           if (isFirstSnapshot) {
             isFirstSnapshot = false;
@@ -217,6 +271,15 @@ export function syncIncremental({
         async (err) => {
           console.warn(`[syncIncremental] Aviso no listener '${collectionName}':`, err);
           if (isUnsubscribed) return;
+
+          if (isFirestoreQuotaError(err)) {
+            markFirestoreQuotaExhausted();
+            cleanupActiveListener();
+            await loadFromLocalJson();
+            scheduleReconnectAfterQuota();
+            return;
+          }
+
           try {
             const fallbackSnap = await getDocs(baseQuery);
             docsMap.clear();
@@ -227,25 +290,21 @@ export function syncIncremental({
             recordActualFirestoreReads(fallbackSnap.docs.length);
             notify();
           } catch (fErr) {
-            try {
-              const localRecords = await getJsonTable<any>(empresaId, collectionName);
-              if (localRecords && localRecords.length > 0) {
-                docsMap.clear();
-                businessIdToDocKey.clear();
-                localRecords.forEach((item: any) => {
-                  const id = String(item._docId || item.id || getItemKey(item));
-                  storeDoc(id, item);
-                });
-                notify();
-                return;
-              }
-            } catch (_) {}
-            if (onError) onError(fErr);
+            if (isFirestoreQuotaError(fErr)) {
+              markFirestoreQuotaExhausted();
+              scheduleReconnectAfterQuota();
+            }
+            const loadedLocal = await loadFromLocalJson();
+            if (!loadedLocal && onError) onError(fErr);
           }
         }
       );
     } catch (err) {
       console.warn(`[syncIncremental] Erro ao iniciar listener em tempo real para '${collectionName}':`, err);
+      if (isFirestoreQuotaError(err)) {
+        markFirestoreQuotaExhausted();
+        scheduleReconnectAfterQuota();
+      }
       if (onError) onError(err);
     }
   };

@@ -92,20 +92,25 @@ export async function syncEntity(entityName: string, data: any): Promise<boolean
     await ensureBancoDadosDirs();
     const { year, month, day, isoDate } = getDateParts();
 
-    // 1. Salvar no diretório /public/banco-dados/hoje/
+    // 1. Salvar de forma atômica no diretório /public/banco-dados/hoje/
     const hojeFilePath = path.join(HOJE_DIR, `${entityName}.json`);
+    const hojeTmpPath = `${hojeFilePath}.${process.pid}.tmp`;
     const payloadWithMeta = {
       ...data,
       dataReferencia: data.dataReferencia || isoDate,
       ultimaAtualizacao: new Date().toISOString()
     };
-    await fs.writeFile(hojeFilePath, JSON.stringify(payloadWithMeta, null, 2), 'utf-8');
+    const serialized = JSON.stringify(payloadWithMeta, null, 2);
+    await fs.writeFile(hojeTmpPath, serialized, 'utf-8');
+    await fs.rename(hojeTmpPath, hojeFilePath);
 
     // 2. Salvar snapshot diária no histórico /public/banco-dados/historico/YYYY/MM/DD/
     const historicoDayDir = path.join(HISTORICO_DIR, year, month, day);
     await fs.mkdir(historicoDayDir, { recursive: true });
     const historicoFilePath = path.join(historicoDayDir, `${entityName}.json`);
-    await fs.writeFile(historicoFilePath, JSON.stringify(payloadWithMeta, null, 2), 'utf-8');
+    const historicoTmpPath = `${historicoFilePath}.${process.pid}.tmp`;
+    await fs.writeFile(historicoTmpPath, serialized, 'utf-8');
+    await fs.rename(historicoTmpPath, historicoFilePath);
 
     // 3. Atualizar o índice da entidade em /public/banco-dados/indices/
     await updateEntityIndex(entityName, isoDate, `/banco-dados/historico/${year}/${month}/${day}/${entityName}.json`, payloadWithMeta);

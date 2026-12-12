@@ -1,5 +1,8 @@
 import { Tarefa } from '../types';
 import { TarefasRepository } from '../db';
+import { isFirestoreQuotaError, isFirestoreQuotaPaused, markFirestoreQuotaExhausted } from './firestoreQuotaGuard';
+
+const purgedRemoteDocIds = new Set<string>();
 
 /**
  * Verifica se uma tarefa aberta já excedeu o limite de horas (padrão: 5 horas)
@@ -105,13 +108,21 @@ export async function purgeExpiredOpenTasks(
     return activeTasks;
   }
 
-  // Excluir tarefas expiradas no Firestore / TarefasRepository
-  for (const exp of expiredTasks) {
-    if (exp._docId) {
-      try {
-        await TarefasRepository.delete(exp._docId, empresaId);
-      } catch (err) {
-        console.warn(`[Auto-Remove 5h] Erro ao remover tarefa expirada #${exp.id} do repo:`, err);
+  // Excluir tarefas expiradas no Firestore / TarefasRepository com deduplicação e guarda de cota
+  if (!isFirestoreQuotaPaused()) {
+    for (const exp of expiredTasks) {
+      const docIdStr = exp._docId ? String(exp._docId) : '';
+      if (docIdStr && !purgedRemoteDocIds.has(docIdStr)) {
+        purgedRemoteDocIds.add(docIdStr);
+        try {
+          await TarefasRepository.delete(exp._docId!, empresaId);
+        } catch (err) {
+          if (isFirestoreQuotaError(err)) {
+            markFirestoreQuotaExhausted();
+            break;
+          }
+          console.warn(`[Auto-Remove 5h] Erro ao remover tarefa expirada #${exp.id} do repo:`, err);
+        }
       }
     }
   }

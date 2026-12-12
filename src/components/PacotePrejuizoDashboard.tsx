@@ -109,13 +109,14 @@ const NOMES_INDICADORES: Record<PacotePrejuizoIndicador, string> = {
 };
 
 export default function PacotePrejuizoDashboard({
+  user,
   empresa,
   onBack,
   onNavigate,
   theme = 'dark'
 }: PacotePrejuizoDashboardProps) {
   const isDark = theme !== 'light';
-  const companyId = empresa?.id || 'demo';
+  const companyId = empresa?.id || user?.empresaId || 'demo';
 
   // Tabs
   const [activeTab, setActiveTab] = useState<'geral' | 'dre-financeiro' | 'quebras' | 'despejo' | 'trocas' | 'inventario' | 'refugo' | 'vales' | 'importacao'>('geral');

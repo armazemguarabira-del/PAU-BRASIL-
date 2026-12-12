@@ -9,6 +9,7 @@ import {
   RegistroAderenciaFefo,
   associarColaboradorOficial
 } from './fefoAderenciaHistorico';
+import { pushWifiChannelUpsert, isApplyingWifiRemote } from './realtimeWifiClient';
 
 const FEFO_STORAGE_PREFIX = 'fefo_demands_';
 
@@ -441,6 +442,10 @@ export function saveFefoDemands(companyId: string = 'demo', demands: FefoRelocat
   try {
     localStorage.setItem(`${FEFO_STORAGE_PREFIX}${companyId}`, JSON.stringify(demands));
     window.dispatchEvent(new Event('fefo_demands_updated'));
+    if (!isApplyingWifiRemote('fefo_demands') && Array.isArray(demands) && demands.length > 0) {
+      const toSync = demands.slice(0, 120);
+      pushWifiChannelUpsert('fefo_demands', toSync, companyId).catch(() => {});
+    }
   } catch (e) {
     console.error('Error saving FEFO demands:', e);
   }

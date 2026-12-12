@@ -36,7 +36,14 @@ function isCriticalUserDataKey(key: string): boolean {
     key.includes('custom_quebras') ||
     key.includes('despejo') ||
     key.includes('validades') ||
-    key.includes('pnc_despejo_tasks')
+    key.includes('pnc_despejo_tasks') ||
+    key.includes('armazem_shelf_') ||
+    key.includes('armazem_pnc_') ||
+    key.includes('despejo_tarefas_') ||
+    key.includes('pacote_prejuizo_') ||
+    key.includes('workstation_') ||
+    key.includes('pnc_encaminhados_') ||
+    key.startsWith('json_db_meta:')
   );
 }
 
@@ -134,7 +141,7 @@ export function initSafeLocalStorage() {
 
         for (let i = this.length - 1; i >= 0; i--) {
           const k = this.key(i);
-          if (!k || isCriticalUserDataKey(k)) continue;
+          if (!k || k === key || isCriticalUserDataKey(k)) continue;
 
           if (
             k.startsWith('backups_') ||
@@ -142,11 +149,13 @@ export function initSafeLocalStorage() {
             k.startsWith('firestore_') ||
             k.startsWith('firebase_') ||
             k.startsWith('local_acessos_') ||
+            k.startsWith('hc:') ||
+            k.startsWith('json_db:') ||
             k.includes('_temp_') ||
             k.includes('_cache_')
           ) {
             keysToRemove.push(k);
-          } else if (k !== key) {
+          } else {
             keysToTrim.push(k);
           }
         }

@@ -1,4 +1,30 @@
 import React, { useState, useEffect, useMemo, Suspense, lazy } from 'react';
+import {
+  Users,
+  RefreshCw,
+  Trash2,
+  AlertTriangle,
+  Play,
+  SquareCheck,
+  CheckCircle2,
+  History,
+  X,
+  HelpCircle,
+  Award,
+  Sparkles,
+  Clock,
+  TrendingUp,
+  Shield,
+  ShieldCheck,
+  ExternalLink,
+  Truck,
+  Utensils,
+  Edit2,
+  Save,
+  Lightbulb,
+  Send,
+  Zap
+} from 'lucide-react';
 import { Usuario, Empresa } from '../types';
 import { useEmpresaData } from '../context/EmpresaDataContext';
 import { saveJornadaRecord, JornadaRecord } from '../utils/jornadaUtils';
@@ -12,6 +38,9 @@ import {
   loadActiveTimerState,
   loadProductionSessionsLocal
 } from '../utils/repackProductionTimer';
+import { add5PorquesDemand } from '../utils/fiveWhysManager';
+import { AcaoCorretiva, getAcoesAll, saveAcoes } from '../utils/simulacaoAcoesUtils';
+import { getStoredDespejoTasks, DespejoTask } from '../utils/pncManager';
 
 // Lazy load sub-panels to make the page significantly lighter and faster to load
 const RepackPanel = lazy(() => import('./RepackPanel'));
@@ -28,35 +57,6 @@ const SubPanelSkeleton = () => (
     <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Carregando painel operacional...</span>
   </div>
 );
-import { 
-  Users, 
-  RefreshCw, 
-  Trash2, 
-  AlertTriangle, 
-  Play, 
-  SquareCheck, 
-  CheckCircle2, 
-  History, 
-  X, 
-  HelpCircle, 
-  Award,
-  Sparkles,
-  Clock,
-  TrendingUp,
-  Shield,
-  ShieldCheck,
-  ExternalLink,
-  Truck,
-  Utensils,
-  Edit2,
-  Save,
-  Lightbulb,
-  Send,
-  Zap
-} from 'lucide-react';
-import { add5PorquesDemand } from '../utils/fiveWhysManager';
-import { AcaoCorretiva, getAcoesAll, saveAcoes } from '../utils/simulacaoAcoesUtils';
-import { getStoredDespejoTasks, DespejoTask } from '../utils/pncManager';
 
 interface AjudantePanelProps {
   user: Usuario;

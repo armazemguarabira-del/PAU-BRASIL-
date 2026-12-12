@@ -78,6 +78,7 @@ import { QuadroAcoesDpo } from './QuadroAcoesDpo';
 import { buildOfficialDespejoRows } from '../utils/retroactiveDespejoParser';
 import { buildOfficialQuebrasRows } from '../utils/retroactiveQuebrasParser';
 import { getItemHlInfo, getEmbalagemName } from './WqiTab';
+import { getStoredShelfItems } from '../utils/pncManager';
 import A3BoardComponent from './A3BoardComponent';
 
 interface DespejoDashboardProps {
@@ -173,7 +174,18 @@ export default function DespejoDashboard({ user, empresa, onBack, theme = 'light
   const [shelfFilterCausa, setShelfFilterCausa] = useState('todos');
   const [shelfFilterEmbalagem, setShelfFilterEmbalagem] = useState('todos');
   const [shelfPage, setShelfPage] = useState(1);
+  const [shelfSyncTick, setShelfSyncTick] = useState(0);
   const shelfItemsPerPage = 10;
+
+  useEffect(() => {
+    const onShelfSync = () => setShelfSyncTick(t => t + 1);
+    window.addEventListener('shelf_updated', onShelfSync);
+    window.addEventListener('despejo-db-updated', onShelfSync);
+    return () => {
+      window.removeEventListener('shelf_updated', onShelfSync);
+      window.removeEventListener('despejo-db-updated', onShelfSync);
+    };
+  }, []);
 
   // Packaging Configs from localStorage with fallback
   const [embalagensConfig, setEmbalagensConfig] = useState<Record<string, { metaSec: number; label: string }>>(() => {
@@ -1069,9 +1081,9 @@ export default function DespejoDashboard({ user, empresa, onBack, theme = 'light
     return actualQuebras.filter(q => isQuebraMotivoVencido(q));
   }, [actualQuebras]);
 
-  // Dataset Completo de Shelf Life (Produtos Vencidos vindos exclusivamente de Quebras)
+  // Dataset Completo de Shelf Life (Quebras Vencidas + Itens Registrados na Guia Shelf)
   const shelfRows = useMemo(() => {
-    return rawShelfQuebras.map(q => {
+    const rowsFromQuebras = rawShelfQuebras.map(q => {
       const anyQ = q as any;
       const causaInfo = getShelfCausaInfoFromQuebra(q);
       const cx = Number(q.quantidade || q.caixas) || 0;
@@ -1106,7 +1118,51 @@ export default function DespejoDashboard({ user, empresa, onBack, theme = 'light
         origem: 'Varredura Módulo Quebras (Vencido)'
       };
     });
-  }, [rawShelfQuebras]);
+
+    const companyId = empresa?.id || user?.empresaId || 'demo';
+    const storedShelf = getStoredShelfItems(companyId);
+    const seenKeys = new Set(
+      rowsFromQuebras.map(r => `${String(r.codProduto).trim()}_${String(r.dataISO || r.data).slice(0, 10)}_${r.unidades}`)
+    );
+
+    const rowsFromShelfModule = storedShelf
+      .filter(s => {
+        const sig = `${String(s.codigo || '').trim()}_${String(s.data || '').slice(0, 10)}_${Number(s.quantidadeUnidades) || 0}`;
+        if (seenKeys.has(sig)) return false;
+        seenKeys.add(sig);
+        return true;
+      })
+      .map(s => {
+        const dateISO = String(s.data || '').slice(0, 10);
+        const brDate = /^\d{4}-\d{2}-\d{2}$/.test(dateISO)
+          ? `${dateISO.slice(8, 10)}/${dateISO.slice(5, 7)}/${dateISO.slice(0, 4)}`
+          : dateISO || '—';
+        const embName = getEmbalagemName(s.descricao || '') || 'Unidade';
+        const hl = Math.round((Number(s.hectolitros) || 0) * 10000) / 10000;
+
+        return {
+          _docId: s.id,
+          data: brDate,
+          dataISO: dateISO,
+          mes: dateISO.slice(0, 7) || 'Geral',
+          codProduto: s.codigo || '—',
+          descricao: s.descricao || 'Produto Vencido',
+          embalagem: embName,
+          unidades: Number(s.quantidadeUnidades) || 0,
+          hlCalculado: hl,
+          causaRaiz: 'Validade Expirada no Armazém',
+          causaCor: '#3b82f6',
+          causaBg: 'bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/20',
+          operador: s.executadoPor || 'Registro Shelf Life',
+          area: s.localizacao || s.departamento || 'Armazém Central',
+          motivo: s.motivoDescricao || 'PRODUTO VENCIDO - ARMAZEM',
+          observacao: s.observacoes || (s.lote ? `Lote ${s.lote}` : '—'),
+          origem: 'Módulo Shelf Life (Armazém)'
+        };
+      });
+
+    return [...rowsFromShelfModule, ...rowsFromQuebras];
+  }, [rawShelfQuebras, empresa?.id, user?.empresaId, shelfSyncTick]);
 
   // Linhas Filtradas na aba Shelf Life
   const filteredShelfRows = useMemo(() => {

@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { getStoredTempLogs, saveTempLogs } from '../utils/tempStorage';
+import { loadTmrProductionSessionsLocal } from '../utils/tmrProductionTimer';
 import { 
   Usuario, 
   Empresa, 
@@ -962,17 +963,15 @@ export default function DashboardOverview({
       despejoAproveitamento = Math.round((aproveitados / despejoRows.length) * 1000) / 10;
     }
 
-    let tmrAvgMin = 98;
-    try {
-      const storedTmr = localStorage.getItem('tmr_prod_sessions_demo') || localStorage.getItem('tmr_prod_sessions_guarabira');
-      if (storedTmr) {
-        const parsed = JSON.parse(storedTmr);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          const totalMin = parsed.reduce((s: number, p: any) => s + Number(p.duracaoMinutos || p.minutos || p.tempo || 90), 0);
-          tmrAvgMin = Math.round(totalMin / parsed.length);
-        }
-      }
-    } catch {}
+    const realTmrSessions = loadTmrProductionSessionsLocal(empresa?.id || 'demo');
+    let tmrAvgMin = 0;
+    if (realTmrSessions.length > 0) {
+      const totalSec = realTmrSessions.reduce(
+        (s, p) => s + Math.max(0, Number(p.netSeconds) || (Number(p.duracaoMin) || 0) * 60),
+        0
+      );
+      tmrAvgMin = Math.round(totalSec / realTmrSessions.length / 60);
+    }
 
     const stockAgeStatus = stockAgePct > 75 ? 'Ideal' : stockAgePct >= 60 ? 'Atenção' : 'Crítico';
     const stockAgeHit = stockAgePct > 75;

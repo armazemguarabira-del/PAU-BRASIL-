@@ -48,6 +48,12 @@ import {
 } from '../utils/hybridJsonDatabase';
 import { isRealtimePermitido } from '../utils/realtimeClassification';
 import { monitoringService } from './monitoringService';
+import {
+  isFirestoreQuotaError,
+  isFirestoreQuotaPaused,
+  markFirestoreQuotaExhausted,
+  clearFirestoreQuotaPause
+} from '../utils/firestoreQuotaGuard';
 
 export interface QueryFilter<T = any> {
   field: keyof T | string;
@@ -236,7 +242,13 @@ export class DatabaseRouter {
         }
       }
 
-      // 2. Consulta ao Firestore
+      // 2. Se cota do Firestore estiver em pausa de proteção, retorna imediatamente do JSON local
+      if (isFirestoreQuotaPaused() && !options.forceServer) {
+        const fallbackJson = await getJsonTable<T>(targetEmpresaId, collectionName);
+        return this.applyQueryOptionsLocally(fallbackJson, options);
+      }
+
+      // 3. Consulta ao Firestore
       try {
         const colRef = collection(db, collectionName);
         const constraints: QueryConstraint[] = [];
@@ -312,6 +324,9 @@ export class DatabaseRouter {
 
         return serverDocs;
       } catch (error) {
+        if (isFirestoreQuotaError(error)) {
+          markFirestoreQuotaExhausted();
+        }
         console.warn(`[DatabaseRouter] Erro na consulta do Firestore para '${collectionName}':`, error);
         if (collectionName === 'repack' && typeof window !== 'undefined') {
           try {
@@ -706,9 +721,14 @@ export class DatabaseRouter {
     }
     const strDocId = String(docId);
 
+    const preservedId =
+      (payload as any).id !== undefined && (payload as any).id !== null && String((payload as any).id).trim() !== ''
+        ? (payload as any).id
+        : strDocId;
+
     const createdRecord = {
       ...payload,
-      id: strDocId,
+      id: preservedId,
       _docId: strDocId,
       atualizadoEm: new Date().toISOString()
     } as unknown as T;
@@ -720,14 +740,20 @@ export class DatabaseRouter {
       await invalidateHybridCache(`col:${targetEmpresaId}:${collectionName}`);
     } catch (_) {}
 
-    // 2. Persiste no Firestore em background (não bloqueia UI se offline/bloqueado)
-    try {
-      const docRef = doc(db, collectionName, strDocId);
-      setDoc(docRef, { ...payload, id: strDocId, _docId: strDocId }, { merge: true }).catch((e) => {
+    // 2. Persiste no Firestore em background (não bloqueia UI se offline/bloqueado/cota)
+    if (!isFirestoreQuotaPaused()) {
+      try {
+        const docRef = doc(db, collectionName, strDocId);
+        setDoc(docRef, { ...payload, id: preservedId, _docId: strDocId }, { merge: true })
+          .then(() => clearFirestoreQuotaPause())
+          .catch((e) => {
+            if (isFirestoreQuotaError(e)) markFirestoreQuotaExhausted();
+            console.warn(`[DatabaseRouter] Persistência em background em ${collectionName}:`, e);
+          });
+      } catch (e) {
+        if (isFirestoreQuotaError(e)) markFirestoreQuotaExhausted();
         console.warn(`[DatabaseRouter] Persistência em background em ${collectionName}:`, e);
-      });
-    } catch (e) {
-      console.warn(`[DatabaseRouter] Persistência em background em ${collectionName}:`, e);
+      }
     }
 
     // 3. Se for repack, sincroniza também com a API de banco do servidor
@@ -768,25 +794,32 @@ export class DatabaseRouter {
     this.invalidateCollectionCache(collectionName, targetEmpresaId);
     await upsertJsonRecord(targetEmpresaId, collectionName, {
       ...cleanData,
-      id: docId,
+      id: (cleanData as any).id ?? docId,
       _docId: docId,
       atualizadoEm: new Date().toISOString()
     } as any);
 
     await invalidateHybridCache(`col:${targetEmpresaId}:${collectionName}`);
 
-    // Persiste no Firestore com proteção de timeout (1.5s)
-    try {
-      const docRef = doc(db, collectionName, strDocId);
-      const firestorePromise = updateDoc(docRef, payload).catch(async () => {
-        await setDoc(docRef, payload, { merge: true });
-      });
-      await Promise.race([
-        firestorePromise,
-        new Promise(resolve => setTimeout(resolve, 1500))
-      ]);
-    } catch (e) {
-      console.warn(`[DatabaseRouter] Atualização remota do doc ${strDocId} no Firestore:`, e);
+    // Persiste no Firestore com proteção de timeout (1.5s) e guarda de cota
+    if (!isFirestoreQuotaPaused()) {
+      try {
+        const docRef = doc(db, collectionName, strDocId);
+        const firestorePromise = updateDoc(docRef, payload).catch(async (err) => {
+          if (isFirestoreQuotaError(err)) {
+            markFirestoreQuotaExhausted();
+            throw err;
+          }
+          await setDoc(docRef, payload, { merge: true });
+        });
+        await Promise.race([
+          firestorePromise,
+          new Promise(resolve => setTimeout(resolve, 1500))
+        ]);
+      } catch (e) {
+        if (isFirestoreQuotaError(e)) markFirestoreQuotaExhausted();
+        console.warn(`[DatabaseRouter] Atualização remota do doc ${strDocId} no Firestore:`, e);
+      }
     }
 
     if (collectionName === 'repack' && typeof window !== 'undefined') {
@@ -817,15 +850,18 @@ export class DatabaseRouter {
     await deleteJsonRecord(targetEmpresaId, collectionName, strDocId);
     await invalidateHybridCache(`col:${targetEmpresaId}:${collectionName}`);
 
-    // Remove do Firestore com proteção de timeout (1.5s)
-    try {
-      const docRef = doc(db, collectionName, strDocId);
-      await Promise.race([
-        deleteDoc(docRef),
-        new Promise(resolve => setTimeout(resolve, 1500))
-      ]);
-    } catch (e) {
-      console.warn(`[DatabaseRouter] Erro ao deletar doc ${strDocId} no Firestore:`, e);
+    // Remove do Firestore com proteção de timeout (1.5s) e guarda de cota
+    if (!isFirestoreQuotaPaused()) {
+      try {
+        const docRef = doc(db, collectionName, strDocId);
+        await Promise.race([
+          deleteDoc(docRef),
+          new Promise(resolve => setTimeout(resolve, 1500))
+        ]);
+      } catch (e) {
+        if (isFirestoreQuotaError(e)) markFirestoreQuotaExhausted();
+        console.warn(`[DatabaseRouter] Erro ao deletar doc ${strDocId} no Firestore:`, e);
+      }
     }
 
     if (collectionName === 'repack' && typeof window !== 'undefined') {

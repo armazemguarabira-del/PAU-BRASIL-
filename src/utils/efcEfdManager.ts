@@ -1,4 +1,5 @@
 import { EfcEfdVehiclesRepository } from '../db/repositories';
+import { pushWifiChannelUpsert, isApplyingWifiRemote } from './realtimeWifiClient';
 
 export interface EfcEfdVehicle {
   id: string;
@@ -105,6 +106,14 @@ export function saveEfcVehicles(companyId: string = 'demo', vehicles: EfcEfdVehi
 
     localStorage.setItem(`${VEHICLES_STORAGE_PREFIX}${companyId}`, JSON.stringify(uniqueVehicles));
     window.dispatchEvent(new Event('efc_vehicles_updated'));
+
+    if (!isApplyingWifiRemote('efc_vehicles')) {
+      pushWifiChannelUpsert('efc_vehicles', [{
+        id: companyId,
+        vehicles: uniqueVehicles,
+        updatedAt: new Date().toISOString()
+      }], companyId).catch(() => {});
+    }
 
     try {
       EfcEfdVehiclesRepository.update(companyId, {

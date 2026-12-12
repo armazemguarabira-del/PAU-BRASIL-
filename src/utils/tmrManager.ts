@@ -1,8 +1,37 @@
 import { TmrDemand } from '../types';
+import {
+  FIXED_TMR_CARRETA_PLATES,
+  isFixedTmrCarretaPlate,
+  normalizeCarretaPlate
+} from './tmrProductionTimer';
+import { pushWifiChannelUpsert, pushWifiChannelDelete } from './realtimeWifiClient';
 
 const TMR_STORAGE_PREFIX = 'tmr_demands_';
 const TMR_BACKUP_PREFIX = 'tmr_demands_backup_';
 const TMR_PENDING_SYNC_KEY = 'tmr_demands_pending_sync';
+
+export function isValidAllowedTmrDemand(d: TmrDemand | null | undefined): boolean {
+  if (!d || typeof d !== 'object') return false;
+  const idStr = String(d.id ?? d._docId ?? '').trim();
+  // Expurgar registros mockados/seed numéricos (ex: 5001+) ou prefixos sintéticos
+  if (!idStr || /^\d+$/.test(idStr) || idStr.startsWith('seed_') || idStr.startsWith('mock_')) {
+    return false;
+  }
+  const normPlate = normalizeCarretaPlate(d.carreta || '');
+  if (!normPlate) return false;
+  if (!d.criadoEm && !d.iniciadoEm && !d.finalizadoEm) return false;
+
+  const tipoCargaStr = String(d.tipoCarga || '').toLowerCase();
+  const isRecarga = d.tipoDemanda === 'Recarga' || tipoCargaStr.includes('recarga');
+  const isTerceiros = d.tipoDemanda === 'Terceiros' || d.isTerceiros === true || tipoCargaStr.includes('terceir');
+
+  // Todas as demandas de Carreta (e histórico JSON) devem pertencer estritamente às 3 carretas oficiais
+  if ((!isRecarga && !isTerceiros) || idStr.startsWith('tmr_json_')) {
+    return isFixedTmrCarretaPlate(normPlate);
+  }
+
+  return true;
+}
 
 function readDemandArraySafe(key: string): TmrDemand[] {
   if (typeof window === 'undefined') return [];
@@ -31,7 +60,7 @@ export function mergeTmrDemandsDedup(
   const statusRank = (s?: string) => (s === 'done' ? 3 : s === 'in_progress' ? 2 : 1);
 
   const upsert = (item: TmrDemand) => {
-    if (!item) return;
+    if (!isValidAllowedTmrDemand(item)) return;
     const key = getDemandDedupeKey(item);
     const existing = map.get(key);
     if (!existing) {
@@ -79,6 +108,8 @@ function getDemandsFingerprint(list: TmrDemand[]): string {
   return `${list.length}:${doneCount}:${progCount}:${first?.id || first?._docId || ''}:${first?.finalizadoEm || first?.iniciadoEm || ''}`;
 }
 
+const purgedRemoteDemandIds = new Set<string>();
+
 export function getStoredTmrDemands(companyId: string = 'demo'): TmrDemand[] {
   const cid = companyId || 'demo';
   if (typeof window === 'undefined') return [];
@@ -94,7 +125,15 @@ export function getStoredTmrDemands(companyId: string = 'demo'): TmrDemand[] {
     const backup = readDemandArraySafe(`${TMR_BACKUP_PREFIX}${cid}`);
     const aliasId = cid === 'demo' ? 'emp_dono' : (cid === 'emp_dono' ? 'demo' : null);
     const aliasPrimary = aliasId ? readDemandArraySafe(`${TMR_STORAGE_PREFIX}${aliasId}`) : [];
-    const pending = readDemandArraySafe(TMR_PENDING_SYNC_KEY).filter(
+    const pendingAll = readDemandArraySafe(TMR_PENDING_SYNC_KEY);
+    const validPendingAll = pendingAll.filter(isValidAllowedTmrDemand);
+    if (validPendingAll.length !== pendingAll.length) {
+      try {
+        localStorage.setItem(TMR_PENDING_SYNC_KEY, JSON.stringify(validPendingAll));
+      } catch (_) {}
+    }
+
+    const pending = validPendingAll.filter(
       d => !d.empresaId || d.empresaId === cid || (aliasId && d.empresaId === aliasId)
     );
 
@@ -103,13 +142,21 @@ export function getStoredTmrDemands(companyId: string = 'demo'): TmrDemand[] {
       mergeTmrDemandsDedup(backup, aliasPrimary)
     );
 
-    if (merged.length > primary.length) {
-      try {
-        const nextJson = JSON.stringify(merged);
-        localStorage.setItem(primaryKey, nextJson);
-        demandsL1Cache.set(cid, { rawSig: nextJson, demands: merged });
-        return merged;
-      } catch (e) {}
+    const hadInvalid =
+      primary.some(d => !isValidAllowedTmrDemand(d)) ||
+      backup.some(d => !isValidAllowedTmrDemand(d));
+
+    if (hadInvalid || merged.length !== primary.length) {
+      persistDemandsLocallyIfChanged(cid, merged);
+      if (aliasId && aliasPrimary.some(d => !isValidAllowedTmrDemand(d))) {
+        try {
+          localStorage.setItem(
+            `${TMR_STORAGE_PREFIX}${aliasId}`,
+            JSON.stringify(aliasPrimary.filter(isValidAllowedTmrDemand))
+          );
+        } catch (_) {}
+      }
+      return merged;
     } else if (primaryRaw.length > 0) {
       demandsL1Cache.set(cid, { rawSig: primaryRaw, demands: merged });
     }
@@ -177,6 +224,37 @@ function persistDemandsLocallyIfChanged(cid: string, demands: TmrDemand[]): bool
   return changed;
 }
 
+async function purgeDisallowedRemoteDemands(
+  companyId: string,
+  remoteDemands: TmrDemand[]
+): Promise<void> {
+  if (!remoteDemands || remoteDemands.length === 0) return;
+  const disallowed = remoteDemands.filter(d => !isValidAllowedTmrDemand(d));
+  if (disallowed.length === 0) return;
+
+  const toDelete = disallowed.filter(d => {
+    const docId = String(d?._docId || d?.id || '').trim();
+    if (!docId || purgedRemoteDemandIds.has(`${companyId}:${docId}`)) return false;
+    purgedRemoteDemandIds.add(`${companyId}:${docId}`);
+    return true;
+  });
+
+  if (toDelete.length === 0) return;
+
+  try {
+    const { saveJsonTable } = await import('./hybridJsonDatabase');
+    await saveJsonTable(companyId, 'tmr_demands', remoteDemands.filter(isValidAllowedTmrDemand));
+  } catch (_) {}
+
+  try {
+    const { TmrDemandsRepository } = await import('../db');
+    for (const d of toDelete) {
+      const docId = String(d._docId || d.id);
+      await TmrDemandsRepository.delete(docId, companyId).catch(() => {});
+    }
+  } catch (_) {}
+}
+
 export async function fetchTmrDemandsSynced(
   companyId: string = 'demo',
   options?: { force?: boolean }
@@ -198,9 +276,9 @@ export async function fetchTmrDemandsSynced(
   const runFetch = (async () => {
     try {
       const { TmrDemandsRepository } = await import('../db');
-      const pending = readDemandArraySafe(TMR_PENDING_SYNC_KEY).filter(
-        d => !d.empresaId || d.empresaId === cid
-      );
+      const pending = readDemandArraySafe(TMR_PENDING_SYNC_KEY)
+        .filter(isValidAllowedTmrDemand)
+        .filter(d => !d.empresaId || d.empresaId === cid);
       if (pending.length > 0) {
         await syncDemandsToRemote(cid, pending);
       }
@@ -208,10 +286,12 @@ export async function fetchTmrDemandsSynced(
       const remote = await TmrDemandsRepository.getAll(cid, {
         forceServer: options?.force
       });
+      void purgeDisallowedRemoteDemands(cid, remote || []);
+
       const currentLocal = getStoredTmrDemands(cid);
       const merged = mergeTmrDemandsDedup(remote || [], currentLocal);
       lastDemandsFetchAt.set(cid, Date.now());
-      if (typeof window !== 'undefined' && merged.length > 0) {
+      if (typeof window !== 'undefined') {
         const changed = persistDemandsLocallyIfChanged(cid, merged);
         if (changed) {
           window.dispatchEvent(new Event('tmr_demands_updated'));
@@ -255,9 +335,9 @@ export function subscribeTmrDemands(
   import('../db')
     .then(async ({ TmrDemandsRepository }) => {
       if (disposed) return;
-      const pending = readDemandArraySafe(TMR_PENDING_SYNC_KEY).filter(
-        d => !d.empresaId || d.empresaId === cid
-      );
+      const pending = readDemandArraySafe(TMR_PENDING_SYNC_KEY)
+        .filter(isValidAllowedTmrDemand)
+        .filter(d => !d.empresaId || d.empresaId === cid);
       if (pending.length > 0) {
         await syncDemandsToRemote(cid, pending);
       }
@@ -265,12 +345,11 @@ export function subscribeTmrDemands(
       if (typeof TmrDemandsRepository.subscribe === 'function') {
         unsubRemote = TmrDemandsRepository.subscribe(cid, (remote) => {
           if (disposed) return;
+          void purgeDisallowedRemoteDemands(cid, remote || []);
           const currentLocal = getStoredTmrDemands(cid);
           const merged = mergeTmrDemandsDedup(remote || [], currentLocal);
           lastDemandsFetchAt.set(cid, Date.now());
-          if (merged.length > 0) {
-            persistDemandsLocallyIfChanged(cid, merged);
-          }
+          persistDemandsLocallyIfChanged(cid, merged);
           emitIfChanged(merged);
         });
       } else {
@@ -301,6 +380,7 @@ export function saveTmrDemands(companyId: string = 'demo', demands: TmrDemand[],
       window.dispatchEvent(new Event('tmr_demands_updated'));
     }
     if (changedItems && changedItems.length > 0) {
+      pushWifiChannelUpsert('tmr_demands', changedItems, cid).catch(() => {});
       enqueuePendingDemandsSync(changedItems);
       void syncDemandsToRemote(cid, changedItems);
     }
@@ -379,6 +459,7 @@ export function deleteTmrDemand(companyId: string = 'demo', id: string) {
   const current = getStoredTmrDemands(companyId);
   const updated = current.filter(t => t.id !== id);
   saveTmrDemands(companyId, updated);
+  pushWifiChannelDelete('tmr_demands', id, companyId).catch(() => {});
   if (typeof window !== 'undefined') {
     import('../db').then(({ TmrDemandsRepository }) => {
       TmrDemandsRepository.delete(id, companyId).catch(() => {});
@@ -522,7 +603,7 @@ export const SAMPLE_TMR_JSON = `[
     "FIM": "2026-01-04T16:30:00"
   },
   {
-    "CARRETA": "QFS8B22",
+    "CARRETA": "RLT5J44",
     "EMPILHADOR": "PAULO PEREIRA",
     "TURNO": "TURNO B",
     "INICIO": "2026-01-04T17:00:00",
@@ -580,6 +661,7 @@ export function parseTmrJson(jsonContent: string | any, companyId: string = 'dem
     }
 
     const items: TmrDemand[] = [];
+    const ignoredPlates: string[] = [];
     let totalDuration = 0;
     let dentroSla = 0;
     let foraSla = 0;
@@ -587,16 +669,23 @@ export function parseTmrJson(jsonContent: string | any, companyId: string = 'dem
     rawList.forEach((row, index) => {
       if (!row || typeof row !== 'object') return;
 
-      const carreta = (
-        row.CARRETA || 
-        row.carreta || 
-        row.Carreta || 
-        row.PLACA || 
-        row.placa || 
-        row.VEICULO || 
-        row.veiculo || 
-        `CARRETA-${index + 1}`
-      ).toString().trim().toUpperCase();
+      const carreta = normalizeCarretaPlate(
+        (
+          row.CARRETA || 
+          row.carreta || 
+          row.Carreta || 
+          row.PLACA || 
+          row.placa || 
+          row.VEICULO || 
+          row.veiculo || 
+          ''
+        ).toString()
+      );
+
+      if (!carreta || !isFixedTmrCarretaPlate(carreta)) {
+        ignoredPlates.push(carreta || `LINHA_${index + 1}`);
+        return;
+      }
 
       const empilhador = (
         row.EMPILHADOR || 
@@ -605,8 +694,8 @@ export function parseTmrJson(jsonContent: string | any, companyId: string = 'dem
         row.OPERADOR || 
         row.operador || 
         row.MOTORISTA || 
-        'MARIVALDO'
-      ).toString().trim().toUpperCase();
+        ''
+      ).toString().trim().toUpperCase() || 'OPERADOR';
 
       const turno = (
         row.TURNO || 
@@ -645,7 +734,7 @@ export function parseTmrJson(jsonContent: string | any, companyId: string = 'dem
         row.DESTINO || 
         row.destino || 
         row.CLIENTE || 
-        `Revenda ${carreta}`
+        `Carreta ${carreta}`
       ).toString().trim();
 
       const tipoCarga = (
@@ -653,38 +742,31 @@ export function parseTmrJson(jsonContent: string | any, companyId: string = 'dem
         row.tipoCarga || 
         row.TIPO || 
         row.tipo || 
-        'TMR Revenda'
+        'TMR Carreta'
       ).toString().trim();
 
       const rawPallets = Number(row.PALLETS ?? row.pallets ?? row.QTD_PALLETS ?? row.QUANTIDADE ?? 26);
       const palletsCount = !isNaN(rawPallets) && rawPallets > 0 ? rawPallets : 26;
 
-      // Calculate duration in minutes
+      // Calculate duration in minutes from INICIO -> FIM
       let durationMin = 0;
-      try {
-        const startTs = new Date(inicioStr).getTime();
-        const endTs = new Date(fimStr).getTime();
-        if (!isNaN(startTs) && !isNaN(endTs) && endTs >= startTs) {
-          durationMin = Math.max(1, Math.round((endTs - startTs) / 60000));
-        } else {
-          durationMin = 90; // Default fallback
-        }
-      } catch (e) {
-        durationMin = 90;
+      const startTs = new Date(inicioStr).getTime();
+      const endTs = new Date(fimStr).getTime();
+      if (isNaN(startTs) || isNaN(endTs) || endTs < startTs) {
+        return;
       }
+      durationMin = Math.max(1, Math.round((endTs - startTs) / 60000));
 
       totalDuration += durationMin;
 
-      // SLA check: 105 min (01:45) for Carreta, 50 min for Recarga/Terceiros
-      const isRecarga = tipoCarga.toLowerCase().includes('recarga') || tipoCarga.toLowerCase().includes('terceir');
-      const slaTarget = isRecarga ? 50 : 105;
+      // SLA check: 105 min (01:45) por carreta
+      const slaTarget = 105;
       if (durationMin <= slaTarget) {
         dentroSla++;
       } else {
         foraSla++;
       }
 
-      // Generate deterministic ID or timestamp ID
       const safeId = `tmr_json_${carreta.replace(/[^A-Z0-9]/gi, '')}_${inicioStr.replace(/[^0-9]/g, '')}_${index}`;
 
       const rawProc = (
@@ -703,11 +785,9 @@ export function parseTmrJson(jsonContent: string | any, companyId: string = 'dem
         tipoCarga: tipoCarga as any,
         ...(rawProc.toLowerCase().includes('descar')
           ? { tipoProcesso: 'Descarregamento' as const }
-          : rawProc.toLowerCase().includes('carreg')
-          ? { tipoProcesso: 'Carregamento' as const }
-          : {}),
-        tipoPlaca: carreta.includes('TERC') ? 'terceiros' : 'casa',
-        isTerceiros: carreta.includes('TERC'),
+          : { tipoProcesso: 'Carregamento' as const }),
+        tipoPlaca: 'casa',
+        isTerceiros: false,
         instrucoes: `Turno: ${turno} · Importado via JSON`,
         palletsLitrinho: 0,
         palletsLitrao: 0,
@@ -737,6 +817,14 @@ export function parseTmrJson(jsonContent: string | any, companyId: string = 'dem
 
     return {
       valid: items.length > 0,
+      ...(items.length === 0
+        ? {
+            error:
+              ignoredPlates.length > 0
+                ? `Nenhuma placa permitida encontrada (${ignoredPlates.join(', ')} ignoradas). Permitidas apenas as 3 carretas: ${FIXED_TMR_CARRETA_PLATES.join(', ')}.`
+                : 'Nenhum registro válido com datas INICIO/FIM encontrado no JSON.'
+          }
+        : {}),
       items,
       rawCount: rawList.length,
       totalDurationMin: totalDuration,
