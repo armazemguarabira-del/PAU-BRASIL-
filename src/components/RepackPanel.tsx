@@ -36,6 +36,9 @@ import {
   saveProductionSession,
   startRepackProduction
 } from '../utils/repackProductionTimer';
+import { normalizeRrEmpresaId } from '../utils/rrSyncService';
+import { pushWifiChannelDelete, pushWifiChannelUpsert, syncWifiChannelBidirectional } from '../utils/realtimeWifiClient';
+import { ensurePlatformAgentsRunning, recordRepackMutationWithGuardian } from '../services/platformAgents';
 
 interface RepackPanelProps {
   user: Usuario;
@@ -62,8 +65,9 @@ const REPACK_EMBALAGENS = [
 ];
 
 export default function RepackPanel({ user, empresa, shiftStarted, onRequireShiftStart }: RepackPanelProps) {
-  const empresaId = empresa?.id || 'demo';
+  const empresaId = normalizeRrEmpresaId(empresa?.id);
   const draftKey = `repack_draft_${empresaId}_${user.nome || 'guest'}`;
+  const [formNotice, setFormNotice] = useState<{ type: 'error' | 'info' | 'success'; text: string } | null>(null);
 
   // Helper to load safe initial state
   const getDraftValue = (key: string, defaultValue: any) => {
@@ -228,9 +232,10 @@ export default function RepackPanel({ user, empresa, shiftStarted, onRequireShif
 
   const empresaData = useEmpresaData(['repack', 'repack_validades']);
 
-  // Sync with empresaData (scoped to company)
+  // Sync with empresaData (scoped to canonical companyId + Wi-Fi SSE + WAL)
   useEffect(() => {
-    const companyId = empresa?.id || 'demo';
+    const companyId = normalizeRrEmpresaId(empresa?.id);
+    const stopAgents = ensurePlatformAgentsRunning(companyId);
     let updateDebounceTimer: any = null;
     let cancelLoad = false;
 
@@ -259,15 +264,21 @@ export default function RepackPanel({ user, empresa, shiftStarted, onRequireShif
           empresaData.repack.forEach(addCustomIfNew);
         }
 
-        // 2. Carrega de repack_manual_entries_ (registros manuais imediatos)
-        const savedManual = localStorage.getItem(`repack_manual_entries_${companyId}`);
-        if (savedManual) {
-          try {
-            const parsed = JSON.parse(savedManual);
-            if (Array.isArray(parsed)) {
-              parsed.forEach(addCustomIfNew);
-            }
-          } catch (e) {}
+        // 2. Carrega de repack_manual_entries_ (canonical e fallback legado)
+        const manualKeys = Array.from(
+          new Set([
+            `repack_manual_entries_${companyId}`,
+            ...(empresa?.id && empresa.id !== companyId ? [`repack_manual_entries_${empresa.id}`] : [])
+          ])
+        );
+        for (const mk of manualKeys) {
+          const savedManual = localStorage.getItem(mk);
+          if (savedManual) {
+            try {
+              const parsed = JSON.parse(savedManual);
+              if (Array.isArray(parsed)) parsed.forEach(addCustomIfNew);
+            } catch (_) {}
+          }
         }
 
         const initialCombined = customRows.length > 0 ? [...customRows, ...officialRows] : [...officialRows];
@@ -276,18 +287,16 @@ export default function RepackPanel({ user, empresa, shiftStarted, onRequireShif
           setRepackRows(initialCombined);
         }
 
-        // 3. Consulta direta do banco de dados (Firestore + Banco de Dados do Servidor)
+        // 3. Consulta direta do banco de dados (Firestore + API central / Wi-Fi SSE)
         Promise.all([
-          RepackRepository.getAll(companyId),
-          fetch('/api/repack').then(r => r.ok ? r.json() : null).catch(() => null)
-        ]).then(([dbRows, apiData]) => {
+          RepackRepository.getAll(companyId).catch(() => []),
+          fetch(`/api/repack?empresaId=${encodeURIComponent(companyId)}`).then(r => (r.ok ? r.json() : null)).catch(() => null),
+          syncWifiChannelBidirectional('repack', companyId).catch(() => ({ items: [] }))
+        ]).then(([dbRows, apiData, wifiData]) => {
           if (cancelLoad) return;
-          if (Array.isArray(dbRows) && dbRows.length > 0) {
-            dbRows.forEach(addCustomIfNew);
-          }
-          if (apiData && Array.isArray(apiData.repack) && apiData.repack.length > 0) {
-            apiData.repack.forEach(addCustomIfNew);
-          }
+          if (Array.isArray(dbRows) && dbRows.length > 0) dbRows.forEach(addCustomIfNew);
+          if (apiData && Array.isArray(apiData.repack) && apiData.repack.length > 0) apiData.repack.forEach(addCustomIfNew);
+          if (wifiData && Array.isArray(wifiData.items) && wifiData.items.length > 0) wifiData.items.forEach(addCustomIfNew);
           const freshRows = customRows.length > 0 ? [...customRows, ...officialRows] : [...officialRows];
           freshRows.sort((a, b) => (b.dataISO || '').localeCompare(a.dataISO || '') || (b.inicio || '').localeCompare(a.inicio || ''));
           setRepackRows(freshRows);
@@ -301,7 +310,6 @@ export default function RepackPanel({ user, empresa, shiftStarted, onRequireShif
         doLoad();
       } else {
         setIsDataLoading(true);
-        // Yield to allow the browser to paint initial tabs and controls smoothly
         if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
           (window as any).requestIdleCallback(() => doLoad(), { timeout: 150 });
         } else {
@@ -326,6 +334,7 @@ export default function RepackPanel({ user, empresa, shiftStarted, onRequireShif
 
     return () => {
       cancelLoad = true;
+      stopAgents();
       if (updateDebounceTimer) clearTimeout(updateDebounceTimer);
       window.removeEventListener('repack-updated', handleRepackUpdated);
       window.removeEventListener('repack-db-updated', handleRepackUpdated);
@@ -334,20 +343,37 @@ export default function RepackPanel({ user, empresa, shiftStarted, onRequireShif
     };
   }, [empresaData.repack, empresa?.id]);
 
-  // Listen for repack_validades
+  // Listen for repack_validades (local + Firestore + Wi-Fi SSE)
   useEffect(() => {
-    const companyId = empresa?.id || 'demo';
+    const companyId = normalizeRrEmpresaId(empresa?.id);
     if (empresaData.repackValidades && empresaData.repackValidades.length > 0) {
       const rows = [...empresaData.repackValidades];
       rows.sort((a, b) => (a.validade || '').localeCompare(b.validade || '') || (a.descricao || '').localeCompare(b.descricao || ''));
       setRepackValidades(rows);
-      localStorage.setItem(`repack_validades_${companyId}`, JSON.stringify(rows));
+      try {
+        localStorage.setItem(`repack_validades_${companyId}`, JSON.stringify(rows));
+      } catch (_) {}
     } else {
       const saved = localStorage.getItem(`repack_validades_${companyId}`);
       if (saved) {
-        try { setRepackValidades(JSON.parse(saved)); } catch (e) {}
+        try { setRepackValidades(JSON.parse(saved)); } catch (_) {}
       }
     }
+
+    const syncValidades = () => {
+      syncWifiChannelBidirectional('repack_validades', companyId)
+        .then(res => {
+          if (Array.isArray(res?.items) && res.items.length > 0) {
+            const rows = [...res.items];
+            rows.sort((a, b) => (a.validade || '').localeCompare(b.validade || '') || (a.descricao || '').localeCompare(b.descricao || ''));
+            setRepackValidades(rows);
+          }
+        })
+        .catch(() => {});
+    };
+    syncValidades();
+    window.addEventListener('repack_validades_updated', syncValidades);
+    return () => window.removeEventListener('repack_validades_updated', syncValidades);
   }, [empresaData.repackValidades, empresa?.id]);
 
   useEffect(() => {
@@ -360,7 +386,8 @@ export default function RepackPanel({ user, empresa, shiftStarted, onRequireShif
       setStatusMeta('—');
       return;
     }
-    const tot = toSec(fim) - toSec(inicio);
+    let tot = toSec(fim) - toSec(inicio);
+    if (tot < 0) tot += 86400;
     setDuracao(toHMS(tot));
 
     const qty = quantidade === '' ? 1 : quantidade;
@@ -373,24 +400,28 @@ export default function RepackPanel({ user, empresa, shiftStarted, onRequireShif
   };
 
   const handleRegister = async () => {
-    if (!inicio || !fim) return;
-    
-    const isAboveMeta = statusMeta.includes('ACIMA');
-    if (isAboveMeta && !motivoNaoBaterMeta.trim()) {
-      alert('Por favor, informe o motivo de não bater a meta.');
+    if (!inicio || !fim) {
+      setFormNotice({ type: 'error', text: 'Informe o horário inicial e final antes de registrar.' });
       return;
     }
 
+    const isAboveMeta = statusMeta.includes('ACIMA');
+    if (isAboveMeta && !motivoNaoBaterMeta.trim()) {
+      setFormNotice({ type: 'error', text: 'Por favor, informe o motivo de não bater a meta.' });
+      return;
+    }
+
+    setFormNotice(null);
     setRegistering(true);
 
     const today = new Date();
     const dataStr = today.toLocaleDateString('pt-BR');
-    const dataISO = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
-
+    const dataISO = getLocalDateISO(today);
     const qtyNum = quantidade === '' ? 1 : quantidade;
+    const companyId = normalizeRrEmpresaId(empresa?.id);
 
     const newRow: Omit<RepackRow, '_docId'> & { empresaId: string } = {
-      empresaId: empresa?.id || 'demo',
+      empresaId: companyId,
       data: dataStr,
       dataISO,
       embalagem,
@@ -401,10 +432,9 @@ export default function RepackPanel({ user, empresa, shiftStarted, onRequireShif
       meta: activeMeta,
       resultado: statusMeta,
       operador: user.nome,
-      motivoNaoBaterMeta: isAboveMeta ? motivoNaoBaterMeta.trim() : "",
+      motivoNaoBaterMeta: isAboveMeta ? motivoNaoBaterMeta.trim() : ''
     };
 
-    const companyId = empresa?.id || 'demo';
     const newDocId = `repack_manual_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`;
     const fullCreatedRow: RepackRow = {
       ...newRow,
@@ -414,21 +444,18 @@ export default function RepackPanel({ user, empresa, shiftStarted, onRequireShif
     };
 
     try {
-      // 1. Atualiza estado local imediatamente
+      // 1. Atualiza estado imediato em tela
       const nextRows = [fullCreatedRow, ...repackRows.filter(r => (r.id || r._docId) !== newDocId)];
       setRepackRows(nextRows);
-      localStorage.setItem(`repack_rows_${companyId}`, JSON.stringify(nextRows));
 
-      // 2. Persiste em repack_manual_entries_ para sincronização em tempo real
-      try {
-        const savedManual = localStorage.getItem(`repack_manual_entries_${companyId}`);
-        const manualList = savedManual ? JSON.parse(savedManual) : [];
-        const cleanList = manualList.filter((m: any) => (m.id || m._docId) !== newDocId);
-        cleanList.unshift(fullCreatedRow);
-        localStorage.setItem(`repack_manual_entries_${companyId}`, JSON.stringify(cleanList));
-      } catch (_) {}
+      // 2. Guardião de Gravação (WAL + repack_manual_entries + /api/repack + Wi-Fi SSE)
+      await recordRepackMutationWithGuardian({
+        op: 'upsert',
+        empresaId: companyId,
+        row: fullCreatedRow
+      });
 
-      // 3. Dispara eventos globais para atualizar Painel do Ajudante e Dashboard de Repack
+      // 3. Dispara eventos globais para atualizar Painel do Ajudante e Dashboards
       window.dispatchEvent(new CustomEvent('repack-updated', { detail: { record: fullCreatedRow, companyId } }));
       window.dispatchEvent(new CustomEvent('repack-db-updated', { detail: { record: fullCreatedRow, companyId } }));
       window.dispatchEvent(new CustomEvent('empresa-data-reload'));
@@ -443,16 +470,12 @@ export default function RepackPanel({ user, empresa, shiftStarted, onRequireShif
       setActiveTab('hist');
       setDraftRestored(false);
       localStorage.removeItem(draftKey);
+      setFormNotice({ type: 'success', text: 'Produtividade registrada e protegida em tempo real.' });
 
-      // 4. Sincronização não-bloqueante em background
+      // 4. Sincronização não-bloqueante no Firestore
       RepackRepository.create(fullCreatedRow, companyId, newDocId).catch(err => {
         console.warn('[RepackPanel] Sincronização em background:', err);
       });
-      fetch('/api/repack', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ row: fullCreatedRow, empresaId: companyId })
-      }).catch(err => console.warn('[Repack API Sync]', err));
     } finally {
       setRegistering(false);
     }
@@ -460,16 +483,19 @@ export default function RepackPanel({ user, empresa, shiftStarted, onRequireShif
 
   const handleDelete = async (docId?: string) => {
     if (!docId) return;
-    const companyId = empresa?.id || 'demo';
+    const companyId = normalizeRrEmpresaId(empresa?.id);
     try {
-      await RepackRepository.delete(docId, companyId);
-      fetch(`/api/repack/${docId}`, { method: 'DELETE' }).catch(() => {});
+      await RepackRepository.delete(docId, companyId).catch(() => {});
+      await recordRepackMutationWithGuardian({
+        op: 'delete',
+        empresaId: companyId,
+        itemId: docId
+      });
     } catch (e) {
       console.error(e);
     } finally {
       const remaining = repackRows.filter(r => r._docId !== docId && (r as any).id !== docId);
       setRepackRows(remaining);
-      localStorage.setItem(`repack_rows_${companyId}`, JSON.stringify(remaining));
 
       try {
         const savedManual = localStorage.getItem(`repack_manual_entries_${companyId}`);
@@ -502,12 +528,12 @@ export default function RepackPanel({ user, empresa, shiftStarted, onRequireShif
   const handleSaveEditRepack = async () => {
     if (!editingRepack) return;
     if (!editRepackEmbalagem || !editRepackQtd || Number(editRepackQtd) <= 0) {
-      alert('Preencha a embalagem e a quantidade.');
+      setFormNotice({ type: 'error', text: 'Preencha a embalagem e uma quantidade válida.' });
       return;
     }
 
     setSavingRepackEdit(true);
-    const companyId = empresa?.id || 'demo';
+    const companyId = normalizeRrEmpresaId(empresa?.id);
     const updatedFields: Partial<RepackRow> = {
       embalagem: editRepackEmbalagem,
       quantidade: Number(editRepackQtd),
@@ -515,30 +541,27 @@ export default function RepackPanel({ user, empresa, shiftStarted, onRequireShif
     };
 
     try {
-      const idToUpdate = editingRepack._docId || editingRepack.id;
+      const idToUpdate = String(editingRepack._docId || editingRepack.id || '');
+      const updatedFullRow: RepackRow = { ...editingRepack, ...updatedFields };
       if (idToUpdate) {
-        await RepackRepository.update(idToUpdate, updatedFields, companyId);
+        await RepackRepository.update(idToUpdate, updatedFields, companyId).catch(() => {});
+        await recordRepackMutationWithGuardian({
+          op: 'upsert',
+          empresaId: companyId,
+          row: updatedFullRow
+        });
       }
-      const nextRows = repackRows.map(r => ((r._docId === idToUpdate || r.id === idToUpdate) ? { ...r, ...updatedFields } : r));
+      const nextRows = repackRows.map(r => ((r._docId === idToUpdate || r.id === idToUpdate) ? updatedFullRow : r));
       setRepackRows(nextRows);
-      localStorage.setItem(`repack_rows_${companyId}`, JSON.stringify(nextRows));
-
-      try {
-        const savedManual = localStorage.getItem(`repack_manual_entries_${companyId}`);
-        if (savedManual) {
-          const manualList = JSON.parse(savedManual);
-          const updatedManual = manualList.map((r: any) => ((r._docId === idToUpdate || r.id === idToUpdate) ? { ...r, ...updatedFields } : r));
-          localStorage.setItem(`repack_manual_entries_${companyId}`, JSON.stringify(updatedManual));
-        }
-      } catch (_) {}
 
       window.dispatchEvent(new CustomEvent('repack-updated', { detail: { updatedId: idToUpdate, companyId } }));
       window.dispatchEvent(new CustomEvent('repack-db-updated', { detail: { updatedId: idToUpdate, companyId } }));
       window.dispatchEvent(new CustomEvent('empresa-data-reload'));
 
       setEditingRepack(null);
-    } catch (e) {
-      alert('Erro ao atualizar repack: ' + e);
+      setFormNotice({ type: 'success', text: 'Registro atualizado e sincronizado com sucesso.' });
+    } catch (e: any) {
+      setFormNotice({ type: 'error', text: 'Erro ao atualizar repack: ' + (e?.message || e) });
     } finally {
       setSavingRepackEdit(false);
     }
@@ -546,21 +569,22 @@ export default function RepackPanel({ user, empresa, shiftStarted, onRequireShif
 
   const handleVRegister = async () => {
     if (!vValidade || !vSelectedProd) {
-      alert('Por favor, selecione um produto e insira a data de validade.');
+      setFormNotice({ type: 'error', text: 'Por favor, selecione um produto e insira a data de validade.' });
       return;
     }
     if (vLocalizacao === 'outro' && !vNomeManual.trim()) {
-      alert('Por favor, digite o nome manual do local de repack.');
+      setFormNotice({ type: 'error', text: 'Por favor, digite o nome manual do local de repack.' });
       return;
     }
     setVRegistering(true);
 
+    const companyId = normalizeRrEmpresaId(empresa?.id);
     const localizacaoValor = vLocalizacao === 'outro' ? vNomeManual.trim() : 'Repack';
     const qtyVal = vQuantidade === '' ? 1 : vQuantidade;
 
     const localDocId = `repval_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`;
     const newRow = {
-      empresaId: empresa?.id || 'demo',
+      empresaId: companyId,
       id: localDocId,
       _docId: localDocId,
       codigo: String(vSelectedProd.codigo),
@@ -572,13 +596,14 @@ export default function RepackPanel({ user, empresa, shiftStarted, onRequireShif
       operador: user.nome || 'Sistema',
     };
 
-    const companyId = empresa?.id || 'demo';
     try {
       const nextValidades = [newRow as any, ...repackValidades];
       setRepackValidades(nextValidades);
       try {
         localStorage.setItem(`repack_validades_${companyId}`, JSON.stringify(nextValidades));
       } catch (_) {}
+
+      pushWifiChannelUpsert('repack_validades', [newRow], companyId).catch(() => {});
 
       // Reset
       setVProdutoBusca('');
@@ -602,13 +627,14 @@ export default function RepackPanel({ user, empresa, shiftStarted, onRequireShif
   };
 
   const executeVDelete = (docId: string) => {
-    const companyId = empresa?.id || 'demo';
+    const companyId = normalizeRrEmpresaId(empresa?.id);
     const remaining = repackValidades.filter(r => r._docId !== docId && (r as any).id !== docId);
     setRepackValidades(remaining);
     try {
       localStorage.setItem(`repack_validades_${companyId}`, JSON.stringify(remaining));
     } catch (_) {}
     setConfirmDeleteValidadeId(null);
+    pushWifiChannelDelete('repack_validades', docId, companyId).catch(() => {});
     repackValidadesRepo.delete(docId, companyId).catch(e => {
       console.warn('[RepackValidades] Delete em background:', e);
     });
@@ -1413,6 +1439,52 @@ export default function RepackPanel({ user, empresa, shiftStarted, onRequireShif
                 onChange={e => setMotivoNaoBaterMeta(e.target.value)}
                 className="g-input border-red-500/30 focus:border-red-500"
               />
+            </div>
+          )}
+
+          {(activeTimerState.status !== 'idle' || todayCompletedSessions.length > 0) && (
+            <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-blue-500/10 border border-blue-500/25 text-xs">
+              <span className="text-blue-300 font-medium">
+                {activeTimerState.status !== 'idle'
+                  ? `Cronômetro ativo iniciado às ${activeTimerState.sessionStartTimeStr}`
+                  : `Última sessão concluída hoje: ${todayCompletedSessions[0].startTimeStr} → ${todayCompletedSessions[0].endTimeStr}`}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  if (activeTimerState.status !== 'idle' && activeTimerState.sessionStartTimeStr) {
+                    setInicio(activeTimerState.sessionStartTimeStr);
+                    setFim(nowHHMMSS());
+                  } else if (todayCompletedSessions[0]) {
+                    setInicio(todayCompletedSessions[0].startTimeStr);
+                    setFim(todayCompletedSessions[0].endTimeStr);
+                  }
+                }}
+                className="px-3 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-bold text-[11px] cursor-pointer"
+              >
+                ⏱ Puxar Horário do Cronômetro
+              </button>
+            </div>
+          )}
+
+          {formNotice && (
+            <div
+              className={`px-4 py-3 rounded-xl border text-xs font-medium flex items-center justify-between gap-2 ${
+                formNotice.type === 'error'
+                  ? 'bg-rose-500/10 border-rose-500/30 text-rose-300'
+                  : formNotice.type === 'success'
+                  ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                  : 'bg-blue-500/10 border-blue-500/30 text-blue-300'
+              }`}
+            >
+              <span>{formNotice.text}</span>
+              <button
+                type="button"
+                onClick={() => setFormNotice(null)}
+                className="text-xs underline cursor-pointer shrink-0"
+              >
+                Fechar
+              </button>
             </div>
           )}
 

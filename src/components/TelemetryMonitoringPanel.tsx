@@ -27,6 +27,7 @@ import { monitoringService, MonitoringMetrics, QueryEventLog } from '../db/monit
 import { dbRouter } from '../db/DatabaseRouter';
 import { getRepository } from '../db';
 import { auditJsonSecurity, BANNED_SENSITIVE_KEYS, sanitizeData } from '../security/JsonSecuritySanitizer';
+import { PlatformAgentsPanel } from './PlatformAgentsPanel';
 
 interface TelemetryMonitoringPanelProps {
   theme?: 'light' | 'dark';
@@ -838,6 +839,8 @@ export function TelemetryMonitoringPanel({ theme = 'dark' }: TelemetryMonitoring
         </div>
       </div>
 
+      {/* 5 AGENTES ESTRUTURAIS DA PLATAFORMA */}
+      <PlatformAgentsPanel empresaId="demo" />
     </div>
   );
 }

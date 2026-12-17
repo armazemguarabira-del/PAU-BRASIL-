@@ -21,17 +21,21 @@ function isCriticalUserDataKey(key: string): boolean {
     key.includes('af_capacity_') ||
     key.includes('af_warehouse_') ||
     key.includes('af_pop_doc_') ||
+    key.includes('af_wal_queue_') ||
+    key.includes('wifi_pending_ops_') ||
     key.includes('0205') ||
     key.includes('021101') ||
     key.includes('venda_media') ||
     key.includes('colaboradores') ||
     key.includes('acoes_rows') ||
     key.includes('dpo_audits') ||
-    key.includes('repack_rows') ||
     key.includes('repack_manual') ||
     key.includes('repack_active_timer') ||
     key.includes('repack_active_timers_map') ||
     key.includes('repack_prod_sessions') ||
+    key.includes('repack_validades') ||
+    key.includes('tmr_active_timer') ||
+    key.includes('tmr_prod_sessions') ||
     key.includes('quebras') ||
     key.includes('custom_quebras') ||
     key.includes('despejo') ||

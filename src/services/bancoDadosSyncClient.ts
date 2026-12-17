@@ -166,7 +166,7 @@ export function formatEmpresaStateToPublicPayload(state: any, empresaId?: string
       else if (dias <= 60) status = 'alerta';
 
       return {
-        id: String(v.id || `VAL-${idx + 1}`),
+        id: String(v._docId || v.id || `VAL-${idx + 1}`),
         codigo: Number(v.codigo || 2100),
         descricao: String(v.descricao || v.produto || 'Produto com Validade'),
         lote: String(v.lote || 'L-PADRAO'),
@@ -174,7 +174,16 @@ export function formatEmpresaStateToPublicPayload(state: any, empresaId?: string
         diasRestantes: dias,
         quantidade: Number(v.quantidade || 0),
         unidade: String(v.unidade || 'CX'),
-        localizacao: String(v.localizacao || 'RUA-A'),
+        localizacao: String(v.localizacao || 'central'),
+        ...(v.bloco ? { bloco: String(v.bloco) } : {}),
+        ...(v.palhete !== undefined ? { palhete: Number(v.palhete) || 0 } : {}),
+        ...(v.lastro !== undefined ? { lastro: Number(v.lastro) || 0 } : {}),
+        ...(v.caixa !== undefined ? { caixa: Number(v.caixa) || 0 } : {}),
+        ...(v.dataColeta ? { dataColeta: String(v.dataColeta) } : {}),
+        ...(v.cadastradoEm ? { cadastradoEm: String(v.cadastradoEm) } : {}),
+        ...(v.semanaNumero !== undefined ? { semanaNumero: Number(v.semanaNumero) } : {}),
+        ...(v.mesReferencia ? { mesReferencia: String(v.mesReferencia) } : {}),
+        ...(v.responsavel ? { responsavel: String(v.responsavel) } : {}),
         status,
         acaoRecomendada: status === 'critico' ? 'Acelerar giro promocional' : (status === 'alerta' ? 'Priorizar saída em rotas' : 'Manter fluxo FEFO padrão')
       };

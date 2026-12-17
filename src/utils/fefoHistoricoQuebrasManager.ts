@@ -42,16 +42,29 @@ export interface FefoBreakItem {
 }
 
 const STORAGE_KEY_FEFO_HISTORY = 'af_fefo_historico_quebras_v3';
+const inMemoryBreakHistory = new Map<string, FefoBreakItem[]>();
+
+function normalizeBreakCid(companyId: string = 'demo'): string {
+  const clean = String(companyId || 'demo').trim();
+  return !clean || clean === 'emp_dono' || clean === 'all' ? 'demo' : clean;
+}
 
 export function getFefoBreakHistory(companyId: string = 'demo'): FefoBreakItem[] {
+  const cid = normalizeBreakCid(companyId);
+  const mem = inMemoryBreakHistory.get(cid);
+  if (mem && mem.length > 0) return mem;
   if (typeof window === 'undefined') return [];
   try {
-    const raw = localStorage.getItem(`${STORAGE_KEY_FEFO_HISTORY}_${companyId}`) || localStorage.getItem(STORAGE_KEY_FEFO_HISTORY);
+    const raw =
+      localStorage.getItem(`${STORAGE_KEY_FEFO_HISTORY}_${cid}`) ||
+      localStorage.getItem(`${STORAGE_KEY_FEFO_HISTORY}_${companyId}`) ||
+      localStorage.getItem(STORAGE_KEY_FEFO_HISTORY);
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) {
-        // Filtra eventuais itens antigos sintéticos (fefo-break-01..08) se não houver registro real correspondente
-        return parsed.filter((item: any) => !String(item?.id || '').startsWith('fefo-break-'));
+        const cleaned = parsed.filter((item: any) => !String(item?.id || '').startsWith('fefo-break-'));
+        inMemoryBreakHistory.set(cid, cleaned);
+        return cleaned;
       }
     }
   } catch (e) {
@@ -60,14 +73,18 @@ export function getFefoBreakHistory(companyId: string = 'demo'): FefoBreakItem[]
   return [];
 }
 
-export function saveFefoBreakHistory(items: FefoBreakItem[], companyId: string = 'demo'): void {
+export function saveFefoBreakHistory(items: FefoBreakItem[], companyId: string = 'demo', silent: boolean = false): void {
+  const cid = normalizeBreakCid(companyId);
+  inMemoryBreakHistory.set(cid, items);
   if (typeof window === 'undefined') return;
   try {
-    localStorage.setItem(`${STORAGE_KEY_FEFO_HISTORY}_${companyId}`, JSON.stringify(items));
-    localStorage.setItem(STORAGE_KEY_FEFO_HISTORY, JSON.stringify(items));
-    window.dispatchEvent(new CustomEvent('fefo_break_history_updated', { detail: { companyId, count: items.length } }));
+    localStorage.removeItem(STORAGE_KEY_FEFO_HISTORY);
+    localStorage.setItem(`${STORAGE_KEY_FEFO_HISTORY}_${cid}`, JSON.stringify(items));
+    if (!silent) {
+      window.dispatchEvent(new CustomEvent('fefo_break_history_updated', { detail: { companyId: cid, count: items.length } }));
+    }
   } catch (e) {
-    console.error('Erro ao salvar histórico de quebras FEFO:', e);
+    console.warn('Erro ao salvar histórico de quebras FEFO (mantido em memória):', e);
   }
 }
 
@@ -140,10 +157,91 @@ export function formatToIsoDate(dateStr: string): string {
   return clean;
 }
 
+export const MESES_ANO = [
+  { key: '01', label: 'Janeiro', shortLabel: 'Jan' },
+  { key: '02', label: 'Fevereiro', shortLabel: 'Fev' },
+  { key: '03', label: 'Março', shortLabel: 'Mar' },
+  { key: '04', label: 'Abril', shortLabel: 'Abr' },
+  { key: '05', label: 'Maio', shortLabel: 'Mai' },
+  { key: '06', label: 'Junho', shortLabel: 'Jun' },
+  { key: '07', label: 'Julho', shortLabel: 'Jul' },
+  { key: '08', label: 'Agosto', shortLabel: 'Ago' },
+  { key: '09', label: 'Setembro', shortLabel: 'Set' },
+  { key: '10', label: 'Outubro', shortLabel: 'Out' },
+  { key: '11', label: 'Novembro', shortLabel: 'Nov' },
+  { key: '12', label: 'Dezembro', shortLabel: 'Dez' }
+] as const;
+
+export interface MonthlyFefoBreakSummary {
+  key: string;
+  label: string;
+  shortLabel: string;
+  isCurrentMonth: boolean;
+  total: number;
+  criticos: number;
+  pendentes: number;
+  emAndamento: number;
+  concluidos: number;
+  totalCaixas: number;
+  totalValorRS: number;
+  resolucaoPct: number;
+}
+
+export function getCurrentMonthKey(referenceDate: Date = new Date()): string {
+  return String(referenceDate.getMonth() + 1).padStart(2, '0');
+}
+
+export function getItemMonthKey(dataIdentificacao?: string): string {
+  const iso = formatToIsoDate(dataIdentificacao || '');
+  if (iso && iso.length >= 7) {
+    return iso.slice(5, 7);
+  }
+  return '';
+}
+
+export function getMonthlyFefoBreakSummary(
+  items: FefoBreakItem[],
+  referenceDate: Date = new Date()
+): MonthlyFefoBreakSummary[] {
+  const currentMonth = getCurrentMonthKey(referenceDate);
+
+  return MESES_ANO.map((m) => {
+    const monthItems = items.filter((item) => getItemMonthKey(item.dataIdentificacao) === m.key);
+    const total = monthItems.length;
+    const criticos = monthItems.filter((i) => i.diasInversao > 30).length;
+    const pendentes = monthItems.filter((i) => i.status === 'pendente').length;
+    const emAndamento = monthItems.filter((i) => i.status === 'em_andamento').length;
+    const concluidos = monthItems.filter((i) => i.status === 'concluido').length;
+    const totalCaixas = monthItems.reduce((acc, i) => acc + (i.quantidadeCaixas || 0), 0);
+    const totalValorRS = monthItems.reduce((acc, i) => acc + (i.valorRiscoRS || 0), 0);
+    const resolucaoPct = total > 0 ? Math.round((concluidos / total) * 100) : 100;
+
+    return {
+      key: m.key,
+      label: m.label,
+      shortLabel: m.shortLabel,
+      isCurrentMonth: m.key === currentMonth,
+      total,
+      criticos,
+      pendentes,
+      emAndamento,
+      concluidos,
+      totalCaixas,
+      totalValorRS,
+      resolucaoPct
+    };
+  });
+}
+
 /**
- * Sincroniza a lista atual de validades reais com o histórico de quebras de FEFO preservando tratativas salvas.
+ * Sincroniza a lista completa de validades reais com o histórico de quebras de FEFO em todos os 12 meses,
+ * preservando tratativas salvas pelo usuário e descartando entradas antigas quebradas (sem dias/validades válidos).
  */
-export function syncFefoBreakHistoryFromValidades(validades: ValidadeRow[], companyId: string = 'demo'): FefoBreakItem[] {
+export function syncFefoBreakHistoryFromValidades(
+  validades: ValidadeRow[],
+  companyId: string = 'demo',
+  silent: boolean = true
+): FefoBreakItem[] {
   const currentHistory = getFefoBreakHistory(companyId);
   if (!Array.isArray(validades) || validades.length === 0) {
     return currentHistory;
@@ -153,16 +251,29 @@ export function syncFefoBreakHistoryFromValidades(validades: ValidadeRow[], comp
   const existingById = new Map(currentHistory.map(item => [item.id, item]));
   const merged = realItems.map(item => {
     const prev = existingById.get(item.id);
-    return prev ? { ...item, status: prev.status, observacao: prev.observacao, tratativaDetalhada: prev.tratativaDetalhada, responsavel: prev.responsavel, dataConclusao: prev.dataConclusao } : item;
+    return prev
+      ? {
+          ...item,
+          status: prev.status,
+          observacao: prev.observacao,
+          tratativaDetalhada: prev.tratativaDetalhada,
+          responsavel: prev.responsavel || item.responsavel,
+          dataConclusao: prev.dataConclusao
+        }
+      : item;
   });
 
+  // Mantém apenas itens legados/manuais válidos (descarta entradas corrompidas antigas com validade vazia ou dias <= 0)
   currentHistory.forEach(item => {
-    if (!merged.some(m => m.id === item.id)) {
+    const isCorruptedLegacy =
+      String(item.id || '').startsWith('fefo-real-') &&
+      (!item.validadeMaisVelho || Number(item.diasInversao || 0) <= 0);
+    if (!isCorruptedLegacy && !merged.some(m => m.id === item.id)) {
       merged.push(item);
     }
   });
 
-  saveFefoBreakHistory(merged, companyId);
+  saveFefoBreakHistory(merged, companyId, silent);
   return merged;
 }
 
@@ -172,12 +283,14 @@ export function calculateFefoBreakMetrics(items: FefoBreakItem[]) {
   const emAndamento = items.filter(i => i.status === 'em_andamento').length;
   const concluidos = items.filter(i => i.status === 'concluido').length;
   const criticos = items.filter(i => i.diasInversao > 30).length;
+  const moderados = items.filter(i => i.diasInversao > 14 && i.diasInversao <= 30).length;
+  const leves = items.filter(i => i.diasInversao <= 14).length;
   const alertas = items.filter(i => i.diasInversao <= 30).length;
 
   const totalCaixas = items.reduce((acc, i) => acc + (i.quantidadeCaixas || 0), 0);
   const totalValorRS = items.reduce((acc, i) => acc + (i.valorRiscoRS || 0), 0);
   const resolucaoPct = total > 0 ? Math.round((concluidos / total) * 100) : 100;
-  const aderenciaFefo = Math.max(0, 100 - (pendentes * 1.5));
+  const aderenciaFefo = total > 0 ? Math.max(0, Math.round(((total - pendentes) / total) * 1000) / 10) : 100;
 
   return {
     total,
@@ -185,10 +298,12 @@ export function calculateFefoBreakMetrics(items: FefoBreakItem[]) {
     emAndamento,
     concluidos,
     criticos,
+    moderados,
+    leves,
     alertas,
     totalCaixas,
     totalValorRS,
     resolucaoPct,
-    aderenciaFefo: Math.min(100, Math.round(aderenciaFefo * 10) / 10)
+    aderenciaFefo
   };
 }

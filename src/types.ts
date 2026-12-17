@@ -52,6 +52,7 @@ export interface RepackRow {
   operador?: string;
   motivoNaoBaterMeta?: string;
   _criadoEm?: string;
+  _atualizadoEm?: string;
   tratativaGestor?: string;
   tratativaData?: string;
   tratativaResponsavel?: string;
@@ -190,6 +191,7 @@ export interface ValidadeRow {
   atualizadoPor?: string;
   isPendingLocal?: boolean;
   _criadoEm?: string;
+  _atualizadoEm?: string;
 }
 
 export interface BlitzRefugoRow {

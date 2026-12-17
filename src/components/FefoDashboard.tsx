@@ -62,7 +62,8 @@ import {
   PackagePlus,
   DollarSign,
   AlertOctagon,
-  ShoppingBag
+  ShoppingBag,
+  Edit3
 } from 'lucide-react';
 import { encaminharItemParaPnc } from '../utils/gestaoPncManager';
 import { savePncItem } from '../utils/pncManager';
@@ -91,7 +92,8 @@ import {
   getDeletedValidades,
   restoreDeletedValidade,
   restoreAllDeletedValidades,
-  saveUpdatedValidadeDefinitive
+  saveUpdatedValidadeDefinitive,
+  mergeValidadeListsPreservingAll
 } from '../utils/fefoDefaultData';
 import { triggerAutoAcaoCorretiva, triggerAutoAcaoMelhoriaPreventiva } from '../utils/simulacaoAcoesUtils';
 import html2canvas from 'html2canvas';
@@ -110,7 +112,9 @@ import { ValidadesRecolhidasModal, getValidadeUniqueId, getValidadeDateInfo } fr
 import { 
   getSelectedValidadesKeys, 
   saveSelectedValidadesKeys, 
-  hasSelectionInitialized 
+  hasSelectionInitialized,
+  batchToggleSelectionKeys,
+  getSelectedValidadesUpdatedAt
 } from '../utils/fefoSelectionManager';
 import {
   DashboardValidadeAdjustment,
@@ -125,6 +129,7 @@ import {
   getExcludedAdjustments
 } from '../utils/fefoDashboardAdjustments';
 import {
+  applyRemoteSelectionIfNewer,
   saveSharedValidadesSelection,
   subscribeSharedValidadesSelection,
   saveDefinitiveCloudValidade,
@@ -133,8 +138,11 @@ import {
   subscribeValidadesCloudHistory,
   restoreValidadeFromCloudHistory,
   restoreAllFromCloudHistory,
+  renameValidadeColetaDateAndSync,
   ValidadeHistoricoExclusao
 } from '../utils/fefoCloudSync';
+import { syncWifiChannelBidirectional, pushWifiChannelUpsert, getWifiChannelMemoryCache } from '../utils/realtimeWifiClient';
+import { normalizeRrEmpresaId } from '../utils/rrSyncService';
 
 interface FefoDashboardProps {
   user: Usuario;
@@ -300,12 +308,21 @@ export default function FefoDashboard({
     descricao: string;
     validadeOriginal: string;
     novaValidade: string;
+    dataColeta?: string;
     quantidade: number;
     originalQty?: number;
     hasAdjustment?: boolean;
     localizacao: string;
     bloco: string;
     _rawDoc?: any;
+  } | null>(null);
+
+  // Modal para alterar a Data da Coleta (ex: Última Coleta / Contagem Ativa)
+  const [editColetaDateModal, setEditColetaDateModal] = useState<{
+    oldDateBR: string;
+    newDateBR: string;
+    lotCount: number;
+    isSaving?: boolean;
   } | null>(null);
 
   // Estado da modal de Confirmação de Exclusão e Direcionamento (PNC / Vendido / Descarte)
@@ -389,10 +406,9 @@ export default function FefoDashboard({
 
     // Adiciona a chave aos selecionados fora do state updater para evitar side-effects durante render
     const k = getValidadeUniqueId({ codigo: target.codigo, validade: target.validade });
-    const next = new Set(selectedValidadesKeys);
+    const next = new Set(selectedValidadesKeysRef.current);
     next.add(k);
-    setSelectedValidadesKeys(next);
-    saveSharedValidadesSelection(companyId, next, user?.nome || 'Colaborador');
+    applySelectionState(next, false);
 
     setFeedbackToast({
       message: `♻️ Item [${target.codigo || ''}] recuperado com sucesso na lista de validades!`,
@@ -415,9 +431,12 @@ export default function FefoDashboard({
       raw.dataContagem ||
       raw.cadastradoEm ||
       '';
+    const editedColetaRaw = String(recontagemModal.dataColeta || '').trim();
+    const explicitNewColeta = editedColetaRaw ? formatDateToBR(editedColetaRaw) : '';
+    const finalDataColeta = explicitNewColeta || preservedDataColeta;
 
     try {
-      // 1. Grava DEFINITIVAMENTE na Nuvem (Firestore) e no storage local propagando para todos os colaboradores
+      // 1. Grava DEFINITIVAMENTE na Nuvem (Firestore), Canal Wi-Fi e no storage local propagando para todos os colaboradores
       await saveDefinitiveCloudValidade(companyId, {
         codigo: targetCod,
         validadeOriginal: targetVal,
@@ -426,7 +445,8 @@ export default function FefoDashboard({
         localizacao: recontagemModal.localizacao,
         bloco: recontagemModal.bloco,
         descricao: recontagemModal.descricao,
-        dataColeta: preservedDataColeta,
+        dataColeta: finalDataColeta,
+        ...(explicitNewColeta ? { novaDataColeta: explicitNewColeta } : {}),
         originalQty: recontagemModal.originalQty,
         userNome: user?.nome || 'Colaborador',
         rawDoc: raw
@@ -441,14 +461,15 @@ export default function FefoDashboard({
         localizacao: recontagemModal.localizacao,
         bloco: recontagemModal.bloco,
         descricao: recontagemModal.descricao,
-        dataColeta: preservedDataColeta,
+        dataColeta: finalDataColeta,
+        ...(explicitNewColeta ? { novaDataColeta: explicitNewColeta } : {}),
         rawDoc: raw
       });
 
       // 3. Garante que todas as chaves possíveis do item permaneçam em selectedValidadesKeys e sincroniza globalmente
       const nextSel = new Set(selectedValidadesKeys);
-      const kOrig = getValidadeUniqueId({ codigo: targetCod, validade: targetVal, bloco: recontagemModal.bloco, localizacao: recontagemModal.localizacao });
-      const kNew = getValidadeUniqueId({ codigo: targetCod, validade: finalVal, bloco: recontagemModal.bloco, localizacao: recontagemModal.localizacao });
+      const kOrig = getValidadeUniqueId({ codigo: targetCod, validade: targetVal, bloco: recontagemModal.bloco, localizacao: recontagemModal.localizacao, dataColeta: preservedDataColeta });
+      const kNew = getValidadeUniqueId({ codigo: targetCod, validade: finalVal, bloco: recontagemModal.bloco, localizacao: recontagemModal.localizacao, dataColeta: finalDataColeta });
       nextSel.add(kOrig);
       nextSel.add(kNew);
       nextSel.add(`adj_${targetCod}_${finalVal}`);
@@ -456,12 +477,11 @@ export default function FefoDashboard({
       if (raw._uniqueKey) nextSel.add(String(raw._uniqueKey));
       if (raw._docId) nextSel.add(String(raw._docId));
       if (raw.id !== undefined && raw.id !== null) nextSel.add(String(raw.id));
-      const dtIso = getValidadeDateInfo(raw).isoDate;
+      const dtIso = getValidadeDateInfo({ ...raw, ...(finalDataColeta ? { dataColeta: finalDataColeta } : {}) }).isoDate;
       if (dtIso) {
         nextSel.add(`val_${targetCod}_${finalVal}_${recontagemModal.bloco || ''}_${recontagemModal.localizacao || ''}_${raw.lote || ''}_${dtIso}`);
       }
-      setSelectedValidadesKeys(nextSel);
-      saveSharedValidadesSelection(companyId, nextSel, user?.nome || 'Colaborador');
+      applySelectionState(nextSel, nextSel.size === 0);
 
       // 4. Atualiza o estado visual das validades aplicando os novos valores imediatamente no React
       const updatedList = (() => {
@@ -480,7 +500,7 @@ export default function FefoDashboard({
               validade: finalVal,
               localizacao: recontagemModal.localizacao || item.localizacao || 'central',
               bloco: recontagemModal.bloco !== undefined ? recontagemModal.bloco : (item.bloco || ''),
-              ...(preservedDataColeta && !item.dataColeta ? { dataColeta: preservedDataColeta } : {}),
+              ...(finalDataColeta ? { dataColeta: finalDataColeta } : {}),
               _hasDashboardAdjustment: true,
               _dashboardOriginalQty: recontagemModal.originalQty !== undefined ? recontagemModal.originalQty : (item.quantidade || 0)
             };
@@ -501,7 +521,7 @@ export default function FefoDashboard({
             validade: finalVal,
             localizacao: recontagemModal.localizacao || 'central',
             bloco: recontagemModal.bloco || '',
-            ...(preservedDataColeta ? { dataColeta: preservedDataColeta } : {}),
+            ...(finalDataColeta ? { dataColeta: finalDataColeta } : {}),
             _uniqueKey: raw._uniqueKey || `adj_${targetCod}_${finalVal}`,
             _hasDashboardAdjustment: true,
             _dashboardOriginalQty: recontagemModal.originalQty || 0
@@ -586,10 +606,7 @@ export default function FefoDashboard({
           nextSelDelete.add(k);
         }
       });
-      setSelectedValidadesKeys(nextSelDelete);
-      try {
-        localStorage.setItem(`fefo_selected_validades_${companyId}`, JSON.stringify(Array.from(nextSelDelete)));
-      } catch (e) {}
+      applySelectionState(nextSelDelete, nextSelDelete.size === 0);
 
       // 4. Deleta no Firestore se tiver docId ou id
       const docId = rawDoc?._docId || rawDoc?.id;
@@ -796,8 +813,13 @@ export default function FefoDashboard({
           nextSelConfirm.add(k);
         }
       });
+      explicitDeselectRef.current = nextSelConfirm.size === 0;
+      lastAppliedSelectionTsRef.current = Math.max(lastAppliedSelectionTsRef.current + 1, Date.now());
+      selectedValidadesKeysRef.current = nextSelConfirm;
       setSelectedValidadesKeys(nextSelConfirm);
+      setHasInitializedSelection(true);
       saveSharedValidadesSelection(companyId, nextSelConfirm, userNome);
+      lastAppliedSelectionTsRef.current = Math.max(lastAppliedSelectionTsRef.current, getSelectedValidadesUpdatedAt(companyId));
 
       // 7. Deleta do Firestore se tiver docId
       const docId = rawDoc?._docId || rawDoc?.id;
@@ -992,29 +1014,41 @@ export default function FefoDashboard({
   const [selectedValidadesKeys, setSelectedValidadesKeys] = useState<Set<string>>(() => 
     getSelectedValidadesKeys(companyId)
   );
+  const selectedValidadesKeysRef = useRef<Set<string>>(selectedValidadesKeys);
+  const lastAppliedSelectionTsRef = useRef<number>(getSelectedValidadesUpdatedAt(companyId));
+  const apiValidadesMemoryRef = useRef<ValidadeRow[]>([]);
+  useEffect(() => {
+    selectedValidadesKeysRef.current = selectedValidadesKeys;
+  }, [selectedValidadesKeys]);
 
   const [hasInitializedSelection, setHasInitializedSelection] = useState<boolean>(() => 
     hasSelectionInitialized(companyId)
   );
+  const [hasHydratedValidades, setHasHydratedValidades] = useState<boolean>(false);
 
   const [showSelectValidadesModal, setShowSelectValidadesModal] = useState(false);
   const [showImportAvulsoModal, setShowImportAvulsoModal] = useState(false);
   const [cloudHistoryList, setCloudHistoryList] = useState<ValidadeHistoricoExclusao[]>([]);
   const [showCloudHistoryModal, setShowCloudHistoryModal] = useState(false);
 
-  // Sincronização e Listeners em Tempo Real na Nuvem (Firestore) para múltiplos colaboradores (ex: GitHub / Web / Local)
+  // Sincronização e Listeners em Tempo Real na Nuvem (Firestore) e Wi-Fi para múltiplos colaboradores
   useEffect(() => {
     // 1. Escuta alterações de quantidades e validades na nuvem em tempo real
     const unsubCloudAdj = subscribeFefoCloudAdjustments(companyId, (_remoteAdjustments) => {
       setValidadesUpdateTrigger(v => v + 1);
     });
 
-    // 2. Escuta alternância global da coleta de validades na nuvem (ignora seleções vazias para não apagar a tabela)
+    // 2. Escuta alternância global da coleta de validades (já filtrada por timestamp monotônico)
     const unsubSharedSel = subscribeSharedValidadesSelection(companyId, (remoteKeys, _updatedBy) => {
-      if (remoteKeys && remoteKeys.size > 0) {
-        explicitDeselectRef.current = false;
-        setSelectedValidadesKeys(remoteKeys);
-        setHasInitializedSelection(true);
+      if (remoteKeys) {
+        const syncedTs = getSelectedValidadesUpdatedAt(companyId);
+        if (syncedTs > lastAppliedSelectionTsRef.current || syncedTs === 0) {
+          lastAppliedSelectionTsRef.current = Math.max(lastAppliedSelectionTsRef.current, syncedTs);
+          explicitDeselectRef.current = remoteKeys.size === 0;
+          selectedValidadesKeysRef.current = remoteKeys;
+          setSelectedValidadesKeys(remoteKeys);
+          setHasInitializedSelection(true);
+        }
       }
     });
 
@@ -1037,12 +1071,41 @@ export default function FefoDashboard({
   // Escutar eventos de sincronização de seleção entre abas (Validades <-> Gestão de Escoamento)
   useEffect(() => {
     let isMounted = true;
-    const handleSyncSelection = () => {
-      setTimeout(() => {
-        if (isMounted) {
-          setSelectedValidadesKeys(getSelectedValidadesKeys(companyId));
-          setHasInitializedSelection(hasSelectionInitialized(companyId));
+    const normCid = normalizeRrEmpresaId(companyId);
+    const handleSyncSelection = (evt?: Event) => {
+      if (evt && evt.type === 'storage') {
+        const se = evt as StorageEvent;
+        if (
+          se.key &&
+          !se.key.startsWith(`fefo_selected_validades_${companyId}`) &&
+          !se.key.startsWith(`fefo_selected_validades_${normCid}`)
+        ) {
+          return;
         }
+      }
+      const evTs = Number((evt as CustomEvent)?.detail?.updatedAtMs || 0);
+      setTimeout(() => {
+        if (!isMounted) return;
+        const lsTs = getSelectedValidadesUpdatedAt(companyId);
+        const incomingTs = Math.max(evTs, lsTs);
+        // Ignora eco local da própria aba ou leitura obsoleta se já temos seleção mais recente/igual aplicada
+        if (incomingTs > 0 && incomingTs <= lastAppliedSelectionTsRef.current) {
+          return;
+        }
+        if (incomingTs === 0 && lastAppliedSelectionTsRef.current > 0) {
+          return;
+        }
+        const latest = getSelectedValidadesKeys(companyId);
+        const current = selectedValidadesKeysRef.current;
+        const isSame =
+          latest.size === current.size &&
+          Array.from(latest).every(k => current.has(k));
+        lastAppliedSelectionTsRef.current = Math.max(lastAppliedSelectionTsRef.current, incomingTs);
+        if (!isSame && (latest.size > 0 || incomingTs > 0)) {
+          selectedValidadesKeysRef.current = latest;
+          setSelectedValidadesKeys(latest);
+        }
+        setHasInitializedSelection(hasSelectionInitialized(companyId));
       }, 0);
     };
     window.addEventListener('fefo_selection_updated', handleSyncSelection);
@@ -1094,9 +1157,9 @@ export default function FefoDashboard({
     return Array.from(datesMap.values()).sort((a, b) => b.key.localeCompare(a.key));
   }, [actualValidades]);
 
-  // Inicializar seleção ou recuperar caso todas as chaves salvas estejam órfãs (sem correspondência)
+  // Inicializar seleção ou recuperar caso todas as chaves salvas estejam órfãs SOMENTE após hidratação completa
   useEffect(() => {
-    if (actualValidades.length === 0) return;
+    if (!hasHydratedValidades || actualValidades.length === 0) return;
     if (!hasInitializedSelection) {
       handleSelectLatestValidadesOnly();
       return;
@@ -1107,7 +1170,7 @@ export default function FefoDashboard({
         handleSelectLatestValidadesOnly();
       }
     }
-  }, [actualValidades, companyId, hasInitializedSelection, selectedValidadesKeys]);
+  }, [hasHydratedValidades, actualValidades, companyId, hasInitializedSelection, selectedValidadesKeys]);
 
   // Identificador do modo de filtro de coleta atualmente ativo
   const currentColetaFilterValue = useMemo(() => {
@@ -1138,41 +1201,49 @@ export default function FefoDashboard({
     return 'custom';
   }, [availableColetaDates, selectedValidadesKeys, actualValidades]);
 
+  const applySelectionState = (next: Set<string>, isExplicitEmpty: boolean = false) => {
+    const nextTs = Math.max(lastAppliedSelectionTsRef.current + 1, Date.now());
+    lastAppliedSelectionTsRef.current = nextTs;
+    explicitDeselectRef.current = isExplicitEmpty || next.size === 0;
+    selectedValidadesKeysRef.current = next;
+    setSelectedValidadesKeys(next);
+    setHasInitializedSelection(true);
+    saveSharedValidadesSelection(companyId, next, user?.nome || 'Colaborador');
+    lastAppliedSelectionTsRef.current = Math.max(
+      lastAppliedSelectionTsRef.current,
+      getSelectedValidadesUpdatedAt(companyId)
+    );
+  };
+
   const handleToggleValidadeKey = (key: string) => {
-    setSelectedValidadesKeys(prev => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      explicitDeselectRef.current = next.size === 0;
-      saveSharedValidadesSelection(companyId, next, user?.nome || 'Colaborador');
-      return next;
-    });
+    const next = new Set(selectedValidadesKeysRef.current);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    applySelectionState(next, next.size === 0);
+  };
+
+  const handleBatchToggleValidadeKeys = (keys: string[], select: boolean) => {
+    const next = batchToggleSelectionKeys(selectedValidadesKeysRef.current, keys, select);
+    applySelectionState(next, next.size === 0);
   };
 
   const handleSelectAllValidades = () => {
-    explicitDeselectRef.current = false;
     const allKeys = new Set<string>();
     actualValidades.forEach((item) => {
       allKeys.add(getValidadeUniqueId(item));
     });
-    setSelectedValidadesKeys(allKeys);
-    setHasInitializedSelection(true);
-    saveSharedValidadesSelection(companyId, allKeys, user?.nome || 'Colaborador');
+    applySelectionState(allKeys, false);
     setValidadesUpdateTrigger(v => v + 1);
   };
 
   const handleDeselectAllValidades = () => {
-    explicitDeselectRef.current = true;
     const empty = new Set<string>();
-    setSelectedValidadesKeys(empty);
-    setHasInitializedSelection(true);
-    saveSharedValidadesSelection(companyId, empty, user?.nome || 'Colaborador');
+    applySelectionState(empty, true);
     setValidadesUpdateTrigger(v => v + 1);
   };
 
   const handleSelectDateValidades = (dateKey: string, select: boolean) => {
-    explicitDeselectRef.current = false;
-    const next = new Set(selectedValidadesKeys);
+    const next = new Set(selectedValidadesKeysRef.current);
     actualValidades.forEach((item) => {
       const { isoDate } = getValidadeDateInfo(item);
       if (isoDate === dateKey) {
@@ -1181,17 +1252,13 @@ export default function FefoDashboard({
         else next.delete(k);
       }
     });
-    if (next.size === 0) explicitDeselectRef.current = true;
-    setSelectedValidadesKeys(next);
-    setHasInitializedSelection(true);
-    saveSharedValidadesSelection(companyId, next, user?.nome || 'Colaborador');
+    applySelectionState(next, next.size === 0);
     setValidadesUpdateTrigger(v => v + 1);
   };
 
   const handleSelectMultipleDates = (dateKeys: string[], select: boolean, replaceExisting: boolean = false) => {
-    explicitDeselectRef.current = false;
     const datesSet = new Set(dateKeys);
-    const next = replaceExisting ? new Set<string>() : new Set(selectedValidadesKeys);
+    const next = replaceExisting ? new Set<string>() : new Set(selectedValidadesKeysRef.current);
     actualValidades.forEach((item) => {
       const { isoDate } = getValidadeDateInfo(item);
       if (datesSet.has(isoDate)) {
@@ -1200,15 +1267,11 @@ export default function FefoDashboard({
         else next.delete(k);
       }
     });
-    if (next.size === 0) explicitDeselectRef.current = true;
-    setSelectedValidadesKeys(next);
-    setHasInitializedSelection(true);
-    saveSharedValidadesSelection(companyId, next, user?.nome || 'Colaborador');
+    applySelectionState(next, next.size === 0);
     setValidadesUpdateTrigger(v => v + 1);
   };
 
   const handleSelectLatestValidadesOnly = () => {
-    explicitDeselectRef.current = false;
     const dateKeys = availableColetaDates.map(c => c.key);
     const latestDate = dateKeys[0];
 
@@ -1221,14 +1284,11 @@ export default function FefoDashboard({
         }
       });
     }
-    setSelectedValidadesKeys(next);
-    setHasInitializedSelection(true);
-    saveSharedValidadesSelection(companyId, next, user?.nome || 'Colaborador');
+    applySelectionState(next, false);
     setValidadesUpdateTrigger(v => v + 1);
   };
 
   const handleSelectOnlyThisDate = (dateKey: string) => {
-    explicitDeselectRef.current = false;
     const next = new Set<string>();
     actualValidades.forEach((item) => {
       const { isoDate } = getValidadeDateInfo(item);
@@ -1236,54 +1296,107 @@ export default function FefoDashboard({
         next.add(getValidadeUniqueId(item));
       }
     });
-    setSelectedValidadesKeys(next);
-    setHasInitializedSelection(true);
-    saveSharedValidadesSelection(companyId, next, user?.nome || 'Colaborador');
+    applySelectionState(next, false);
     setValidadesUpdateTrigger(v => v + 1);
   };
 
   const handleSelectOnlyThisKey = (key: string) => {
-    explicitDeselectRef.current = false;
     const next = new Set<string>([key]);
-    setSelectedValidadesKeys(next);
-    setHasInitializedSelection(true);
-    saveSharedValidadesSelection(companyId, next, user?.nome || 'Colaborador');
+    applySelectionState(next, false);
   };
 
-  // 1. Sync & Seed Data
+  // 0. Sync Bidirecional de Validades e Seleção com o Servidor Wi-Fi / HTTP ao montar (sem depender de cota do Firestore)
   useEffect(() => {
-    // Busca registros compartilhados na API central do servidor para sincronizar entre todos os computadores
-    fetch('/api/validades')
-      .then(r => r.json())
-      .then(data => {
-        if (data && data.success && Array.isArray(data.validades) && data.validades.length > 0) {
-          const remoteRows: ValidadeRow[] = data.validades;
-          try {
-            const current = localStorage.getItem(`validades_${companyId}`);
-            if (!current || JSON.parse(current).length < remoteRows.length) {
-              localStorage.setItem(`validades_${companyId}`, JSON.stringify(remoteRows));
-              window.dispatchEvent(new Event('validades_updated'));
-            }
-          } catch (_) {}
+    let active = true;
+    const syncWifi = syncWifiChannelBidirectional('validades', companyId).catch(() => {});
+    const fetchSelection = fetch(`/api/validades/selection?empresaId=${encodeURIComponent(companyId)}`, { cache: 'no-store' })
+      .then(r => (r.ok ? r.json() : null))
+      .then(res => {
+        if (!active) return;
+        if (res?.selection) {
+          applyRemoteSelectionIfNewer(companyId, res.selection, (remoteKeys) => {
+            lastAppliedSelectionTsRef.current = Math.max(
+              lastAppliedSelectionTsRef.current,
+              getSelectedValidadesUpdatedAt(companyId)
+            );
+            explicitDeselectRef.current = remoteKeys.size === 0;
+            selectedValidadesKeysRef.current = remoteKeys;
+            setSelectedValidadesKeys(remoteKeys);
+            setHasInitializedSelection(true);
+          });
         }
       })
       .catch(() => {});
 
-    // Sync validades (dynamic) - merge Firestore, company and demo localStorage so all collected items are included
+    const fetchValidades = fetch(`/api/validades?empresaId=${encodeURIComponent(companyId)}`, { cache: 'no-store' })
+      .then(r => r.json())
+      .then(data => {
+        if (!active) return;
+        if (data && data.success && Array.isArray(data.validades) && data.validades.length > 0) {
+          const remoteRows: ValidadeRow[] = data.validades;
+          const normCid = normalizeRrEmpresaId(companyId);
+          let currentRows: ValidadeRow[] = [];
+          try {
+            const rawCurrent = localStorage.getItem(`validades_${normCid}`) || localStorage.getItem(`validades_${companyId}`);
+            currentRows = rawCurrent ? JSON.parse(rawCurrent) : [];
+          } catch (_) {}
+          const merged = mergeValidadeListsPreservingAll(
+            [Array.isArray(currentRows) ? currentRows : [], remoteRows],
+            companyId
+          );
+          apiValidadesMemoryRef.current = merged;
+          try {
+            localStorage.removeItem(`armazem_validades_${normCid}`);
+            localStorage.removeItem(`armazem_validades_${companyId}`);
+            localStorage.removeItem(`hybrid_col:${normCid}:validades`);
+            localStorage.removeItem(`hybrid_col:${companyId}:validades`);
+            localStorage.setItem(`validades_${normCid}`, JSON.stringify(merged));
+          } catch (_) {}
+          window.dispatchEvent(new Event('validades_updated'));
+        }
+      })
+      .catch(() => {});
+
+    Promise.allSettled([syncWifi, fetchSelection, fetchValidades]).finally(() => {
+      if (active) {
+        setHasHydratedValidades(true);
+        setValidadesUpdateTrigger(v => v + 1);
+      }
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [companyId]);
+
+  // 1. Sync & Seed Data
+  useEffect(() => {
+    // Sync validades (dynamic) - mescla memória da API/Wi-Fi, localStorage e Firestore sem perder nenhum registro coletado
+    const normCid = normalizeRrEmpresaId(companyId);
     const valKeys = [
+      `validades_${normCid}`,
       `validades_${companyId}`,
       `validades_demo`,
       `armazem_validades_${companyId}`,
-      `armazem_validades_demo`
+      `armazem_validades_demo`,
+      `hybrid_col:${companyId}:validades`,
+      `hybrid_col:demo:validades`
     ];
-    let localRows: ValidadeRow[] = [];
+    const sources: ValidadeRow[][] = [];
+    if (apiValidadesMemoryRef.current.length > 0) {
+      sources.push(apiValidadesMemoryRef.current);
+    }
+    const wifiMem = getWifiChannelMemoryCache('validades', companyId) as ValidadeRow[];
+    if (wifiMem.length > 0) {
+      sources.push(wifiMem);
+    }
     valKeys.forEach(k => {
       const saved = localStorage.getItem(k);
       if (saved) {
         try {
           const parsed = JSON.parse(saved);
-          if (Array.isArray(parsed)) {
-            localRows = [...localRows, ...parsed];
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            sources.push(parsed);
           }
         } catch (e) {
           console.error(e);
@@ -1295,40 +1408,23 @@ export default function FefoDashboard({
     try {
       for (let i = 0; i < localStorage.length; i++) {
         const k = localStorage.key(i);
-        if (k && (k.startsWith('validades_') || k.startsWith('armazem_validades_')) && !valKeys.includes(k)) {
+        if (k && (k.startsWith('validades_') || k.startsWith('armazem_validades_') || (k.startsWith('hybrid_col:') && k.endsWith(':validades'))) && !valKeys.includes(k)) {
           const val = localStorage.getItem(k);
           if (val) {
             const parsed = JSON.parse(val);
-            if (Array.isArray(parsed)) localRows = [...localRows, ...parsed];
+            if (Array.isArray(parsed) && parsed.length > 0) sources.push(parsed);
           }
         }
       }
     } catch (_) {}
 
     const firestoreRows = empresaData.validades || [];
-    const map = new Map<string, ValidadeRow>();
-    
-    // 1. Prioriza registros locais e coletas recentes do conferente
-    localRows.forEach(v => {
-      if (isValidadeDeleted(v, companyId) || getValidadeQty(v) <= 0) return;
-      const valBR = formatDateToBR(v.validade);
-      const dtColeta = v.dataColeta || (v as any).cadastradoEm || '';
-      const key = v._docId || (v.id ? String(v.id) : `${v.codigo}_${valBR}_${v.bloco || ''}_${v.localizacao || ''}_${dtColeta}`);
-      map.set(key, { ...v, validade: valBR });
-    });
+    if (Array.isArray(firestoreRows) && firestoreRows.length > 0) {
+      sources.push(firestoreRows);
+    }
 
-    // 2. Mescla registros do Firestore mantendo os do conferente como soberanos
-    firestoreRows.forEach(v => {
-      if (isValidadeDeleted(v, companyId) || getValidadeQty(v) <= 0) return;
-      const valBR = formatDateToBR(v.validade);
-      const dtColeta = v.dataColeta || (v as any).cadastradoEm || '';
-      const key = v._docId || (v.id ? String(v.id) : `${v.codigo}_${valBR}_${v.bloco || ''}_${v.localizacao || ''}_${dtColeta}`);
-      if (!map.has(key)) {
-        map.set(key, { ...v, validade: valBR });
-      }
-    });
-
-    const combinedValidades = removeLegacySeedValidades(Array.from(map.values()), companyId);
+    const mergedAll = mergeValidadeListsPreservingAll(sources, companyId);
+    const combinedValidades = removeLegacySeedValidades(mergedAll, companyId);
     const normalizedValidades = combinedValidades
       .filter(v => !isValidadeDeleted(v, companyId) && getValidadeQty(v) > 0)
       .map((v) => {
@@ -1779,7 +1875,7 @@ export default function FefoDashboard({
 
       if (isValidadeKeyMatch(item, selectedValidadesKeys, adj)) return true;
 
-      // Fallback seguro: se o item foi recontado (bloco/localizacao mudou), preserva visibilidade na coleta correspondente
+      // Fallback seguro: se o item foi recontado (bloco/localizacao mudou), só libera na mesma data da coleta selecionada
       if (hasAdj) {
         const itemColetaIso = getValidadeDateInfo(item).isoDate;
         const origVal = adj?.validadeOriginal || '';
@@ -1789,7 +1885,7 @@ export default function FefoDashboard({
           const matchesVal = (valBR && sk.includes(valBR)) || (origVal && sk.includes(origVal));
           if (matchesCod && matchesVal) {
             const isoMatch = sk.match(/20\d{2}-\d{2}-\d{2}/);
-            if (!isoMatch || !itemColetaIso || isoMatch[0] === itemColetaIso) {
+            if (isoMatch && itemColetaIso && isoMatch[0] === itemColetaIso) {
               return true;
             }
           }
@@ -1830,7 +1926,76 @@ export default function FefoDashboard({
     return getTodayDDMMYYYY();
   }, [validadesFiltradas, actualValidades]);
 
+  const handleOpenEditColetaDateModal = (targetDateInput?: string) => {
+    const resolvedEntry = targetDateInput
+      ? availableColetaDates.find(c => c.key === targetDateInput || c.label === targetDateInput)
+      : (currentColetaFilterValue !== 'todas' && currentColetaFilterValue !== 'custom' && currentColetaFilterValue !== 'latest'
+          ? availableColetaDates.find(c => c.key === currentColetaFilterValue)
+          : availableColetaDates[0]);
+    const oldBR = resolvedEntry?.label || (activeCountDate.includes('/') && !activeCountDate.includes(' ') ? activeCountDate : getTodayDDMMYYYY());
+    const count = resolvedEntry?.count || validadesFiltradas.length || 1;
+    setEditColetaDateModal({
+      oldDateBR: oldBR,
+      newDateBR: getTodayDDMMYYYY(),
+      lotCount: count,
+      isSaving: false
+    });
+  };
+
+  const handleRenameColetaDateDirect = async (oldDateDisplay: string, newDateBR: string) => {
+    const res = await renameValidadeColetaDateAndSync(
+      companyId,
+      oldDateDisplay,
+      newDateBR,
+      user?.nome || 'Colaborador',
+      actualValidades
+    );
+    const syncedKeys = getSelectedValidadesKeys(companyId);
+    lastAppliedSelectionTsRef.current = Math.max(
+      lastAppliedSelectionTsRef.current + 1,
+      getSelectedValidadesUpdatedAt(companyId)
+    );
+    selectedValidadesKeysRef.current = syncedKeys;
+    setSelectedValidadesKeys(syncedKeys);
+    setValidadesUpdateTrigger(prev => prev + 1);
+    (empresaData as any)?.refetchValidades?.();
+    setFeedbackToast({
+      type: 'success',
+      message: `📅 Data da coleta alterada definitivamente de ${res.oldDateBR} para ${res.newDateBR} (${res.updatedCount} ${res.updatedCount === 1 ? 'lote atualizado' : 'lotes atualizados'})!`
+    });
+    setTimeout(() => setFeedbackToast(null), 6000);
+  };
+
+  const handleConfirmRenameColetaDate = async () => {
+    if (!editColetaDateModal) return;
+    const rawNew = String(editColetaDateModal.newDateBR || '').trim();
+    if (!/^\d{2}\/\d{2}\/\d{4}$/.test(rawNew)) {
+      setFeedbackToast({
+        type: 'error',
+        message: 'Informe uma data válida no formato DD/MM/AAAA (ex: 14/12/2026).'
+      });
+      setTimeout(() => setFeedbackToast(null), 4000);
+      return;
+    }
+    setEditColetaDateModal(prev => (prev ? { ...prev, isSaving: true } : null));
+    try {
+      await handleRenameColetaDateDirect(editColetaDateModal.oldDateBR, rawNew);
+      setEditColetaDateModal(null);
+    } catch (err) {
+      setEditColetaDateModal(prev => (prev ? { ...prev, isSaving: false } : null));
+      setFeedbackToast({
+        type: 'error',
+        message: `Erro ao alterar data da coleta: ${err}`
+      });
+    }
+  };
+
   const handleAvulsoSuccess = (newItem: ValidadeRow, updatedKeys: Set<string>) => {
+    lastAppliedSelectionTsRef.current = Math.max(
+      lastAppliedSelectionTsRef.current + 1,
+      getSelectedValidadesUpdatedAt(companyId)
+    );
+    selectedValidadesKeysRef.current = updatedKeys;
     setSelectedValidadesKeys(updatedKeys);
     setActualValidades(prev => [newItem, ...prev]);
     setFeedbackToast({
@@ -1841,6 +2006,11 @@ export default function FefoDashboard({
   };
 
   const handleAvulsoBatchSuccess = (newItems: ValidadeRow[], updatedKeys: Set<string>) => {
+    lastAppliedSelectionTsRef.current = Math.max(
+      lastAppliedSelectionTsRef.current + 1,
+      getSelectedValidadesUpdatedAt(companyId)
+    );
+    selectedValidadesKeysRef.current = updatedKeys;
     setSelectedValidadesKeys(updatedKeys);
     setActualValidades(prev => [...newItems, ...prev]);
     setFeedbackToast({
@@ -2226,12 +2396,24 @@ export default function FefoDashboard({
 
   const handleImportValidadesFromModal = (rows: ValidadeRow[]) => {
     if (!Array.isArray(rows) || rows.length === 0) return;
-    const combined = [...actualValidades, ...rows];
+    const combined = mergeValidadeListsPreservingAll([actualValidades, rows], companyId);
+    apiValidadesMemoryRef.current = combined;
     setActualValidades(combined);
+    const normCid = normalizeRrEmpresaId(companyId);
     try {
-      localStorage.setItem(`validades_${companyId}`, JSON.stringify(combined));
+      localStorage.removeItem(`armazem_validades_${normCid}`);
+      localStorage.removeItem(`armazem_validades_${companyId}`);
+      localStorage.setItem(`validades_${normCid}`, JSON.stringify(combined));
     } catch (e) {}
+    pushWifiChannelUpsert('validades', rows, companyId).catch(() => {});
+    fetch('/api/validades', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ empresaId: companyId, validades: rows })
+    }).catch(() => {});
+    ValidadesRepository.batchUpsert(rows as any[], companyId).catch(() => {});
     syncFefoDemandsFromValidades(companyId, combined);
+    window.dispatchEvent(new Event('validades_updated'));
     window.dispatchEvent(new Event('app_data_updated'));
     window.dispatchEvent(new Event('local_data_changed'));
   };
@@ -3170,6 +3352,17 @@ export default function FefoDashboard({
               <span className="text-[10px] font-black bg-purple-50 text-purple-900 border border-purple-300 px-2.5 py-1 rounded-md flex items-center gap-1.5 shadow-2xs" title="Contagem ativa que está sendo visualizada e editada na tabela">
                 <span className="text-purple-600 font-extrabold">🎯 Contagem Ativa:</span>
                 <strong className="font-mono text-purple-950 font-black">{activeCountDate}</strong>
+                {availableColetaDates.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => handleOpenEditColetaDateModal()}
+                    className="ml-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-purple-700 hover:bg-purple-800 text-white text-[9.5px] font-black uppercase tracking-wide cursor-pointer transition-colors"
+                    title="Alterar a data da coleta ativa ou da última coleta de validade"
+                  >
+                    <Edit3 className="w-3 h-3" />
+                    <span>Alterar Data</span>
+                  </button>
+                )}
               </span>
 
               {/* Seletor Rápido: Última Coleta do Conferente */}
@@ -3434,6 +3627,7 @@ export default function FefoDashboard({
                                     descricao: row.descricao,
                                     validadeOriginal: formatDateToBR(row.validade),
                                     novaValidade: formatDateToBR(row.validade),
+                                    dataColeta: getValidadeDateInfo(row._rawDoc || row).displayDate,
                                     quantidade: row.quantidade,
                                     originalQty: row.originalQty,
                                     hasAdjustment: true,
@@ -3465,6 +3659,7 @@ export default function FefoDashboard({
                                     descricao: row.descricao,
                                     validadeOriginal: formatDateToBR(row.validade),
                                     novaValidade: formatDateToBR(row.validade),
+                                    dataColeta: getValidadeDateInfo(row._rawDoc || row).displayDate,
                                     quantidade: row.quantidade,
                                     originalQty: row.originalQty,
                                     hasAdjustment: false,
@@ -3747,7 +3942,7 @@ export default function FefoDashboard({
       {activeTab === 'estoque-picking' && (
         <div className="w-full">
           <FefoEstoqueXPickingTab
-            validadesList={validadesFiltradas.length > 0 ? validadesFiltradas : actualValidades}
+            validadesList={actualValidades}
             user={user}
             empresa={empresa}
             onRefresh={() => (empresaData as any)?.refetchValidades?.() || (empresaData as any)?.refreshAllData?.()}
@@ -3870,7 +4065,7 @@ export default function FefoDashboard({
       {activeTab === 'estoque-estoque' && (
         <div className="w-full">
           <FefoEstoqueXEstoqueTab
-            validadesList={validadesFiltradas.length > 0 ? validadesFiltradas : actualValidades}
+            validadesList={actualValidades}
             user={user}
             empresa={empresa}
             onRefresh={() => (empresaData as any)?.refetchValidades?.() || (empresaData as any)?.refreshAllData?.()}
@@ -4519,7 +4714,29 @@ export default function FefoDashboard({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-[10px] font-bold text-purple-700 uppercase tracking-wider">
+                      Data da Coleta
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setRecontagemModal({ ...recontagemModal, dataColeta: getTodayDDMMYYYY() })}
+                      className="text-[10px] font-black text-purple-700 hover:text-purple-900 bg-purple-100 hover:bg-purple-200 px-1.5 py-0.5 rounded cursor-pointer"
+                    >
+                      Hoje
+                    </button>
+                  </div>
+                  <input
+                    type="text"
+                    placeholder="DD/MM/AAAA"
+                    value={recontagemModal.dataColeta ?? getValidadeDateInfo(recontagemModal._rawDoc || {}).displayDate}
+                    onChange={(e) => setRecontagemModal({ ...recontagemModal, dataColeta: e.target.value })}
+                    className="w-full px-3 py-2 bg-purple-50 border border-purple-300 rounded-lg text-purple-950 font-extrabold text-sm focus:border-purple-600 focus:outline-hidden"
+                  />
+                </div>
+
                 <div>
                   <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
                     Localização no Armazém
@@ -4590,6 +4807,128 @@ export default function FefoDashboard({
                   💾 Salvar no Dashboard
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL PARA ALTERAR A DATA DA COLETA DE VALIDADE */}
+      {editColetaDateModal && (
+        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center p-4 z-50 animate-fade-in font-sans">
+          <div className="bg-white rounded-2xl max-w-md w-full border border-slate-200 shadow-2xl p-6 flex flex-col gap-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-purple-100 text-purple-700 flex items-center justify-center font-bold">
+                  <Calendar className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="font-extrabold text-slate-800 text-base">Alterar Data da Coleta de Validade</h3>
+                  <p className="text-xs text-slate-500">Atualiza a data da coleta no Dashboard, Stock Age e servidor</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditColetaDateModal(null)}
+                className="w-8 h-8 rounded-full bg-slate-100 text-slate-500 hover:bg-slate-200 flex items-center justify-center font-bold text-sm cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="flex flex-col gap-3 text-xs">
+              <div>
+                <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
+                  Coleta a Alterar
+                </label>
+                <select
+                  value={editColetaDateModal.oldDateBR}
+                  onChange={(e) => {
+                    const selected = availableColetaDates.find(c => c.label === e.target.value);
+                    setEditColetaDateModal({
+                      ...editColetaDateModal,
+                      oldDateBR: e.target.value,
+                      lotCount: selected?.count || editColetaDateModal.lotCount
+                    });
+                  }}
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-slate-800 font-bold"
+                >
+                  {availableColetaDates.map(c => (
+                    <option key={c.key} value={c.label}>
+                      Coleta de {c.label} ({c.count} {c.count === 1 ? 'lote' : 'lotes'})
+                    </option>
+                  ))}
+                  {!availableColetaDates.some(c => c.label === editColetaDateModal.oldDateBR) && (
+                    <option value={editColetaDateModal.oldDateBR}>
+                      Coleta de {editColetaDateModal.oldDateBR} ({editColetaDateModal.lotCount} lotes)
+                    </option>
+                  )}
+                </select>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-[10px] font-bold text-purple-700 uppercase tracking-wider">
+                    Nova Data da Coleta (DD/MM/AAAA)
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setEditColetaDateModal({ ...editColetaDateModal, newDateBR: getTodayDDMMYYYY() })}
+                    className="text-[10px] font-black text-purple-700 hover:text-purple-900 bg-purple-100 hover:bg-purple-200 px-2 py-0.5 rounded cursor-pointer"
+                  >
+                    Usar Hoje ({getTodayDDMMYYYY()})
+                  </button>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    placeholder="DD/MM/AAAA"
+                    value={editColetaDateModal.newDateBR}
+                    onChange={(e) => {
+                      const digits = e.target.value.replace(/\D/g, '').slice(0, 8);
+                      let formatted = digits;
+                      if (digits.length > 2) formatted = `${digits.slice(0, 2)}/${digits.slice(2)}`;
+                      if (digits.length > 4) formatted = `${digits.slice(0, 2)}/${digits.slice(2, 4)}/${digits.slice(4, 8)}`;
+                      setEditColetaDateModal({ ...editColetaDateModal, newDateBR: formatted });
+                    }}
+                    className="w-full px-3 py-2 bg-purple-50 border border-purple-300 rounded-lg text-purple-950 font-mono font-extrabold text-sm focus:border-purple-600 focus:outline-hidden"
+                  />
+                  <input
+                    type="date"
+                    value={(() => {
+                      const p = editColetaDateModal.newDateBR.split('/');
+                      if (p.length === 3 && p[2].length === 4) return `${p[2]}-${p[1].padStart(2, '0')}-${p[0].padStart(2, '0')}`;
+                      return '';
+                    })()}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      if (v && v.includes('-')) {
+                        const [y, m, d] = v.split('-');
+                        setEditColetaDateModal({ ...editColetaDateModal, newDateBR: `${d}/${m}/${y}` });
+                      }
+                    }}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-slate-800 font-bold text-xs cursor-pointer"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="flex justify-end items-center gap-2 pt-3 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setEditColetaDateModal(null)}
+                disabled={editColetaDateModal.isSaving}
+                className="px-4 py-2 bg-slate-100 text-slate-600 rounded-xl font-bold text-xs hover:bg-slate-200 transition-colors cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmRenameColetaDate}
+                disabled={editColetaDateModal.isSaving}
+                className="px-5 py-2 bg-purple-700 hover:bg-purple-800 disabled:opacity-60 text-white rounded-xl font-black text-xs uppercase tracking-wider transition-colors cursor-pointer shadow-md"
+              >
+                {editColetaDateModal.isSaving ? 'Salvando...' : '💾 Salvar Nova Data'}
+              </button>
             </div>
           </div>
         </div>
@@ -4835,6 +5174,7 @@ export default function FefoDashboard({
         validades={actualValidades}
         selectedKeys={selectedValidadesKeys}
         onToggleKey={handleToggleValidadeKey}
+        onBatchToggleKeys={handleBatchToggleValidadeKeys}
         onSelectAll={handleSelectAllValidades}
         onDeselectAll={handleDeselectAllValidades}
         onSelectDate={handleSelectDateValidades}
@@ -4846,6 +5186,7 @@ export default function FefoDashboard({
           setShowSelectValidadesModal(false);
           setShowImport030519Modal(true);
         }}
+        onRenameColetaDate={handleRenameColetaDateDirect}
         empresaProdutos={empresaData.produtos}
       />
 

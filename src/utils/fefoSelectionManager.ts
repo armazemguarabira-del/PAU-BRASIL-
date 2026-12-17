@@ -3,38 +3,147 @@ import { isValidadeDeleted, getValidadeQty, formatDateToBR } from './fefoDefault
 import { getValidadeUniqueId, getValidadeDateInfo } from '../components/ValidadesRecolhidasModal';
 import { getDashboardAdjustments } from './fefoDashboardAdjustments';
 
-export function getSelectedValidadesKeys(companyId: string): Set<string> {
-  try {
-    const saved = localStorage.getItem(`fefo_selected_validades_${companyId || 'demo'}`);
-    if (saved) {
-      const arr = JSON.parse(saved);
-      if (Array.isArray(arr)) return new Set(arr);
-    }
-  } catch (e) {
-    console.warn('Erro ao carregar selectedValidadesKeys:', e);
-  }
-  return new Set<string>();
+const inMemorySelectedKeys = new Map<string, Set<string>>();
+const inMemoryUpdatedAt = new Map<string, number>();
+const inMemoryInitialized = new Map<string, boolean>();
+
+function resolveSelKeys(companyId?: string): string[] {
+  const raw = String(companyId || 'demo').trim() || 'demo';
+  const norm = raw === 'emp_dono' || raw === 'all' ? 'demo' : raw;
+  return norm === raw ? [raw] : [norm, raw];
 }
 
-export function saveSelectedValidadesKeys(keys: Set<string>, companyId: string): void {
+function evictRedundantValidadeCaches(): void {
   try {
-    const key = `fefo_selected_validades_${companyId || 'demo'}`;
-    localStorage.setItem(key, JSON.stringify(Array.from(keys)));
-    localStorage.setItem(`fefo_selected_validades_initialized_${companyId || 'demo'}`, 'true');
-    window.dispatchEvent(new CustomEvent('fefo_selection_updated', { detail: { companyId, count: keys.size } }));
-    window.dispatchEvent(new Event('fefo_selection_updated'));
-    window.dispatchEvent(new Event('storage'));
+    const candidates: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (
+        k &&
+        (k.startsWith('armazem_validades_') ||
+          (k.startsWith('hybrid_col:') && k.endsWith(':validades')))
+      ) {
+        candidates.push(k);
+      }
+    }
+    candidates.forEach(k => {
+      try { localStorage.removeItem(k); } catch (_) {}
+    });
+  } catch (_) {}
+}
+
+function safeSetLocalStorage(key: string, value: string): boolean {
+  try {
+    localStorage.setItem(key, value);
+    return true;
+  } catch (_) {
+    evictRedundantValidadeCaches();
+    try {
+      localStorage.setItem(key, value);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}
+
+export function getSelectedValidadesKeys(companyId: string): Set<string> {
+  const keysList = resolveSelKeys(companyId);
+  let bestTs = -1;
+  let bestSet: Set<string> | null = null;
+
+  for (const cid of keysList) {
+    const memTs = inMemoryUpdatedAt.get(cid) || 0;
+    const memSet = inMemorySelectedKeys.get(cid);
+    if (memSet && memTs >= bestTs) {
+      bestTs = memTs;
+      bestSet = new Set(memSet);
+    }
+    try {
+      const tsRaw = localStorage.getItem(`fefo_selected_validades_updatedAt_${cid}`);
+      const lsTs = tsRaw ? Number(tsRaw) || 0 : 0;
+      const saved = localStorage.getItem(`fefo_selected_validades_${cid}`);
+      if (saved) {
+        const arr = JSON.parse(saved);
+        if (Array.isArray(arr) && (bestSet === null || lsTs > bestTs)) {
+          bestTs = lsTs;
+          bestSet = new Set(arr);
+        }
+      }
+    } catch (e) {
+      console.warn('Erro ao carregar selectedValidadesKeys:', e);
+    }
+  }
+
+  return bestSet || new Set<string>();
+}
+
+export function getSelectedValidadesUpdatedAt(companyId: string): number {
+  let maxTs = 0;
+  for (const cid of resolveSelKeys(companyId)) {
+    const memTs = inMemoryUpdatedAt.get(cid) || 0;
+    if (memTs > maxTs) maxTs = memTs;
+    try {
+      const raw = localStorage.getItem(`fefo_selected_validades_updatedAt_${cid}`);
+      const parsed = raw ? Number(raw) : 0;
+      if (Number.isFinite(parsed) && parsed > maxTs) maxTs = parsed;
+    } catch (_) {}
+  }
+  return maxTs;
+}
+
+export function saveSelectedValidadesKeys(keys: Set<string>, companyId: string, explicitUpdatedAtMs?: number): number {
+  const keysList = resolveSelKeys(companyId);
+  const cid = keysList[0];
+  const prevTs = getSelectedValidadesUpdatedAt(cid);
+  const nextTs = explicitUpdatedAtMs && explicitUpdatedAtMs > 0
+    ? Math.max(explicitUpdatedAtMs, prevTs)
+    : Math.max(Date.now(), prevTs + 1);
+
+  const arr = Array.from(keys);
+  for (const kId of keysList) {
+    inMemorySelectedKeys.set(kId, new Set(arr));
+    inMemoryUpdatedAt.set(kId, nextTs);
+    inMemoryInitialized.set(kId, true);
+  }
+
+  try {
+    const jsonArr = JSON.stringify(arr);
+    safeSetLocalStorage(`fefo_selected_validades_${cid}`, jsonArr);
+    safeSetLocalStorage(`fefo_selected_validades_initialized_${cid}`, 'true');
+    safeSetLocalStorage(`fefo_selected_validades_updatedAt_${cid}`, String(nextTs));
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('fefo_selection_updated', { detail: { companyId: cid, count: keys.size, updatedAtMs: nextTs } }));
+      window.dispatchEvent(new Event('storage'));
+    }
   } catch (e) {
     console.error('Erro ao salvar selectedValidadesKeys:', e);
   }
+  return nextTs;
+}
+
+export function batchToggleSelectionKeys(
+  currentKeys: Set<string>,
+  targetKeys: string[],
+  select: boolean
+): Set<string> {
+  const next = new Set(currentKeys);
+  for (const k of targetKeys) {
+    if (!k) continue;
+    if (select) next.add(k);
+    else next.delete(k);
+  }
+  return next;
 }
 
 export function hasSelectionInitialized(companyId: string): boolean {
-  try {
-    return localStorage.getItem(`fefo_selected_validades_initialized_${companyId || 'demo'}`) === 'true';
-  } catch {
-    return false;
+  for (const cid of resolveSelKeys(companyId)) {
+    if (inMemoryInitialized.get(cid)) return true;
+    try {
+      if (localStorage.getItem(`fefo_selected_validades_initialized_${cid}`) === 'true') return true;
+    } catch (_) {}
   }
+  return false;
 }
 
 /**
@@ -69,19 +178,23 @@ export function filterValidadesByActiveSelection(
       const hasAdj = (item as any)._hasDashboardAdjustment || (adj && !adj.isExcluded);
       if (qty <= 0 && !hasAdj) return false;
 
-      // Itens explicitamente editados/ajustados pelo usuário nunca somem
-      if (hasAdj) return true;
-
       const key = getValidadeUniqueId(item);
       if (selectedKeys.has(key) || normalizedSelected.has(stripIdxSuffix(key))) return true;
       if ((item as any)._uniqueKey && (selectedKeys.has((item as any)._uniqueKey) || normalizedSelected.has(stripIdxSuffix((item as any)._uniqueKey)))) return true;
       if (item._docId && selectedKeys.has(item._docId)) return true;
-      if (item.id && selectedKeys.has(String(item.id))) return true;
+      if (item.id !== undefined && item.id !== null && selectedKeys.has(String(item.id))) return true;
+      if (selectedKeys.has(`adj_${cod}_${valBR}`)) return true;
+      if (adj?.validadeOriginal && selectedKeys.has(`adj_${cod}_${adj.validadeOriginal}`)) return true;
 
-      // Verificação por código e validade
+      // Verificação por código e validade na mesma coleta (quando aplicável)
+      const itemColetaIso = getValidadeDateInfo(item).isoDate;
       for (const k of selectedKeys) {
-        if (k.includes(`_${cod}_`) && (k.includes(valBR) || (item.validade && k.includes(item.validade)))) {
-          return true;
+        const sk = String(k);
+        if ((sk.includes(`_${cod}_`) || sk.startsWith(`${cod}_`)) && (sk.includes(valBR) || (item.validade && sk.includes(item.validade)))) {
+          const isoMatch = sk.match(/20\d{2}-\d{2}-\d{2}/);
+          if (isoMatch && itemColetaIso && isoMatch[0] === itemColetaIso) {
+            return true;
+          }
         }
       }
 

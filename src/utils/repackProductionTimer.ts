@@ -700,23 +700,32 @@ export const REPACK_PRODUCTION_UPDATED_EVENT = 'repack-production-updated';
 const inMemoryActiveTimers = new Map<string, ActiveRepackTimerState>();
 const inMemorySessions = new Map<string, RepackProductionSession[]>();
 
+function normalizeRepackEmpresaId(empresaId?: string): string {
+  const clean = String(empresaId || '').trim();
+  if (!clean || clean === 'emp_dono' || clean === 'all') return 'demo';
+  return clean;
+}
+
 function getActiveTimerKey(empresaId: string, operador: string): string {
-  return `repack_active_timer_${empresaId || 'demo'}_${normalizeOperatorName(operador) || 'OPERADOR'}`;
+  return `repack_active_timer_${normalizeRepackEmpresaId(empresaId)}_${normalizeOperatorName(operador) || 'OPERADOR'}`;
 }
 
 function getActiveTimersMapKey(empresaId: string): string {
-  return `repack_active_timers_map_${empresaId || 'demo'}`;
+  return `repack_active_timers_map_${normalizeRepackEmpresaId(empresaId)}`;
 }
 
 function getSessionsStorageKey(empresaId: string): string {
-  return `repack_prod_sessions_${empresaId || 'demo'}`;
+  return `repack_prod_sessions_${normalizeRepackEmpresaId(empresaId)}`;
 }
 
 function freeHeavyRedundantCacheIfQuotaExceeded(companyId: string): void {
   if (typeof window === 'undefined') return;
+  const norm = normalizeRepackEmpresaId(companyId);
   try {
     // RepackPanel & Validades can rebuild official/remote rows from defaults/Firestore
+    localStorage.removeItem(`repack_rows_${norm}`);
     localStorage.removeItem(`repack_rows_${companyId}`);
+    localStorage.removeItem('repack_rows_emp_dono');
   } catch (_) {}
 }
 
@@ -727,7 +736,7 @@ function dispatchProductionUpdated(detail?: any): void {
 }
 
 export function loadActiveTimerState(empresaId: string, operador: string): ActiveRepackTimerState {
-  const companyId = (empresaId || 'demo').trim() || 'demo';
+  const companyId = normalizeRepackEmpresaId(empresaId);
   const opName = (operador || 'Operador').trim() || 'Operador';
   const key = getActiveTimerKey(companyId, opName);
   const memState = inMemoryActiveTimers.get(key);
@@ -772,17 +781,13 @@ export function loadActiveTimerState(empresaId: string, operador: string): Activ
 }
 
 export function saveActiveTimerState(state: ActiveRepackTimerState): void {
-  const companyId = (state.empresaId || 'demo').trim() || 'demo';
+  const companyId = normalizeRepackEmpresaId(state.empresaId);
   const opName = (state.operador || 'Operador').trim() || 'Operador';
   const sanitized = sanitizeActiveTimerState(state, companyId, opName);
   const key = getActiveTimerKey(companyId, opName);
   const mapKey = getActiveTimersMapKey(companyId);
 
-  if (sanitized.status === 'idle') {
-    inMemoryActiveTimers.set(key, sanitized);
-  } else {
-    inMemoryActiveTimers.set(key, sanitized);
-  }
+  inMemoryActiveTimers.set(key, sanitized);
 
   if (typeof window === 'undefined') return;
 
@@ -809,11 +814,28 @@ export function saveActiveTimerState(state: ActiveRepackTimerState): void {
     } catch (_) {}
   }
 
+  // Real-time Wi-Fi channel broadcast (active clock visible across tabs and manager dashboards)
+  import('./realtimeWifiClient')
+    .then(({ pushWifiChannelUpsert, pushWifiChannelDelete, getRepackActiveTimerRecordId, isApplyingWifiRemote }) => {
+      if (isApplyingWifiRemote('repack_active_timers')) return;
+      const timerId = getRepackActiveTimerRecordId(companyId, opName);
+      if (sanitized.status === 'idle') {
+        pushWifiChannelDelete('repack_active_timers', timerId, companyId).catch(() => {});
+      } else {
+        pushWifiChannelUpsert(
+          'repack_active_timers',
+          [{ ...sanitized, id: timerId, _atualizadoEm: new Date().toISOString() }],
+          companyId
+        ).catch(() => {});
+      }
+    })
+    .catch(() => {});
+
   dispatchProductionUpdated({ empresaId: companyId, activeState: sanitized });
 }
 
 export function loadAllActiveTimersForCompany(empresaId: string): ActiveRepackTimerState[] {
-  const companyId = (empresaId || 'demo').trim() || 'demo';
+  const companyId = normalizeRepackEmpresaId(empresaId);
   const mapKey = getActiveTimersMapKey(companyId);
   const list: ActiveRepackTimerState[] = [];
   const seenOps = new Set<string>();
@@ -863,20 +885,30 @@ export function loadAllActiveTimersForCompany(empresaId: string): ActiveRepackTi
 }
 
 export function loadProductionSessionsLocal(empresaId: string): RepackProductionSession[] {
-  const companyId = (empresaId || 'demo').trim() || 'demo';
+  const companyId = normalizeRepackEmpresaId(empresaId);
   const memList = inMemorySessions.get(companyId) || [];
   if (typeof window === 'undefined') return memList;
 
   try {
-    const raw = localStorage.getItem(getSessionsStorageKey(companyId));
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) {
-        const merged = mergeSessionsDedup(memList, parsed);
-        inMemorySessions.set(companyId, merged);
-        return merged;
+    const candidateKeys = Array.from(
+      new Set([
+        getSessionsStorageKey(companyId),
+        ...(empresaId && empresaId !== companyId ? [`repack_prod_sessions_${empresaId}`] : []),
+        'repack_prod_sessions_emp_dono'
+      ])
+    );
+    let combined = memList;
+    for (const k of candidateKeys) {
+      const raw = localStorage.getItem(k);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          combined = mergeSessionsDedup(combined, parsed);
+        }
       }
     }
+    inMemorySessions.set(companyId, combined);
+    return combined;
   } catch (e) {}
   return memList;
 }
@@ -900,12 +932,33 @@ function mergeSessionsDedup(
   return merged;
 }
 
+export function saveProductionSessionsLocal(
+  empresaId: string,
+  sessions: RepackProductionSession[]
+): RepackProductionSession[] {
+  const companyId = normalizeRepackEmpresaId(empresaId);
+  const normalized = (sessions || []).map(s => ({ ...s, empresaId: companyId }));
+  inMemorySessions.set(companyId, normalized);
+  if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
+    try {
+      localStorage.setItem(getSessionsStorageKey(companyId), JSON.stringify(normalized));
+    } catch (_) {
+      freeHeavyRedundantCacheIfQuotaExceeded(companyId);
+      try {
+        localStorage.setItem(getSessionsStorageKey(companyId), JSON.stringify(normalized));
+      } catch (_) {}
+    }
+  }
+  return normalized;
+}
+
 export async function saveProductionSession(
   session: RepackProductionSession
 ): Promise<RepackProductionSession[]> {
-  const companyId = (session.empresaId || 'demo').trim() || 'demo';
+  const companyId = normalizeRepackEmpresaId(session.empresaId);
+  const normalizedSession: RepackProductionSession = { ...session, empresaId: companyId };
   const existing = loadProductionSessionsLocal(companyId);
-  const updated = mergeSessionsDedup([session], existing);
+  const updated = mergeSessionsDedup([normalizedSession], existing);
   inMemorySessions.set(companyId, updated);
 
   if (typeof window !== 'undefined') {
@@ -917,30 +970,51 @@ export async function saveProductionSession(
         localStorage.setItem(getSessionsStorageKey(companyId), JSON.stringify(updated));
       } catch (_) {}
     }
+
+    import('./realtimeWifiClient')
+      .then(({ pushWifiChannelUpsert, isApplyingWifiRemote }) => {
+        if (!isApplyingWifiRemote('repack_production')) {
+          pushWifiChannelUpsert(
+            'repack_production',
+            [{ ...normalizedSession, _atualizadoEm: new Date().toISOString() }],
+            companyId
+          ).catch(() => {});
+        }
+      })
+      .catch(() => {});
   }
 
   // Persist to Firestore via Repository (lazy import keeps pure utils test-friendly in Node)
   try {
     const { RepackProductionSessionsRepository } = await import('../db');
-    await RepackProductionSessionsRepository.create(session, companyId, session.id);
+    await RepackProductionSessionsRepository.create(normalizedSession, companyId, normalizedSession.id);
   } catch (e) {
     console.warn('[RepackProduction] Erro ao salvar sessão no repositório:', e);
   }
 
-  dispatchProductionUpdated({ empresaId: companyId, session });
+  dispatchProductionUpdated({ empresaId: companyId, session: normalizedSession });
   return updated;
 }
 
 export async function fetchProductionSessionsSynced(
   empresaId: string
 ): Promise<RepackProductionSession[]> {
-  const companyId = (empresaId || 'demo').trim() || 'demo';
+  const companyId = normalizeRepackEmpresaId(empresaId);
   const local = loadProductionSessionsLocal(companyId);
 
   try {
-    const { RepackProductionSessionsRepository } = await import('../db');
-    const remote = await RepackProductionSessionsRepository.getAll(companyId);
-    const merged = mergeSessionsDedup(remote || [], local);
+    const [{ syncWifiChannelBidirectional }, { RepackProductionSessionsRepository }] = await Promise.all([
+      import('./realtimeWifiClient'),
+      import('../db')
+    ]);
+
+    const [wifiRes, remote] = await Promise.all([
+      syncWifiChannelBidirectional('repack_production', companyId, local).catch(() => ({ items: local, deletedIds: [] })),
+      RepackProductionSessionsRepository.getAll(companyId).catch(() => [])
+    ]);
+
+    const wifiItems = Array.isArray(wifiRes?.items) ? (wifiRes.items as RepackProductionSession[]) : [];
+    const merged = mergeSessionsDedup(mergeSessionsDedup(remote || [], wifiItems), local);
     inMemorySessions.set(companyId, merged);
     if (typeof window !== 'undefined' && merged.length > 0) {
       try {

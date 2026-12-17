@@ -170,6 +170,10 @@ export interface QuebraFefoEstoqueXEstoque {
   nivel: 'INCONFORME' | 'ALERTA';
   mensagem: string;
   sugestaoAcao: string;
+  dataColeta?: string;
+  loteProximo?: string;
+  loteDistante?: string;
+  responsavel?: string;
 }
 
 export interface QuebraFefoEstoqueXPicking {
@@ -184,6 +188,40 @@ export interface QuebraFefoEstoqueXPicking {
   nivel: 'INCONFORME' | 'ALERTA';
   mensagem: string;
   sugestaoAcao: string;
+  dataColeta?: string;
+  lotePicking?: string;
+  loteEstoque?: string;
+  responsavel?: string;
+}
+
+function parseValidadeDateSafe(val: any): Date | null {
+  if (!val) return null;
+  const s = String(val).trim();
+  if (!s) return null;
+  const isoMatch = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (isoMatch) {
+    const dt = new Date(Date.UTC(Number(isoMatch[1]), Number(isoMatch[2]) - 1, Number(isoMatch[3]), 12, 0, 0));
+    return isNaN(dt.getTime()) ? null : dt;
+  }
+  const brMatch = s.match(/^(\d{2})\/(\d{2})\/(\d{4})/);
+  if (brMatch) {
+    const dt = new Date(Date.UTC(Number(brMatch[3]), Number(brMatch[2]) - 1, Number(brMatch[1]), 12, 0, 0));
+    return isNaN(dt.getTime()) ? null : dt;
+  }
+  const fallback = new Date(s);
+  return isNaN(fallback.getTime()) ? null : fallback;
+}
+
+function resolveColetaField(row: any): string {
+  return String(
+    row?.dataColeta ||
+    row?.dataRegistro ||
+    row?.dataContagem ||
+    row?.cadastradoEm ||
+    row?.criadoEm ||
+    row?._atualizadoEm ||
+    ''
+  ).trim();
 }
 
 /**
@@ -204,7 +242,7 @@ export function calcularQuebrasFefoEstoqueXPicking(rows: any[]): QuebraFefoEstoq
 
     if (isPnc) return;
 
-    const cod = String(row.codigo || '000').trim();
+    const cod = String(row.codigo || '000').replace(/^0+/, '').trim() || String(row.codigo || '000').trim();
 
     if (isPicking) {
       if (!pickingPorCodigo[cod]) pickingPorCodigo[cod] = [];
@@ -220,14 +258,14 @@ export function calcularQuebrasFefoEstoqueXPicking(rows: any[]): QuebraFefoEstoq
     if (!lotesEstoque || lotesEstoque.length === 0) return;
 
     lotesPicking.forEach(loteP => {
-      const dateP = new Date(loteP.validade);
-      if (isNaN(dateP.getTime())) return;
+      const dateP = parseValidadeDateSafe(loteP.validade);
+      if (!dateP) return;
 
       lotesEstoque.forEach(loteE => {
-        const dateE = new Date(loteE.validade);
-        if (isNaN(dateE.getTime())) return;
+        const dateE = parseValidadeDateSafe(loteE.validade);
+        if (!dateE) return;
 
-        // Inversão: Vencimento no Picking é MAIOR/POSTERIOR do que no Estoque (ou seja, produto mais velho está no Estoque e produto mais novo está no Picking).
+        // Inversão: Vencimento no Picking é MAIOR/POSTERIOR do que no Estoque (produto mais velho no Estoque e mais novo no Picking).
         // Tolerância zero: qualquer diasInversao > 0!
         const diffMs = dateP.getTime() - dateE.getTime();
         const diasInversao = Math.round(diffMs / (1000 * 60 * 60 * 24));
@@ -241,11 +279,15 @@ export function calcularQuebrasFefoEstoqueXPicking(rows: any[]): QuebraFefoEstoq
             ruaEstoque: ruaE,
             validadeEstoque: loteE.validade,
             diasInversao,
-            caixasPicking: Number(loteP.caixa || loteP.quantidade || 1),
-            caixasEstoque: Number(loteE.caixa || loteE.quantidade || 1),
+            caixasPicking: Number(loteP.quantidade || loteP.caixa || 1),
+            caixasEstoque: Number(loteE.quantidade || loteE.caixa || 1),
             nivel: 'INCONFORME',
-            mensagem: `🚨 Quebra de FEFO Estoque x Picking: Produto na Área Picking (validade ${loteP.validade}) é ${diasInversao} dia(s) MAIS NOVO que o produto na rua ${ruaE} do Estoque (validade ${loteE.validade}). Tolerância ZERO!`,
-            sugestaoAcao: `Abastecer/repor prioritariamente a Área de Picking com o lote da rua ${ruaE} (vencimento em ${loteE.validade}).`
+            mensagem: `Quebra de FEFO Estoque x Picking: Produto na Área Picking (validade ${loteP.validade}) é ${diasInversao} dia(s) mais novo que o lote em ${ruaE} (validade ${loteE.validade}). Tolerância zero.`,
+            sugestaoAcao: `Abastecer prioritariamente a Área de Picking com o lote de ${ruaE} (vencimento em ${loteE.validade}).`,
+            dataColeta: resolveColetaField(loteE) || resolveColetaField(loteP),
+            lotePicking: String(loteP.lote || '').trim() || undefined,
+            loteEstoque: String(loteE.lote || '').trim() || undefined,
+            responsavel: String(loteE.cadastradoPor || loteE.responsavel || loteP.cadastradoPor || '').trim() || undefined
           });
         }
       });
@@ -258,9 +300,6 @@ export function calcularQuebrasFefoEstoqueXPicking(rows: any[]): QuebraFefoEstoq
 /**
  * Avalia todas as combinações de lotes do mesmo SKU estocados em ruas/blocos diferentes no Estoque Central.
  * Aplica a regra de FEFO Estoque x Estoque com tolerância de 7 dias (1 semana).
- * - Rua mais próxima do Picking (menor score, ex: A1) deveria vencer primeiro (data mais antiga).
- * - Se a rua mais distante (maior score, ex: A4) tiver data de vencimento menor (vence antes) do que a mais próxima:
- *   E a diferença for MAIOR QUE 7 DIAS -> Quebra de FEFO Estoque x Estoque!
  */
 export function calcularQuebrasFefoEstoqueXEstoque(rows: any[]): QuebraFefoEstoqueXEstoque[] {
   const quebras: QuebraFefoEstoqueXEstoque[] = [];
@@ -271,11 +310,18 @@ export function calcularQuebrasFefoEstoqueXEstoque(rows: any[]): QuebraFefoEstoq
   (rows || []).forEach(row => {
     const loc = (row.localizacao || 'central').toLowerCase();
     const rua = (row.bloco || row.rua || '').trim();
-    if (loc === 'pnc' || loc === 'picking' || !rua || rua.toUpperCase().includes('PNC')) {
-      return; // PNC e Picking têm regras/paineis próprios
+    const ruaUpper = rua.toUpperCase();
+    if (
+      loc === 'pnc' ||
+      loc === 'picking' ||
+      !rua ||
+      ruaUpper.includes('PNC') ||
+      ruaUpper.includes('PICKING')
+    ) {
+      return; // PNC e Picking têm regras/painéis próprios
     }
 
-    const cod = String(row.codigo || '000').trim();
+    const cod = String(row.codigo || '000').replace(/^0+/, '').trim() || String(row.codigo || '000').trim();
     if (!porCodigo[cod]) porCodigo[cod] = [];
     porCodigo[cod].push(row);
   });
@@ -306,19 +352,15 @@ export function calcularQuebrasFefoEstoqueXEstoque(rows: any[]): QuebraFefoEstoq
         const ruaProxima = (loteProximo.bloco || loteProximo.rua || '').trim().toUpperCase();
         const ruaDistante = (loteDistante.bloco || loteDistante.rua || '').trim().toUpperCase();
 
-        const dateProximo = new Date(loteProximo.validade);
-        const dateDistante = new Date(loteDistante.validade);
+        const dateProximo = parseValidadeDateSafe(loteProximo.validade);
+        const dateDistante = parseValidadeDateSafe(loteDistante.validade);
 
-        if (isNaN(dateProximo.getTime()) || isNaN(dateDistante.getTime())) continue;
+        if (!dateProximo || !dateDistante) continue;
 
-        // Inversão: Lote mais distante tem vencimento anterior (vence antes) do que a rua mais próxima
-        // Ex: ruaProxima=A1 (validade=2026-10-30), ruaDistante=A4 (validade=2026-10-15)
-        // dateProximo.getTime() - dateDistante.getTime() > 0
         const diffMs = dateProximo.getTime() - dateDistante.getTime();
         const diasInversao = Math.round(diffMs / (1000 * 60 * 60 * 24));
 
         // Regra de Tolerância de 7 Dias (1 semana):
-        // Só marcar como quebra se a diferença for MAIOR que 7 dias!
         if (diasInversao > 7) {
           quebras.push({
             codigo: cod,
@@ -328,11 +370,15 @@ export function calcularQuebrasFefoEstoqueXEstoque(rows: any[]): QuebraFefoEstoq
             ruaDistante,
             validadeRuaDistante: loteDistante.validade,
             diasInversao,
-            caixasRuaProxima: Number(loteProximo.caixa || loteProximo.quantidade || 1),
-            caixasRuaDistante: Number(loteDistante.caixa || loteDistante.quantidade || 1),
+            caixasRuaProxima: Number(loteProximo.quantidade || loteProximo.caixa || 1),
+            caixasRuaDistante: Number(loteDistante.quantidade || loteDistante.caixa || 1),
             nivel: diasInversao > 30 ? 'INCONFORME' : 'ALERTA',
-            mensagem: `🚨 Quebra de FEFO Estoque x Estoque: Lote na rua ${ruaDistante} (mais distante do Picking) vence ${diasInversao} dias ANTES da rua ${ruaProxima} (mais próxima). Excede a tolerância de 7 dias!`,
-            sugestaoAcao: `Girar/transferir prioritariamente o lote da rua ${ruaDistante} para o Picking ou inverter com a rua ${ruaProxima}.`
+            mensagem: `Quebra de FEFO Estoque x Estoque: Lote na rua ${ruaDistante} (mais distante) vence ${diasInversao} dias antes da rua ${ruaProxima} (mais próxima). Excede a tolerância de 7 dias.`,
+            sugestaoAcao: `Girar prioritariamente o lote da rua ${ruaDistante} para a frente de saída ou inverter com a rua ${ruaProxima}.`,
+            dataColeta: resolveColetaField(loteDistante) || resolveColetaField(loteProximo),
+            loteProximo: String(loteProximo.lote || '').trim() || undefined,
+            loteDistante: String(loteDistante.lote || '').trim() || undefined,
+            responsavel: String(loteDistante.cadastradoPor || loteDistante.responsavel || '').trim() || undefined
           });
         }
       }

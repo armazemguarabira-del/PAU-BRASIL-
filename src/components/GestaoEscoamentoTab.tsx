@@ -25,8 +25,14 @@ import {
   getSelectedValidadesKeys, 
   saveSelectedValidadesKeys, 
   hasSelectionInitialized, 
-  filterValidadesByActiveSelection 
+  filterValidadesByActiveSelection,
+  batchToggleSelectionKeys,
+  getSelectedValidadesUpdatedAt
 } from '../utils/fefoSelectionManager';
+import {
+  saveSharedValidadesSelection,
+  subscribeSharedValidadesSelection
+} from '../utils/fefoCloudSync';
 import { applyDashboardAdjustments } from '../utils/fefoDashboardAdjustments';
 import { 
   TrendingDown, 
@@ -100,15 +106,30 @@ export default function GestaoEscoamentoTab({ validadesList, user, empresa, onRe
   const [selectedValidadesKeys, setSelectedValidadesKeys] = useState<Set<string>>(() => 
     getSelectedValidadesKeys(companyId)
   );
+  const lastAppliedSelTsRef = React.useRef<number>(getSelectedValidadesUpdatedAt(companyId));
   const [showSelectValidadesModal, setShowSelectValidadesModal] = useState(false);
 
   useEffect(() => {
-    const handleSyncSelection = () => {
+    const unsubShared = subscribeSharedValidadesSelection(companyId, (remoteKeys) => {
+      const ts = getSelectedValidadesUpdatedAt(companyId);
+      if (ts > lastAppliedSelTsRef.current || ts === 0) {
+        lastAppliedSelTsRef.current = Math.max(lastAppliedSelTsRef.current, ts);
+        setSelectedValidadesKeys(remoteKeys);
+      }
+    });
+    const handleSyncSelection = (evt?: Event) => {
+      const evTs = Number((evt as CustomEvent)?.detail?.updatedAtMs || 0);
+      const lsTs = getSelectedValidadesUpdatedAt(companyId);
+      const incomingTs = Math.max(evTs, lsTs);
+      if (incomingTs > 0 && incomingTs <= lastAppliedSelTsRef.current) return;
+      if (incomingTs === 0 && lastAppliedSelTsRef.current > 0) return;
+      lastAppliedSelTsRef.current = Math.max(lastAppliedSelTsRef.current, incomingTs);
       setSelectedValidadesKeys(getSelectedValidadesKeys(companyId));
     };
     window.addEventListener('fefo_selection_updated', handleSyncSelection);
     window.addEventListener('storage', handleSyncSelection);
     return () => {
+      if (typeof unsubShared === 'function') unsubShared();
       window.removeEventListener('fefo_selection_updated', handleSyncSelection);
       window.removeEventListener('storage', handleSyncSelection);
     };
@@ -223,14 +244,26 @@ export default function GestaoEscoamentoTab({ validadesList, user, empresa, onRe
     return filterValidadesByActiveSelection(sourceAllValidades, companyId, selectedValidadesKeys);
   }, [sourceAllValidades, companyId, selectedValidadesKeys]);
 
+  const applyEscoamentoSelection = (next: Set<string>) => {
+    lastAppliedSelTsRef.current = Math.max(lastAppliedSelTsRef.current + 1, Date.now());
+    setSelectedValidadesKeys(next);
+    saveSharedValidadesSelection(companyId, next, user?.nome || 'Colaborador');
+    lastAppliedSelTsRef.current = Math.max(
+      lastAppliedSelTsRef.current,
+      getSelectedValidadesUpdatedAt(companyId)
+    );
+  };
+
   const handleToggleValidadeKey = (key: string) => {
-    setSelectedValidadesKeys(prev => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      saveSelectedValidadesKeys(next, companyId);
-      return next;
-    });
+    const next = new Set(selectedValidadesKeys);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    applyEscoamentoSelection(next);
+  };
+
+  const handleBatchToggleValidadeKeys = (keys: string[], select: boolean) => {
+    const next = batchToggleSelectionKeys(selectedValidadesKeys, keys, select);
+    applyEscoamentoSelection(next);
   };
 
   const handleSelectAllValidades = () => {
@@ -238,14 +271,11 @@ export default function GestaoEscoamentoTab({ validadesList, user, empresa, onRe
     sourceAllValidades.forEach((item) => {
       allKeys.add(getValidadeUniqueId(item));
     });
-    setSelectedValidadesKeys(allKeys);
-    saveSelectedValidadesKeys(allKeys, companyId);
+    applyEscoamentoSelection(allKeys);
   };
 
   const handleDeselectAllValidades = () => {
-    const empty = new Set<string>();
-    setSelectedValidadesKeys(empty);
-    saveSelectedValidadesKeys(empty, companyId);
+    applyEscoamentoSelection(new Set<string>());
   };
 
   const handleSelectDateValidades = (dateKey: string, select: boolean) => {
@@ -258,8 +288,7 @@ export default function GestaoEscoamentoTab({ validadesList, user, empresa, onRe
         else next.delete(k);
       }
     });
-    setSelectedValidadesKeys(next);
-    saveSelectedValidadesKeys(next, companyId);
+    applyEscoamentoSelection(next);
   };
 
   const handleSelectMultipleDates = (dateKeys: string[], select: boolean, replaceExisting: boolean = false) => {
@@ -273,8 +302,7 @@ export default function GestaoEscoamentoTab({ validadesList, user, empresa, onRe
         else next.delete(k);
       }
     });
-    setSelectedValidadesKeys(next);
-    saveSelectedValidadesKeys(next, companyId);
+    applyEscoamentoSelection(next);
   };
 
   const handleSelectLatestValidadesOnly = () => {
@@ -291,8 +319,7 @@ export default function GestaoEscoamentoTab({ validadesList, user, empresa, onRe
         }
       });
     }
-    setSelectedValidadesKeys(next);
-    saveSelectedValidadesKeys(next, companyId);
+    applyEscoamentoSelection(next);
   };
 
   const handleSelectOnlyThisDate = (dateKey: string) => {
@@ -303,14 +330,11 @@ export default function GestaoEscoamentoTab({ validadesList, user, empresa, onRe
         next.add(getValidadeUniqueId(item));
       }
     });
-    setSelectedValidadesKeys(next);
-    saveSelectedValidadesKeys(next, companyId);
+    applyEscoamentoSelection(next);
   };
 
   const handleSelectOnlyThisKey = (key: string) => {
-    const next = new Set<string>([key]);
-    setSelectedValidadesKeys(next);
-    saveSelectedValidadesKeys(next, companyId);
+    applyEscoamentoSelection(new Set<string>([key]));
   };
 
   // 1. Process items from validadesList to extract ONLY Crítico and Atenção items
@@ -1490,6 +1514,7 @@ export default function GestaoEscoamentoTab({ validadesList, user, empresa, onRe
         validades={sourceAllValidades}
         selectedKeys={selectedValidadesKeys}
         onToggleKey={handleToggleValidadeKey}
+        onBatchToggleKeys={handleBatchToggleValidadeKeys}
         onSelectAll={handleSelectAllValidades}
         onDeselectAll={handleDeselectAllValidades}
         onSelectDate={handleSelectDateValidades}

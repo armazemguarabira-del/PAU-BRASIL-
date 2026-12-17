@@ -27,6 +27,7 @@ import { getValidadeUniqueId } from './ValidadesRecolhidasModal';
 import { saveSharedValidadesSelection } from '../utils/fefoCloudSync';
 import { getSemanaDoMesFromDate, getMesKeyFromDate, syncValidadesListToMonthlyColetas } from '../utils/stockAgeMonthlyManager';
 import { encaminharItemParaPnc } from '../utils/gestaoPncManager';
+import { pushWifiChannelUpsert } from '../utils/realtimeWifiClient';
 
 export const getTodayDDMMYYYY = (): string => {
   const now = new Date();
@@ -289,8 +290,8 @@ export default function ImportItemAvulsoModal({
 
       newRow._docId = createdDocId;
 
-      // 2. Grava nos storages locais para sincronização imediata
-      const localKeys = [`validades_${companyId}`, `validades_demo`];
+      // 2. Grava nos storages locais e canal Wi-Fi/Servidor para sincronização imediata e persistente
+      const localKeys = [`validades_${companyId}`, `armazem_validades_${companyId}`, `validades_demo`];
       localKeys.forEach(k => {
         try {
           const saved = localStorage.getItem(k);
@@ -300,6 +301,14 @@ export default function ImportItemAvulsoModal({
           localStorage.setItem(k, JSON.stringify(list));
         } catch (_) {}
       });
+      pushWifiChannelUpsert('validades', [newRow], companyId).catch(() => {});
+      if (typeof fetch === 'function') {
+        fetch('/api/validades', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ empresaId: companyId, validades: [newRow] })
+        }).catch(() => {});
+      }
 
       // 3. Atualiza seleção ativa: adiciona o uniqueId do novo item para ficar visível imediatamente
       const itemUniqueId = getValidadeUniqueId(newRow);
@@ -499,8 +508,8 @@ export default function ImportItemAvulsoModal({
         nextSelected.add(uniqueId);
       }
 
-      // Update local storage
-      const localKeys = [`validades_${companyId}`, `validades_demo`];
+      // Update local storage and Wi-Fi / server API
+      const localKeys = [`validades_${companyId}`, `armazem_validades_${companyId}`, `validades_demo`];
       localKeys.forEach(k => {
         try {
           const saved = localStorage.getItem(k);
@@ -510,6 +519,16 @@ export default function ImportItemAvulsoModal({
           localStorage.setItem(k, JSON.stringify(list));
         } catch (_) {}
       });
+      if (createdRows.length > 0) {
+        pushWifiChannelUpsert('validades', createdRows, companyId).catch(() => {});
+        if (typeof fetch === 'function') {
+          fetch('/api/validades', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ empresaId: companyId, validades: createdRows })
+          }).catch(() => {});
+        }
+      }
 
       // Save shared selection
       try {

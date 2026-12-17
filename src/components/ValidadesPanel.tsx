@@ -28,11 +28,12 @@ import StockAgeIndexTab from './StockAgeIndexTab';
 import FuturoShelfTab from './FuturoShelfTab';
 import GestaoEscoamentoTab from './GestaoEscoamentoTab';
 import { WorkstationCriticosRecolhimento } from './WorkstationCriticosRecolhimento';
-import { getInitialDefaultValidades, removeLegacySeedValidades, formatDateToBR, markValidadeAsDeleted, matchValidade } from '../utils/fefoDefaultData';
+import { getInitialDefaultValidades, removeLegacySeedValidades, formatDateToBR, markValidadeAsDeleted, matchValidade, mergeValidadeListsPreservingAll } from '../utils/fefoDefaultData';
 import { saveDashboardAdjustment } from '../utils/fefoDashboardAdjustments';
 import { encaminharItemParaPnc } from '../utils/gestaoPncManager';
 import Import030519Modal from './Import030519Modal';
 import { syncEntityToPublic } from '../services/bancoDadosSyncClient';
+import { pushWifiChannelUpsert, pushWifiChannelDelete, syncWifiChannelBidirectional } from '../utils/realtimeWifiClient';
 
 export const getTodayDDMMYYYY = (): string => {
   const now = new Date();
@@ -477,57 +478,71 @@ export default function ValidadesPanel({ user, empresa, hideSugerirMelhoria, the
     return getAvailableProductsForConferente(empresaId, empresaData.produtos);
   }, [empresaId, empresaData.produtos, catalogTrigger]);
 
-  // Sincronização direta com o banco de dados Firestore (sem cache e sem sobrescrita indevida)
+  // Carrega e unifica validades do servidor (/api/validades + Wi-Fi) para nunca perder coletas mesmo com Firestore limitado
+  const [validadesPanelSyncTick, setValidadesPanelSyncTick] = useState(0);
   useEffect(() => {
-    let rows: ValidadeRow[] = empresaData.validades || [];
-    if (rows.length === 0) {
-      const saved = localStorage.getItem(`validades_${empresaId}`);
-      if (saved) {
+    let active = true;
+    const triggerRefresh = () => {
+      if (active) setValidadesPanelSyncTick(t => t + 1);
+    };
+    syncWifiChannelBidirectional('validades', empresaId)
+      .then(() => triggerRefresh())
+      .catch(() => {});
+    fetch(`/api/validades?empresaId=${encodeURIComponent(empresaId)}`)
+      .then(r => r.json())
+      .then(data => {
+        if (!active || !data?.success || !Array.isArray(data.validades) || data.validades.length === 0) return;
         try {
-          rows = JSON.parse(saved);
-        } catch (e) {
-          console.error(e);
-        }
-      }
-    }
+          const curRaw = localStorage.getItem(`validades_${empresaId}`);
+          const curArr = curRaw ? JSON.parse(curRaw) : [];
+          const mergedApi = mergeValidadeListsPreservingAll(
+            [Array.isArray(curArr) ? curArr : [], data.validades],
+            empresaId,
+            { excludeRepack: true }
+          );
+          localStorage.setItem(`validades_${empresaId}`, JSON.stringify(mergedApi));
+          localStorage.setItem(`armazem_validades_${empresaId}`, JSON.stringify(mergedApi));
+          triggerRefresh();
+        } catch (_) {}
+      })
+      .catch(() => {});
 
-    // Exclui validades de repack para exibir apenas validades do armazém/conferente
-    let conferenteRows = removeLegacySeedValidades(rows.filter((r: any) => {
-      const loc = String(r.localizacao || '').toLowerCase();
-      const origem = String(r.origem || '').toLowerCase();
-      const setor = String(r.setor || '').toLowerCase();
-      const tipo = String(r.tipo || '').toLowerCase();
-      if (loc.includes('repack') || origem.includes('repack') || setor.includes('repack') || tipo.includes('repack') || r.isRepack) {
-        return false;
-      }
-      return true;
-    }));
+    window.addEventListener('validades_updated', triggerRefresh);
+    return () => {
+      active = false;
+      window.removeEventListener('validades_updated', triggerRefresh);
+    };
+  }, [empresaId]);
 
-    if (conferenteRows.length === 0 && !localStorage.getItem(`validades_cleared_${empresaId}`)) {
-      conferenteRows = getInitialDefaultValidades(empresaId);
-    }
+  // Sincronização unificada (Local + Servidor Wi-Fi + Firestore) sem sobrescrever nem descartar coletas existentes
+  useEffect(() => {
+    const readStoredList = (k: string): ValidadeRow[] => {
+      try {
+        const raw = localStorage.getItem(k);
+        const parsed = raw ? JSON.parse(raw) : [];
+        return Array.isArray(parsed) ? parsed : [];
+      } catch {
+        return [];
+      }
+    };
+
+    const storedPrimary = readStoredList(`validades_${empresaId}`);
+    const storedArmazem = readStoredList(`armazem_validades_${empresaId}`);
+    const storedLegacyWifi = readStoredList(`hybrid_col:${empresaId}:validades`);
+    const storedDemo = empresaId !== 'demo' ? readStoredList('validades_demo') : [];
+    const remoteRows: ValidadeRow[] = Array.isArray(empresaData.validades) ? empresaData.validades : [];
 
     setValidadesList(prevList => {
-      // Preserva lotes locais recém cadastrados que ainda estão em trânsito de sincronização com o Firestore
-      const pendingLocal = prevList.filter(prevItem => {
-        const pDocId = String(prevItem._docId || '');
-        const pId = String(prevItem.id || '');
-        const isLocal = pDocId.startsWith('val_') || pId.startsWith('val_') || (prevItem as any).isPendingLocal;
-        if (!isLocal) return false;
-        const existsInRemote = conferenteRows.some(cr => {
-          const crDocId = String(cr._docId || '');
-          const crId = String(cr.id || '');
-          return (pDocId && crDocId && pDocId === crDocId) ||
-                 (pId && crId && pId === crId) ||
-                 (String(cr.codigo).trim() === String(prevItem.codigo).trim() &&
-                  String(cr.lote || '').trim() === String(prevItem.lote || '').trim() &&
-                  String(cr.validade || '').trim() === String(prevItem.validade || '').trim() &&
-                  String(cr.localizacao || '').trim().toLowerCase() === String(prevItem.localizacao || '').trim().toLowerCase() &&
-                  String(cr.bloco || '').trim().toLowerCase() === String(prevItem.bloco || '').trim().toLowerCase());
-        });
-        return !existsInRemote;
-      });
-      const merged = [...pendingLocal, ...conferenteRows];
+      let merged = mergeValidadeListsPreservingAll(
+        [storedPrimary, storedArmazem, storedLegacyWifi, storedDemo, prevList, remoteRows],
+        empresaId,
+        { excludeRepack: true }
+      );
+
+      if (merged.length === 0 && !localStorage.getItem(`validades_cleared_${empresaId}`)) {
+        merged = getInitialDefaultValidades(empresaId);
+      }
+
       try {
         localStorage.setItem(`validades_${empresaId}`, JSON.stringify(merged));
         localStorage.setItem(`armazem_validades_${empresaId}`, JSON.stringify(merged));
@@ -535,7 +550,7 @@ export default function ValidadesPanel({ user, empresa, hideSugerirMelhoria, the
       syncValidadesListToMonthlyColetas(merged, empresaId);
       return merged;
     });
-  }, [empresaData.validades, empresaId]);
+  }, [empresaData.validades, empresaId, validadesPanelSyncTick]);
 
   const getDaysRemaining = (expDate: string) => {
     if (!expDate) return 0;
@@ -726,6 +741,8 @@ export default function ValidadesPanel({ user, empresa, hideSugerirMelhoria, the
           quantidade: dataObj.quantidade || (dataObj as any).caixa || 0,
           localizacao: dataObj.localizacao,
           bloco: dataObj.bloco,
+          dataColeta: dataObj.dataColeta,
+          novaDataColeta: dataObj.dataColeta,
           ajustadoEm: new Date().toISOString(),
           ajustadoPor: user?.nome || 'Conferente',
           originalQty: editingRow.quantidade || (editingRow as any).caixa || 0
@@ -736,6 +753,7 @@ export default function ValidadesPanel({ user, empresa, hideSugerirMelhoria, the
             console.warn('[ValidadesRepository.update] background sync:', err);
           });
         }
+        pushWifiChannelUpsert('validades', [updatedRowObj], empresaId).catch(() => {});
       } else {
         const localId = Date.now();
         const localDocId = 'val_' + localId + '_' + Math.random().toString(36).substring(2, 8);
@@ -745,7 +763,8 @@ export default function ValidadesPanel({ user, empresa, hideSugerirMelhoria, the
           empresaId,
           ...dataObj,
           isPendingLocal: true,
-          cadastradoEm: new Date().toISOString()
+          cadastradoEm: new Date().toISOString(),
+          _atualizadoEm: new Date().toISOString()
         };
 
         // Adiciona o novo lote à lista sem apagar lotes existentes
@@ -753,15 +772,18 @@ export default function ValidadesPanel({ user, empresa, hideSugerirMelhoria, the
         setValidadesList(updatedListAfterSave);
         localStorage.removeItem(`validades_cleared_${empresaId}`);
         localStorage.setItem(`validades_${empresaId}`, JSON.stringify(updatedListAfterSave));
+        localStorage.setItem(`armazem_validades_${empresaId}`, JSON.stringify(updatedListAfterSave));
         syncValidadesListToMonthlyColetas(updatedListAfterSave, empresaId);
         toast(`Produto salvo com sucesso! (${semanaColetaInfo.label || `Semana ${semanaNumCalculada}`})`);
+
+        pushWifiChannelUpsert('validades', [newRow], empresaId).catch(() => {});
 
         // Sincronização direta no Firestore
         (async () => {
           try {
             const created = await ValidadesRepository.create(newRow, empresaId, localDocId);
             if (created && created._docId && created._docId !== localDocId) {
-              setValidadesList(curr => curr.map(item => item.id === localId ? { ...item, _docId: created._docId } : item));
+              setValidadesList(curr => curr.map(item => (item.id === localDocId || item._docId === localDocId) ? { ...item, _docId: created._docId } : item));
             }
           } catch (err) {
             console.warn('[ValidadesPanel] Erro ao persistir validade no Firestore:', err);
@@ -769,7 +791,7 @@ export default function ValidadesPanel({ user, empresa, hideSugerirMelhoria, the
         })();
       }
 
-      // Sincroniza com /public/banco-dados/hoje/validade.json no backend
+      // Sincroniza com /public/banco-dados/hoje/validade.json no backend preservando metadados completos
       try {
         const dataRef = new Date().toISOString().split('T')[0];
         const itemsVal = updatedListAfterSave.map((v: any, idx: number) => {
@@ -778,7 +800,7 @@ export default function ValidadesPanel({ user, empresa, hideSugerirMelhoria, the
           if (dias <= 30) status = 'critico';
           else if (dias <= 60) status = 'alerta';
           return {
-            id: String(v.id || v._docId || `VAL-${idx + 1}`),
+            id: String(v._docId || v.id || `VAL-${idx + 1}`),
             codigo: Number(v.codigo || 0),
             descricao: String(v.descricao || 'Produto'),
             lote: String(v.lote || 'L-PADRAO'),
@@ -787,6 +809,15 @@ export default function ValidadesPanel({ user, empresa, hideSugerirMelhoria, the
             quantidade: Number(v.quantidade || 0),
             unidade: 'CX',
             localizacao: String(v.localizacao || 'central'),
+            ...(v.bloco ? { bloco: String(v.bloco) } : {}),
+            ...(v.palhete !== undefined ? { palhete: Number(v.palhete) || 0 } : {}),
+            ...(v.lastro !== undefined ? { lastro: Number(v.lastro) || 0 } : {}),
+            ...(v.caixa !== undefined ? { caixa: Number(v.caixa) || 0 } : {}),
+            ...(v.dataColeta ? { dataColeta: String(v.dataColeta) } : {}),
+            ...(v.cadastradoEm ? { cadastradoEm: String(v.cadastradoEm) } : {}),
+            ...(v.semanaNumero !== undefined ? { semanaNumero: Number(v.semanaNumero) } : {}),
+            ...(v.mesReferencia ? { mesReferencia: String(v.mesReferencia) } : {}),
+            ...(v.responsavel ? { responsavel: String(v.responsavel) } : {}),
             status,
             acaoRecomendada: status === 'critico' ? 'Acelerar giro promocional' : (status === 'alerta' ? 'Priorizar saída em rotas' : 'Manter fluxo FEFO padrão')
           };
@@ -967,6 +998,8 @@ export default function ValidadesPanel({ user, empresa, hideSugerirMelhoria, the
         const updated = [...remainingExisting, ...newImportedRows];
         setValidadesList(updated);
         localStorage.setItem(`validades_${empresaId}`, JSON.stringify(updated));
+        localStorage.setItem(`armazem_validades_${empresaId}`, JSON.stringify(updated));
+        pushWifiChannelUpsert('validades', newImportedRows, empresaId).catch(() => {});
 
         // Avalia quebras de FEFO estritamente dentro do lote de recolha importado
         const impPickingBreaks = calcularQuebrasFefoEstoqueXPicking(newImportedRows);
@@ -1062,18 +1095,21 @@ export default function ValidadesPanel({ user, empresa, hideSugerirMelhoria, the
       lote: (r as any).lote
     }, empresaId);
 
-    // 4. Deleta no Firestore
+    // 4. Deleta no Firestore e canal Wi-Fi
     const idToDel = r._docId || (r as any).id;
     if (idToDel) {
       ValidadesRepository.delete(String(idToDel), empresaId).catch(console.error);
+      pushWifiChannelDelete('validades', String(idToDel), empresaId).catch(() => {});
     }
 
-    // 5. Sincroniza exclusão via API
-    fetch('/api/validades', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ validades: remaining, empresaId })
-    }).catch(err => console.warn('[Validades API Delete Sync]', err));
+    // 5. Sincroniza estado restante via API
+    if (remaining.length > 0) {
+      fetch('/api/validades', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ validades: remaining, empresaId })
+      }).catch(err => console.warn('[Validades API Delete Sync]', err));
+    }
 
     window.dispatchEvent(new Event('local_data_changed'));
     window.dispatchEvent(new Event('validades_updated'));
@@ -1098,14 +1134,8 @@ export default function ValidadesPanel({ user, empresa, hideSugerirMelhoria, the
     const idToDel = r._docId || (r as any).id;
     if (idToDel) {
       ValidadesRepository.delete(String(idToDel), empresaId).catch(console.error);
+      pushWifiChannelDelete('validades', String(idToDel), empresaId).catch(() => {});
     }
-
-    // Sincroniza exclusão com o servidor central
-    fetch('/api/validades', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ validades: remaining, empresaId })
-    }).catch(err => console.warn('[Validades API Delete Sync]', err));
   };
 
   const handleDeleteDateGroup = (regDateKey: string, rowsToDelete: ValidadeRow[]) => {
@@ -1140,14 +1170,9 @@ export default function ValidadesPanel({ user, empresa, hideSugerirMelhoria, the
           const idToDel = r._docId || (r as any).id;
           if (idToDel) {
             ValidadesRepository.delete(String(idToDel), empresaId).catch(console.error);
+            pushWifiChannelDelete('validades', String(idToDel), empresaId).catch(() => {});
           }
         });
-
-        fetch('/api/validades', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ validades: remaining, empresaId })
-        }).catch(err => console.warn('[Validades API Group Delete Sync]', err));
       }
     });
   };

@@ -34,13 +34,19 @@ import {
   REPACK_DEFAULT_META_SKU_HORA,
   REPACK_PRODUCTION_UPDATED_EVENT,
   consolidateProductionByDay,
+  fetchProductionSessionsSynced,
   getLocalDateISO,
   loadActiveTimerState,
-  loadProductionSessionsLocal
+  loadAllActiveTimersForCompany,
+  loadProductionSessionsLocal,
+  matchesOperadorFilter
 } from '../utils/repackProductionTimer';
 import { add5PorquesDemand } from '../utils/fiveWhysManager';
 import { AcaoCorretiva, getAcoesAll, saveAcoes } from '../utils/simulacaoAcoesUtils';
 import { getStoredDespejoTasks, DespejoTask } from '../utils/pncManager';
+import { normalizeRrEmpresaId } from '../utils/rrSyncService';
+import { syncWifiChannelBidirectional } from '../utils/realtimeWifiClient';
+import { ensurePlatformAgentsRunning } from '../services/platformAgents';
 
 // Lazy load sub-panels to make the page significantly lighter and faster to load
 const RepackPanel = lazy(() => import('./RepackPanel'));
@@ -79,7 +85,7 @@ interface ShiftHistoryRecord {
 }
 
 export default function AjudantePanel({ user, empresa, theme = 'dark' }: AjudantePanelProps) {
-  const empresaId = empresa?.id || 'demo';
+  const empresaId = normalizeRrEmpresaId(empresa?.id);
   const empresaData = useEmpresaData(['repack', 'despejo', 'quebras', 'colaboradores']);
   const shiftStorageKey = `ajudante_shift_${empresaId}_${user.uid || user.nome}`;
   const historyStorageKey = `ajudante_history_${empresaId}_${user.uid || user.nome}`;
@@ -294,8 +300,20 @@ export default function AjudantePanel({ user, empresa, theme = 'dark' }: Ajudant
     window.addEventListener('empresa-data-reload', handleSync);
     window.addEventListener('storage', handleSync);
 
+    const stopAgents = ensurePlatformAgentsRunning(empresaId);
+    Promise.all([
+      fetchProductionSessionsSynced(empresaId),
+      syncWifiChannelBidirectional('repack', empresaId),
+      syncWifiChannelBidirectional('repack_active_timers', empresaId),
+    ])
+      .then(() => {
+        setSyncVersion(v => v + 1);
+      })
+      .catch(() => {});
+
     return () => {
       if (debounceTimer) clearTimeout(debounceTimer);
+      stopAgents();
       window.removeEventListener('despejo-updated', handleSync);
       window.removeEventListener('despejo-db-updated', handleSync);
       window.removeEventListener('repack-updated', handleSync);
@@ -304,7 +322,7 @@ export default function AjudantePanel({ user, empresa, theme = 'dark' }: Ajudant
       window.removeEventListener('empresa-data-reload', handleSync);
       window.removeEventListener('storage', handleSync);
     };
-  }, []);
+  }, [empresaId]);
 
   // Non-blocking data loading for today's productivity meta compliance (Repack & Despejo)
   const todayISO = React.useMemo(() => getLocalDateISO(), []);
@@ -361,10 +379,10 @@ export default function AjudantePanel({ user, empresa, theme = 'dark' }: Ajudant
 
   useEffect(() => {
     let cancelLoad = false;
+    const companyId = normalizeRrEmpresaId(empresa?.id);
 
     const doCompute = () => {
       if (cancelLoad) return;
-      const companyId = empresa?.id || 'demo';
 
       // 1. Process Repack Entries for today
       const allRepack: any[] = [];
@@ -376,22 +394,28 @@ export default function AjudantePanel({ user, empresa, theme = 'dark' }: Ajudant
         }
       });
 
-      // Carrega de repack_manual_entries_ (apenas registros recentes/manuais)
-      try {
-        const savedManual = localStorage.getItem(`repack_manual_entries_${companyId}`);
-        if (savedManual) {
-          const parsed = JSON.parse(savedManual);
-          if (Array.isArray(parsed)) {
-            parsed.forEach(r => {
-              if (!r) return;
-              const isDateMatch = r.dataISO === todayISO || r.data === todayStr || (r.data && r.data.includes(todayStr));
-              if (isDateMatch) {
-                allRepack.push(r);
-              }
-            });
+      // Carrega de repack_manual_entries_ (canonical e fallback legado)
+      const manualKeys = Array.from(
+        new Set([
+          `repack_manual_entries_${companyId}`,
+          ...(empresa?.id && empresa.id !== companyId ? [`repack_manual_entries_${empresa.id}`] : [])
+        ])
+      );
+      for (const mk of manualKeys) {
+        try {
+          const savedManual = localStorage.getItem(mk);
+          if (savedManual) {
+            const parsed = JSON.parse(savedManual);
+            if (Array.isArray(parsed)) {
+              parsed.forEach(r => {
+                if (!r) return;
+                const isDateMatch = r.dataISO === todayISO || r.data === todayStr || (r.data && r.data.includes(todayStr));
+                if (isDateMatch) allRepack.push(r);
+              });
+            }
           }
-        }
-      } catch (e) {}
+        } catch (_) {}
+      }
 
       const seenRepackIds = new Set<string>();
       const deduplicatedRepack: any[] = [];
@@ -405,8 +429,7 @@ export default function AjudantePanel({ user, empresa, theme = 'dark' }: Ajudant
       });
 
       const userRepackFiltered = deduplicatedRepack.filter(r => {
-        const isOperatorMatch = !r.operador || r.operador === user.nome || r.operador.includes(user.nome) || user.nome.includes(r.operador) || r.operador.includes('GLADSON') || r.operador.includes('OZENILDO') || r.operador.includes('AJUDANTE');
-        return isOperatorMatch;
+        return !r.operador || matchesOperadorFilter(r.operador, user.nome);
       });
 
       // 2. Process Despejo Entries for today
@@ -419,7 +442,6 @@ export default function AjudantePanel({ user, empresa, theme = 'dark' }: Ajudant
         }
       });
 
-      // Carrega registros manuais gravados no cache/localStorage para descarregamento imediato
       try {
         const savedManual = localStorage.getItem(`despejo_manual_entries_${companyId}`);
         if (savedManual) {
@@ -434,7 +456,7 @@ export default function AjudantePanel({ user, empresa, theme = 'dark' }: Ajudant
             });
           }
         }
-      } catch (e) {}
+      } catch (_) {}
 
       const seenDespejoIds = new Set<string>();
       const deduplicatedDespejo: any[] = [];
@@ -446,8 +468,8 @@ export default function AjudantePanel({ user, empresa, theme = 'dark' }: Ajudant
         }
       });
 
-      const userDespejoFiltered = deduplicatedDespejo.filter(d => 
-        (d.operador === user.nome || !d.operador || d.operador === 'AJUDANTE DESPEJO')
+      const userDespejoFiltered = deduplicatedDespejo.filter(d =>
+        !d.operador || matchesOperadorFilter(d.operador, user.nome) || d.operador === 'AJUDANTE DESPEJO'
       );
 
       // Repack: Soma das metas por embalagem vs Soma dos tempos efetivos de repack (início a fim)
@@ -464,9 +486,14 @@ export default function AjudantePanel({ user, empresa, theme = 'dark' }: Ajudant
 
       // Se existir cronômetro de produção Repack registrado hoje para o operador, prioriza tempo consolidado real
       const activeTimer = loadActiveTimerState(companyId, user.nome || 'Operador');
+      const allActiveTimers = loadAllActiveTimersForCompany(companyId);
+      const mergedTimers = [
+        activeTimer,
+        ...allActiveTimers.filter(t => !matchesOperadorFilter(t.operador, activeTimer.operador)),
+      ];
       const prodSessions = loadProductionSessionsLocal(companyId);
       const consolidatedMap = consolidateProductionByDay(prodSessions, {
-        activeStates: [activeTimer],
+        activeStates: mergedTimers,
         nowMs: Date.now(),
         filterOperador: user.nome
       });
@@ -594,7 +621,7 @@ export default function AjudantePanel({ user, empresa, theme = 'dark' }: Ajudant
 
     const currentAcoes = getAcoesAll();
     const todayStrNow = new Date().toLocaleDateString('pt-BR');
-    const todayISONow = new Date().toISOString().split('T')[0];
+    const todayISONow = getLocalDateISO();
 
     let proc: AcaoCorretiva['processo'] = 'Picking';
     if (sugestaoProcesso === 'Repack') proc = 'Repack';
@@ -748,7 +775,7 @@ export default function AjudantePanel({ user, empresa, theme = 'dark' }: Ajudant
   // Handle 5 Whys Submission
   const handleSubmitFiveWhys = () => {
     if (!fiveWhysData.porque1.trim() || !fiveWhysData.acaoCorretiva.trim()) {
-      alert('Por favor, preencha pelo menos o Primeiro Porquê e a Ação Corretiva.');
+      triggerToast('Por favor, preencha pelo menos o Primeiro Porquê e a Ação Corretiva.');
       return;
     }
 

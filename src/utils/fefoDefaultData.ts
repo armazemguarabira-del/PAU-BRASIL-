@@ -301,6 +301,7 @@ export function saveUpdatedValidadeDefinitive(
     bloco?: string;
     descricao?: string;
     dataColeta?: string;
+    novaDataColeta?: string;
     rawDoc?: any;
   }
 ): void {
@@ -309,6 +310,7 @@ export function saveUpdatedValidadeDefinitive(
     const valOrig = formatDateToBR(updatedItem.validadeOriginal);
     const finalVal = updatedItem.novaValidade ? formatDateToBR(updatedItem.novaValidade) : valOrig;
     const finalQty = Number(updatedItem.quantidade) >= 0 ? Number(updatedItem.quantidade) : 0;
+    const explicitNewColeta = updatedItem.novaDataColeta ? formatDateToBR(updatedItem.novaDataColeta) : '';
 
     // Remove de deleted se por acaso estava na lista de excluídos (tanto validade original quanto nova)
     const deletedKey = `fefo_deleted_validades_${companyId}`;
@@ -347,6 +349,14 @@ export function saveUpdatedValidadeDefinitive(
     } catch (_) {}
 
     let foundAndUpdated = false;
+    const computeSemAndMonth = (brDate: string) => {
+      const parts = String(brDate || '').split('/');
+      if (parts.length !== 3) return {};
+      const day = parseInt(parts[0], 10) || 1;
+      const month = String(parseInt(parts[1], 10) || 1).padStart(2, '0');
+      const sem = day <= 7 ? 1 : day <= 14 ? 2 : day <= 21 ? 3 : 4;
+      return { semanaNumero: sem, mesReferencia: month };
+    };
 
     targetKeysSet.forEach(k => {
       try {
@@ -367,6 +377,8 @@ export function saveUpdatedValidadeDefinitive(
               ) {
                 modified = true;
                 foundAndUpdated = true;
+                const nextColeta = explicitNewColeta || (updatedItem.dataColeta && !item.dataColeta ? formatDateToBR(updatedItem.dataColeta) : '');
+                const semMonthMeta = nextColeta ? computeSemAndMonth(nextColeta) : {};
                 return {
                   ...item,
                   quantidade: finalQty,
@@ -379,7 +391,7 @@ export function saveUpdatedValidadeDefinitive(
                   descricao: item.descricao || updatedItem.descricao || `Produto ${cod}`,
                   localizacao: updatedItem.localizacao || item.localizacao || 'central',
                   bloco: updatedItem.bloco !== undefined ? updatedItem.bloco : (item.bloco || ''),
-                  ...(updatedItem.dataColeta && !item.dataColeta ? { dataColeta: updatedItem.dataColeta } : {}),
+                  ...(nextColeta ? { dataColeta: nextColeta, ...semMonthMeta } : {}),
                   atualizadoDefinitivoEm: new Date().toISOString()
                 };
               }
@@ -515,5 +527,85 @@ export function removeLegacySeedValidades(rows: ValidadeRow[], companyId: string
 
   return filtered;
 }
+
+function getValidadeTimestampMs(item: any): number {
+  const raw =
+    item?._atualizadoEm ||
+    item?.atualizadoEm ||
+    item?.atualizadoDefinitivoEm ||
+    item?.recontadoEm ||
+    item?.restauradoEm ||
+    item?.cadastradoEm ||
+    0;
+  if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
+  if (!raw) return 0;
+  const parsed = new Date(raw).getTime();
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+/**
+ * Mescla múltiplas listas de validades (localStorage, servidor Wi-Fi/API, estado em memória, Firestore)
+ * preservando TODOS os registros não-deletados e nunca deixando uma origem incompleta apagar coletas locais/recuperadas.
+ */
+export function mergeValidadeListsPreservingAll(
+  sources: ValidadeRow[][],
+  companyId: string = 'demo',
+  options?: { excludeRepack?: boolean }
+): ValidadeRow[] {
+  const map = new Map<string, ValidadeRow>();
+  const excludeRepack = Boolean(options?.excludeRepack);
+
+  for (const list of sources) {
+    if (!Array.isArray(list)) continue;
+    for (const rawItem of list) {
+      if (!rawItem || typeof rawItem !== 'object') continue;
+      if (isValidadeDeleted(rawItem, companyId)) continue;
+      if (getValidadeQty(rawItem) <= 0) continue;
+
+      const docId = String((rawItem as any)._docId || '').trim();
+      const rawId = rawItem.id !== undefined && rawItem.id !== null ? String(rawItem.id).trim() : '';
+      if (docId.startsWith('seed-val-') || rawId.startsWith('seed-val-')) continue;
+
+      if (excludeRepack) {
+        const loc = String(rawItem.localizacao || '').toLowerCase();
+        const orig = String((rawItem as any).origem || '').toLowerCase();
+        const setor = String((rawItem as any).setor || '').toLowerCase();
+        const tipo = String((rawItem as any).tipo || '').toLowerCase();
+        if (loc.includes('repack') || orig.includes('repack') || setor.includes('repack') || tipo.includes('repack') || (rawItem as any).isRepack) {
+          continue;
+        }
+      }
+
+      const valBR = formatDateToBR(rawItem.validade || '');
+      const cod = String(rawItem.codigo || '').trim();
+      const dtColeta = String(rawItem.dataColeta || (rawItem as any).cadastradoEm || '').trim();
+      const key = docId || rawId || `${cod}_${valBR}_${rawItem.bloco || ''}_${rawItem.localizacao || ''}_${dtColeta}`;
+
+      const normalized: ValidadeRow = {
+        ...rawItem,
+        ...(valBR ? { validade: valBR } : {})
+      };
+
+      const existing = map.get(key);
+      if (!existing) {
+        map.set(key, normalized);
+      } else {
+        const exTs = getValidadeTimestampMs(existing);
+        const inTs = getValidadeTimestampMs(normalized);
+        const winner = inTs > exTs ? { ...existing, ...normalized } : { ...normalized, ...existing };
+        // Garante preservação de metadados essenciais se um dos registros tiver sido resumido
+        winner.dataColeta = (inTs > exTs ? normalized.dataColeta : existing.dataColeta) || existing.dataColeta || normalized.dataColeta;
+        winner.bloco = (inTs > exTs ? normalized.bloco : existing.bloco) || existing.bloco || normalized.bloco;
+        winner.lote = (inTs > exTs ? (normalized as any).lote : (existing as any).lote) || (existing as any).lote || (normalized as any).lote;
+        (winner as any).cadastradoEm = (normalized as any).cadastradoEm || (existing as any).cadastradoEm;
+        (winner as any).responsavel = (normalized as any).responsavel || (existing as any).responsavel;
+        map.set(key, winner);
+      }
+    }
+  }
+
+  return Array.from(map.values());
+}
+
 
 

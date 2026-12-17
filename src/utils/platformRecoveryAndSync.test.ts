@@ -910,4 +910,77 @@ test('Remote consultation fetchUnifiedRemoteSnapshot hydrates empty device stora
   }
 });
 
+test('Validade collection date can be updated definitively (04/09/2026 -> 14/12/2026) and preserves selection timestamp', async () => {
+  mockLocalStorage.clear();
+  const cid = 'test_coleta_date';
+  const { saveUpdatedValidadeDefinitive } = await import('./fefoDefaultData');
+  const { applyDashboardAdjustments, saveDashboardAdjustment } = await import('./fefoDashboardAdjustments');
+  const { saveSelectedValidadesKeys, getSelectedValidadesKeys, getSelectedValidadesUpdatedAt } = await import('./fefoSelectionManager');
+  const { renameValidadeColetaDateAndSync } = await import('./fefoCloudSync');
+  const { getValidadeDateInfo } = await import('../components/ValidadesRecolhidasModal');
 
+  const sampleRow = {
+    id: 'val_18267_0409',
+    codigo: '18267',
+    descricao: 'SODA LIMONADA ANTARCTICA PET 200ML SH C/12',
+    validade: '02/12/2026',
+    quantidade: 400,
+    caixa: 400,
+    localizacao: 'central',
+    bloco: 'A1',
+    dataColeta: '04/09/2026',
+    empresaId: cid
+  };
+  mockLocalStorage.setItem(`validades_${cid}`, JSON.stringify([sampleRow]));
+
+  // 1. Overwriting collection date via saveUpdatedValidadeDefinitive + applyDashboardAdjustments must apply new date
+  saveUpdatedValidadeDefinitive(cid, {
+    codigo: '18267',
+    validadeOriginal: '02/12/2026',
+    novaValidade: '02/12/2026',
+    quantidade: 400,
+    novaDataColeta: '10/12/2026',
+    rawDoc: sampleRow
+  });
+  saveDashboardAdjustment(cid, {
+    codigo: '18267',
+    validadeOriginal: '02/12/2026',
+    novaValidade: '02/12/2026',
+    quantidade: 400,
+    dataColeta: '10/12/2026',
+    novaDataColeta: '10/12/2026',
+    ajustadoEm: new Date().toISOString()
+  });
+
+  const storedAfterEdit = JSON.parse(mockLocalStorage.getItem(`validades_${cid}`) || '[]');
+  assert.equal(storedAfterEdit[0].dataColeta, '10/12/2026');
+  const adjustedRows = applyDashboardAdjustments(storedAfterEdit, cid);
+  assert.equal(getValidadeDateInfo(adjustedRows[0]).displayDate, '10/12/2026');
+
+  // 2. Bulk rename of collection date via renameValidadeColetaDateAndSync updates storage, adjustments, and keeps selection
+  const pushedUrls: string[] = [];
+  const origFetch = (globalThis as any).fetch;
+  (globalThis as any).fetch = async (url: string) => {
+    pushedUrls.push(url);
+    return { ok: true, json: async () => ({ success: true }) };
+  };
+  try {
+    saveSelectedValidadesKeys(new Set(['val_18267_0409']), cid);
+    const prevTs = getSelectedValidadesUpdatedAt(cid);
+    assert.equal(prevTs > 0, true);
+
+    const res = await renameValidadeColetaDateAndSync(cid, '10/12/2026', '14/12/2026', 'Conferente Teste', storedAfterEdit);
+    assert.equal(res.oldDateBR, '10/12/2026');
+    assert.equal(res.newDateBR, '14/12/2026');
+    assert.equal(res.updatedCount >= 1, true);
+
+    const storedAfterRename = JSON.parse(mockLocalStorage.getItem(`validades_${cid}`) || '[]');
+    assert.equal(storedAfterRename[0].dataColeta, '14/12/2026');
+    const adjFinal = applyDashboardAdjustments(storedAfterRename, cid);
+    assert.equal(getValidadeDateInfo(adjFinal[0]).displayDate, '14/12/2026');
+    assert.equal(getSelectedValidadesKeys(cid).size > 0, true);
+    assert.equal(pushedUrls.some(u => u.includes('/api/validades') || u.includes('/api/wifi/channels/validades')), true);
+  } finally {
+    (globalThis as any).fetch = origFetch;
+  }
+});

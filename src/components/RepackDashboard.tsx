@@ -21,9 +21,14 @@ import {
   REPACK_PRODUCTION_UPDATED_EVENT,
   consolidateProductionByDay,
   fetchProductionSessionsSynced,
+  getLocalDateISO,
   loadAllActiveTimersForCompany,
   loadProductionSessionsLocal
 } from '../utils/repackProductionTimer';
+import { normalizeRrEmpresaId } from '../utils/rrSyncService';
+import { syncWifiChannelBidirectional } from '../utils/realtimeWifiClient';
+import { ensurePlatformAgentsRunning, recordRepackMutationWithGuardian } from '../services/platformAgents';
+import { PlatformAgentsPanel } from './PlatformAgentsPanel';
 import { 
   Box, 
   Clock, 
@@ -183,7 +188,7 @@ export default function RepackDashboard({ user, empresa, onBack, theme = 'light'
     } catch (e) {}
   };
 
-  const [activeSubTab, setActiveSubTab] = useState<'produtividade' | 'visao_diaria' | 'simulador' | 'boarda3' | 'acoes'>('produtividade');
+  const [activeSubTab, setActiveSubTab] = useState<'produtividade' | 'visao_diaria' | 'simulador' | 'boarda3' | 'acoes' | 'agentes'>('produtividade');
   const [isCompact, setIsCompact] = useState(false);
   const [biPage, setBiPage] = useState<'geral' | 'comparativos' | 'historico'>('geral');
   const [actualRepackRows, setActualRepackRows] = useState<RepackRow[]>([]);
@@ -195,20 +200,25 @@ export default function RepackDashboard({ user, empresa, onBack, theme = 'light'
   const [recalcSummary, setRecalcSummary] = useState<{ total: number; dentro: number; fora: number; conformidadePct: number } | null>(null);
 
   // Cronômetro consolidado de Produção Repack (sessões finalizadas + ativas)
+  const canonicalCompanyId = normalizeRrEmpresaId(empresa?.id);
   const [productionSessions, setProductionSessions] = useState<RepackProductionSession[]>(() =>
-    loadProductionSessionsLocal(empresa?.id || 'demo')
+    loadProductionSessionsLocal(canonicalCompanyId)
   );
   const [activeTimers, setActiveTimers] = useState<ActiveRepackTimerState[]>(() =>
-    loadAllActiveTimersForCompany(empresa?.id || 'demo')
+    loadAllActiveTimersForCompany(canonicalCompanyId)
   );
   const [timerNowMs, setTimerNowMs] = useState<number>(() => Date.now());
 
   useEffect(() => {
-    const companyId = empresa?.id || 'demo';
+    const companyId = normalizeRrEmpresaId(empresa?.id);
+    const stopAgents = ensurePlatformAgentsRunning(companyId);
     setProductionSessions(loadProductionSessionsLocal(companyId));
     setActiveTimers(loadAllActiveTimersForCompany(companyId));
     fetchProductionSessionsSynced(companyId)
       .then(s => setProductionSessions(s))
+      .catch(() => {});
+    syncWifiChannelBidirectional('repack_active_timers', companyId)
+      .then(() => setActiveTimers(loadAllActiveTimersForCompany(companyId)))
       .catch(() => {});
 
     const handleProdSync = () => {
@@ -220,6 +230,7 @@ export default function RepackDashboard({ user, empresa, onBack, theme = 'light'
     window.addEventListener(REPACK_PRODUCTION_UPDATED_EVENT, handleProdSync);
     window.addEventListener('storage', handleProdSync);
     return () => {
+      stopAgents();
       window.removeEventListener(REPACK_PRODUCTION_UPDATED_EVENT, handleProdSync);
       window.removeEventListener('storage', handleProdSync);
     };
@@ -446,26 +457,24 @@ export default function RepackDashboard({ user, empresa, onBack, theme = 'light'
     return spentSec > totalMetaSec;
   }, [formInicio, formFim, formEmbalagem, formQuantidade, embalagensConfig]);
 
-  const todayISO = useMemo(() => new Date().toISOString().split('T')[0], []);
-  
+  const todayISO = useMemo(() => getLocalDateISO(), []);
+
   const getDaysAgoISO = (days: number): string => {
     const d = new Date();
     d.setDate(d.getDate() - days);
-    return d.toISOString().split('T')[0];
+    return getLocalDateISO(d);
   };
 
   const empresaData = useEmpresaData(['repack', 'repack_validades', 'repack_action_plans', 'repack_a3_boards', 'produtos', 'colaboradores', 'acoes']);
   const repackCollection = useRepackData();
 
-  // Fetch Firestore entries
+  // Fetch Firestore + Wi-Fi SSE + WAL entries without writing bloated official seed cache to localStorage
   useEffect(() => {
-    const companyId = empresa?.id || 'demo';
+    const companyId = normalizeRrEmpresaId(empresa?.id);
     const refreshRepackRows = () => {
-      // 1. Base oficial completa do código (1.094 registros / 6.524 caixas)
       const officialRows = buildOfficialRepackRows(companyId);
       const officialIds = new Set(officialRows.map(r => String(r.id || r._docId)));
 
-      // 2. Extrai novos registros customizados/manuais criados pela empresa
       const customRows: RepackRow[] = [];
       const seenCustomKeys = new Set<string>();
 
@@ -487,62 +496,41 @@ export default function RepackDashboard({ user, empresa, onBack, theme = 'light'
         repackCollection.forEach(addCustomIfNew);
       }
 
-      // Consulta direta do banco de dados (Firestore + API central do servidor)
-      Promise.all([
-        RepackRepository.getAll(companyId),
-        fetch('/api/repack').then(r => r.ok ? r.json() : null).catch(() => null)
-      ]).then(([dbRows, apiData]) => {
-        if (Array.isArray(dbRows) && dbRows.length > 0) {
-          dbRows.forEach(addCustomIfNew);
-        }
-        if (apiData && Array.isArray(apiData.repack) && apiData.repack.length > 0) {
-          apiData.repack.forEach(addCustomIfNew);
-        }
-        const fresh = customRows.length > 0 ? [...customRows, ...officialRows] : [...officialRows];
-        fresh.sort((a, b) => (b.dataISO || '').localeCompare(a.dataISO || '') || (b.inicio || '').localeCompare(a.inicio || ''));
-        setActualRepackRows(fresh);
-      }).catch(() => {});
-
-      // Carrega registros manuais gravados no cache/localStorage para descarregamento imediato
-      const repackKeys = [
-        `repack_manual_entries_${companyId}`,
-        `repack_manual_entries_demo`,
-        `repack_rows_${companyId}`,
-        `repack_rows_demo`
-      ];
+      const repackKeys = Array.from(
+        new Set([
+          `repack_manual_entries_${companyId}`,
+          `repack_manual_entries_demo`,
+          ...(empresa?.id && empresa.id !== companyId ? [`repack_manual_entries_${empresa.id}`] : [])
+        ])
+      );
 
       repackKeys.forEach(k => {
         const saved = localStorage.getItem(k);
         if (saved) {
           try {
             const parsed = JSON.parse(saved);
-            if (Array.isArray(parsed)) {
-              parsed.forEach(addCustomIfNew);
-            }
+            if (Array.isArray(parsed)) parsed.forEach(addCustomIfNew);
           } catch (_) {}
         }
       });
 
-      // Scan any other repack_manual_entries in localStorage
-      try {
-        for (let i = 0; i < localStorage.length; i++) {
-          const k = localStorage.key(i);
-          if (k && k.startsWith('repack_manual_entries_') && !repackKeys.includes(k)) {
-            const val = localStorage.getItem(k);
-            if (val) {
-              const parsed = JSON.parse(val);
-              if (Array.isArray(parsed)) parsed.forEach(addCustomIfNew);
-            }
-          }
-        }
-      } catch (_) {}
-
-      const rows = customRows.length > 0 ? [...customRows, ...officialRows] : [...officialRows];
-
-      rows.sort((a, b) => (b.dataISO || '').localeCompare(a.dataISO || '') || (b.inicio || '').localeCompare(a.inicio || ''));
-      setActualRepackRows(rows);
-      localStorage.setItem(`repack_rows_${companyId}`, JSON.stringify(rows));
+      const localRows = customRows.length > 0 ? [...customRows, ...officialRows] : [...officialRows];
+      localRows.sort((a, b) => (b.dataISO || '').localeCompare(a.dataISO || '') || (b.inicio || '').localeCompare(a.inicio || ''));
+      setActualRepackRows(localRows);
       setLoading(false);
+
+      Promise.all([
+        RepackRepository.getAll(companyId).catch(() => []),
+        fetch(`/api/repack?empresaId=${encodeURIComponent(companyId)}`).then(r => (r.ok ? r.json() : null)).catch(() => null),
+        syncWifiChannelBidirectional('repack', companyId).catch(() => ({ items: [] }))
+      ]).then(([dbRows, apiData, wifiData]) => {
+        if (Array.isArray(dbRows) && dbRows.length > 0) dbRows.forEach(addCustomIfNew);
+        if (apiData && Array.isArray(apiData.repack) && apiData.repack.length > 0) apiData.repack.forEach(addCustomIfNew);
+        if (wifiData && Array.isArray(wifiData.items) && wifiData.items.length > 0) wifiData.items.forEach(addCustomIfNew);
+        const fresh = customRows.length > 0 ? [...customRows, ...officialRows] : [...officialRows];
+        fresh.sort((a, b) => (b.dataISO || '').localeCompare(a.dataISO || '') || (b.inicio || '').localeCompare(a.inicio || ''));
+        setActualRepackRows(fresh);
+      }).catch(() => {});
     };
 
     refreshRepackRows();
@@ -1361,7 +1349,6 @@ export default function RepackDashboard({ user, empresa, onBack, theme = 'light'
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formInicio || !formFim) {
-      alert('Selecione os horários inicial e final');
       return;
     }
     const today = new Date();
@@ -1373,14 +1360,14 @@ export default function RepackDashboard({ user, empresa, onBack, theme = 'light'
 
     const isAboveMeta = spentSec > totalMetaSec;
     if (isAboveMeta && !formMotivoNaoBaterMeta.trim()) {
-      alert('Por favor, informe o motivo de não bater a meta.');
       return;
     }
 
+    const companyId = normalizeRrEmpresaId(empresa?.id);
     const newEntry: Omit<RepackRow, '_docId'> = {
-      empresaId: empresa?.id || 'demo',
+      empresaId: companyId,
       data: today.toLocaleDateString('pt-BR'),
-      dataISO: today.toISOString().split('T')[0],
+      dataISO: getLocalDateISO(today),
       embalagem: formEmbalagem,
       quantidade: formQuantidade,
       inicio: formInicio,
@@ -1389,11 +1376,10 @@ export default function RepackDashboard({ user, empresa, onBack, theme = 'light'
       meta: formatSecToHMS(totalMetaSec),
       resultado: result,
       operador: formOperador,
-      motivoNaoBaterMeta: isAboveMeta ? formMotivoNaoBaterMeta.trim() : "",
+      motivoNaoBaterMeta: isAboveMeta ? formMotivoNaoBaterMeta.trim() : '',
       _criadoEm: today.toISOString()
     };
 
-    const companyId = empresa?.id || 'demo';
     const newDocId = `repack_manual_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`;
     const newEntryWithId: RepackRow = {
       ...withTimestamps(newEntry),
@@ -1402,30 +1388,16 @@ export default function RepackDashboard({ user, empresa, onBack, theme = 'light'
     };
 
     try {
-      await RepackRepository.create(newEntryWithId, companyId, newDocId);
+      await recordRepackMutationWithGuardian({
+        op: 'upsert',
+        empresaId: companyId,
+        row: newEntryWithId
+      });
+      RepackRepository.create(newEntryWithId, companyId, newDocId).catch(() => {});
 
-      // Persiste também no banco de dados do servidor
-      fetch('/api/repack', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ row: newEntryWithId, empresaId: companyId })
-      }).catch(err => console.warn('[Repack API Sync]', err));
-
-      // 1. Atualiza estado local imediatamente
       const updatedRows = [newEntryWithId, ...actualRepackRows.filter(r => (r.id || r._docId) !== newDocId)];
       setActualRepackRows(updatedRows);
-      localStorage.setItem(`repack_rows_${companyId}`, JSON.stringify(updatedRows));
 
-      // 2. Persiste em repack_manual_entries_
-      try {
-        const savedManual = localStorage.getItem(`repack_manual_entries_${companyId}`);
-        const manualList = savedManual ? JSON.parse(savedManual) : [];
-        const cleanList = manualList.filter((m: any) => (m.id || m._docId) !== newDocId);
-        cleanList.unshift(newEntryWithId);
-        localStorage.setItem(`repack_manual_entries_${companyId}`, JSON.stringify(cleanList));
-      } catch (_) {}
-
-      // 3. Dispara eventos para atualização instantânea
       window.dispatchEvent(new CustomEvent('repack-updated', { detail: { record: newEntryWithId, companyId } }));
       window.dispatchEvent(new CustomEvent('repack-db-updated', { detail: { record: newEntryWithId, companyId } }));
       window.dispatchEvent(new CustomEvent('empresa-data-reload'));
@@ -1437,7 +1409,7 @@ export default function RepackDashboard({ user, empresa, onBack, theme = 'light'
       setTimerSeconds(0);
       setTimerActive(false);
       setFormMotivoNaoBaterMeta('');
-    } catch(err) {
+    } catch (err) {
       console.error(err);
     }
   };
@@ -1457,16 +1429,19 @@ export default function RepackDashboard({ user, empresa, onBack, theme = 'light'
 
   const handleDeleteRow = async (id: string) => {
     if (!id) return;
-    const companyId = empresa?.id || 'demo';
+    const companyId = normalizeRrEmpresaId(empresa?.id);
     try {
-      await RepackRepository.delete(id, companyId);
-      fetch(`/api/repack/${id}`, { method: 'DELETE' }).catch(() => {});
+      await RepackRepository.delete(id, companyId).catch(() => {});
+      await recordRepackMutationWithGuardian({
+        op: 'delete',
+        empresaId: companyId,
+        itemId: id
+      });
     } catch (e) {
       console.error(e);
     } finally {
       const remaining = actualRepackRows.filter(r => r._docId !== id && (r as any).id !== id);
       setActualRepackRows(remaining);
-      localStorage.setItem(`repack_rows_${companyId}`, JSON.stringify(remaining));
 
       try {
         const savedManual = localStorage.getItem(`repack_manual_entries_${companyId}`);
@@ -1833,6 +1808,12 @@ export default function RepackDashboard({ user, empresa, onBack, theme = 'light'
               className={`px-3 py-1 rounded font-sans font-bold text-[9px] uppercase tracking-wider transition-all border-none cursor-pointer ${activeSubTab === 'boarda3' ? 'bg-[#032b5e] text-white shadow-xs' : 'text-gray-500 hover:text-[#032b5e] bg-transparent'}`}
             >
               Quadro A3
+            </button>
+            <button 
+              onClick={() => setActiveSubTab('agentes')}
+              className={`px-3 py-1 rounded font-sans font-bold text-[9px] uppercase tracking-wider transition-all border-none cursor-pointer ${activeSubTab === 'agentes' ? 'bg-[#032b5e] text-white shadow-xs' : 'text-gray-500 hover:text-[#032b5e] bg-transparent'}`}
+            >
+              5 Agentes
             </button>
           </div>
 
@@ -3488,6 +3469,11 @@ export default function RepackDashboard({ user, empresa, onBack, theme = 'light'
           subtitle="Planos de ação, contramedidas 5W2H e tratativas com cronograma de início e término."
           onBack={() => setActiveSubTab('produtividade')}
         />
+      )}
+
+      {/* ── 5 AGENTES ESTRUTURAIS E AUDITORIA DE PRODUTIVIDADE ── */}
+      {activeSubTab === 'agentes' && (
+        <PlatformAgentsPanel empresaId={canonicalCompanyId} />
       )}
 
       {/* ── MODAL: NOVO REGISTRO / CRONÔMETRO ── */}

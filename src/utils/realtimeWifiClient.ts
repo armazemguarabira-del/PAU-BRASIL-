@@ -4,11 +4,16 @@ export type WifiChannelName =
   | 'tmr_demands'
   | 'tmr_production'
   | 'tmr_active_timers'
+  | 'repack'
+  | 'repack_production'
+  | 'repack_active_timers'
+  | 'repack_validades'
   | 'fefo_demands'
   | 'shelf_items'
   | 'quebras'
   | 'efc_vehicles'
-  | 'validades';
+  | 'validades'
+  | 'validades_config';
 
 interface PendingWifiOp {
   op: 'upsert' | 'delete';
@@ -23,27 +28,43 @@ const CHANNEL_STORAGE_KEY: Record<WifiChannelName, (empresaId: string) => string
   tmr_demands: (cid) => `tmr_demands_${cid}`,
   tmr_production: (cid) => `tmr_prod_sessions_${cid}`,
   tmr_active_timers: (cid) => `tmr_active_timers_map_${cid}`,
+  repack: (cid) => `repack_manual_entries_${cid}`,
+  repack_production: (cid) => `repack_prod_sessions_${cid}`,
+  repack_active_timers: (cid) => `repack_active_timers_map_${cid}`,
+  repack_validades: (cid) => `repack_validades_${cid}`,
   fefo_demands: (cid) => `fefo_demands_${cid}`,
   shelf_items: (cid) => `armazem_shelf_items_v2_${cid}`,
   quebras: (cid) => `quebras_manual_entries_${cid}`,
   efc_vehicles: (cid) => `efc_efd_vehicles_${cid}`,
-  validades: (cid) => `hybrid_col:${cid}:validades`
+  validades: (cid) => `validades_${cid}`,
+  validades_config: (cid) => `hybrid_col:${cid}:validades_config`
 };
 
 const CHANNEL_EVENTS: Record<WifiChannelName, string[]> = {
   tmr_demands: ['tmr_demands_updated'],
   tmr_production: ['tmr-production-updated', 'tmr_demands_updated'],
   tmr_active_timers: ['tmr-production-updated', 'tmr_demands_updated'],
+  repack: ['repack-updated', 'repack-db-updated', 'repack-production-updated'],
+  repack_production: ['repack-production-updated', 'repack-updated'],
+  repack_active_timers: ['repack-production-updated', 'repack-updated'],
+  repack_validades: ['repack_validades_updated', 'repack-updated'],
   fefo_demands: ['fefo_demands_updated'],
   shelf_items: ['shelf_items_updated', 'despejo_updated', 'local_data_changed'],
   quebras: ['quebras_updated', 'app_data_updated', 'local_data_changed'],
   efc_vehicles: ['efc_vehicles_updated'],
-  validades: ['validades_updated', 'app_data_updated']
+  validades: ['validades_updated', 'app_data_updated'],
+  validades_config: ['validades_config_updated']
 };
 
 const applyingRemoteChannels = new Set<string>();
 const activeChannelConnections = new Map<string, () => void>();
 const initialBidirectionalSeedDone = new Set<string>();
+const inMemoryChannelCache = new Map<string, any[]>();
+
+export function getWifiChannelMemoryCache(channel: WifiChannelName, empresaId = 'demo'): any[] {
+  const norm = normalizeRrEmpresaId(empresaId);
+  return inMemoryChannelCache.get(`${norm}:${channel}`) || [];
+}
 
 function normalizeOpKey(operador: string): string {
   const clean = String(operador || '')
@@ -56,6 +77,10 @@ function normalizeOpKey(operador: string): string {
 
 export function getTmrActiveTimerRecordId(empresaId: string, operador: string): string {
   return `tmr_timer_${normalizeRrEmpresaId(empresaId)}_${normalizeOpKey(operador).replace(/\s+/g, '_')}`;
+}
+
+export function getRepackActiveTimerRecordId(empresaId: string, operador: string): string {
+  return `repack_timer_${normalizeRrEmpresaId(empresaId)}_${normalizeOpKey(operador).replace(/\s+/g, '_')}`;
 }
 
 function getRecordId(item: any): string {
@@ -79,13 +104,16 @@ function getStatusRank(item: any): number {
 
 function getItemTs(item: any): number {
   const raw =
+    item?.updatedAtMs ||
     item?._atualizadoEm ||
     item?.atualizadoEm ||
     item?.updatedAt ||
+    item?.recontadoEm ||
     item?.finalizadoEm ||
     item?.iniciadoEm ||
     item?._criadoEm ||
     item?.criadoEm ||
+    item?.cadastradoEm ||
     item?.endMs ||
     item?.pauseStartMs ||
     item?.sessionStartMs ||
@@ -102,9 +130,22 @@ function pickFresher(existing: any, incoming: any): any {
   const inRank = getStatusRank(incoming);
   if (inRank > exRank) return { ...existing, ...incoming };
   if (exRank > inRank) return { ...incoming, ...existing };
-  return getItemTs(incoming) >= getItemTs(existing)
-    ? { ...existing, ...incoming }
-    : { ...incoming, ...existing };
+  if (getItemTs(incoming) >= getItemTs(existing)) {
+    return {
+      ...existing,
+      ...incoming,
+      dataColeta: incoming.dataColeta || existing.dataColeta,
+      bloco: incoming.bloco !== undefined && incoming.bloco !== '' ? incoming.bloco : existing.bloco,
+      cadastradoEm: incoming.cadastradoEm || existing.cadastradoEm
+    };
+  }
+  return {
+    ...incoming,
+    ...existing,
+    dataColeta: existing.dataColeta || incoming.dataColeta,
+    bloco: existing.bloco !== undefined && existing.bloco !== '' ? existing.bloco : incoming.bloco,
+    cadastradoEm: existing.cadastradoEm || incoming.cadastradoEm
+  };
 }
 
 export function isApplyingWifiRemote(channel: WifiChannelName): boolean {
@@ -190,17 +231,20 @@ function applyIncomingActiveTimersMap(
   deletedIds: string[],
   empresaId: string,
   mode: 'snapshot' | 'upsert' | 'delete',
-  deletedId?: string
+  deletedId?: string,
+  timerChannel: 'tmr_active_timers' | 'repack_active_timers' = 'tmr_active_timers'
 ): void {
   if (typeof window === 'undefined') return;
   const norm = normalizeRrEmpresaId(empresaId);
   const storageKeys = Array.from(
-    new Set([CHANNEL_STORAGE_KEY.tmr_active_timers(empresaId), CHANNEL_STORAGE_KEY.tmr_active_timers(norm)])
+    new Set([CHANNEL_STORAGE_KEY[timerChannel](empresaId), CHANNEL_STORAGE_KEY[timerChannel](norm)])
   );
+  const getIdFn =
+    timerChannel === 'repack_active_timers' ? getRepackActiveTimerRecordId : getTmrActiveTimerRecordId;
   const delSet = new Set(deletedIds.map(String));
   if (deletedId) delSet.add(String(deletedId));
 
-  applyingRemoteChannels.add('tmr_active_timers');
+  applyingRemoteChannels.add(timerChannel);
   try {
     for (const key of storageKeys) {
       let currentMap: Record<string, any> = {};
@@ -217,7 +261,7 @@ function applyIncomingActiveTimersMap(
       const nextMap: Record<string, any> = {};
       for (const [opKey, existing] of Object.entries(currentMap)) {
         if (!existing || existing.status === 'idle') continue;
-        const recId = getRecordId(existing) || getTmrActiveTimerRecordId(norm, existing.operador || opKey);
+        const recId = getRecordId(existing) || getIdFn(norm, existing.operador || opKey);
         if (delSet.has(recId) || delSet.has(opKey)) continue;
         nextMap[opKey] = existing;
       }
@@ -244,11 +288,11 @@ function applyIncomingActiveTimersMap(
       }
     }
 
-    for (const evName of CHANNEL_EVENTS.tmr_active_timers) {
+    for (const evName of CHANNEL_EVENTS[timerChannel]) {
       window.dispatchEvent(new Event(evName));
     }
   } finally {
-    setTimeout(() => applyingRemoteChannels.delete('tmr_active_timers'), 0);
+    setTimeout(() => applyingRemoteChannels.delete(timerChannel), 0);
   }
 }
 
@@ -262,15 +306,17 @@ export function applyIncomingChannelData(
 ): void {
   if (typeof window === 'undefined') return;
 
-  if (channel === 'tmr_active_timers') {
-    applyIncomingActiveTimersMap(incomingItems, deletedIds, empresaId, mode, deletedId);
+  if (channel === 'tmr_active_timers' || channel === 'repack_active_timers') {
+    applyIncomingActiveTimersMap(incomingItems, deletedIds, empresaId, mode, deletedId, channel);
     return;
   }
 
   const norm = normalizeRrEmpresaId(empresaId);
-  const storageKeys = Array.from(
-    new Set([CHANNEL_STORAGE_KEY[channel](empresaId), CHANNEL_STORAGE_KEY[channel](norm)])
-  );
+  const keyCandidates =
+    channel === 'validades'
+      ? [CHANNEL_STORAGE_KEY.validades(norm)]
+      : [CHANNEL_STORAGE_KEY[channel](empresaId), CHANNEL_STORAGE_KEY[channel](norm)];
+  const storageKeys = Array.from(new Set(keyCandidates));
 
   if (deletedIds.length > 0) {
     recordDeletedIds(channel, deletedIds, empresaId);
@@ -281,15 +327,21 @@ export function applyIncomingChannelData(
 
   applyingRemoteChannels.add(channel);
   try {
+    let memoryUpdated: any[] | null = null;
     for (const key of storageKeys) {
       let current: any[] = [];
-      try {
-        const raw = localStorage.getItem(key);
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          if (Array.isArray(parsed)) current = parsed;
-        }
-      } catch (_) {}
+      const memPrev = inMemoryChannelCache.get(`${norm}:${channel}`);
+      if (Array.isArray(memPrev) && memPrev.length > 0) {
+        current = memPrev;
+      } else {
+        try {
+          const raw = localStorage.getItem(key);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed)) current = parsed;
+          }
+        } catch (_) {}
+      }
 
       let next: any[] = current;
       if (mode === 'delete' && deletedId) {
@@ -299,9 +351,52 @@ export function applyIncomingChannelData(
         next = mergeChannelArrays(channel, current, incomingItems, deletedIds, empresaId);
       }
 
+      memoryUpdated = next;
+      inMemoryChannelCache.set(`${norm}:${channel}`, next);
+
       if (JSON.stringify(next) !== JSON.stringify(current)) {
         try {
           localStorage.setItem(key, JSON.stringify(next));
+        } catch (_) {
+          // Evita falhas por limite de 5MB do localStorage mantendo dados no espelho em memória
+          if (channel === 'validades') {
+            try {
+              localStorage.removeItem(`armazem_validades_${norm}`);
+              localStorage.removeItem(`armazem_validades_${empresaId}`);
+              localStorage.setItem(key, JSON.stringify(next));
+            } catch (_) {}
+          }
+        }
+      }
+    }
+
+    if (channel === 'validades') {
+      // Migra e limpa cópias redundantes para proteger a cota de 5MB do localStorage
+      const redundantKeys = Array.from(
+        new Set([
+          `hybrid_col:${empresaId}:validades`,
+          `hybrid_col:${norm}:validades`,
+          `armazem_validades_${empresaId}`,
+          `armazem_validades_${norm}`,
+          ...(empresaId !== norm ? [`validades_${empresaId}`] : [])
+        ])
+      );
+      for (const lk of redundantKeys) {
+        try {
+          const rawLegacy = localStorage.getItem(lk);
+          if (rawLegacy) {
+            const parsedLegacy = JSON.parse(rawLegacy);
+            if (Array.isArray(parsedLegacy) && parsedLegacy.length > 0) {
+              const primaryKey = CHANNEL_STORAGE_KEY.validades(norm);
+              const curArr = memoryUpdated || inMemoryChannelCache.get(`${norm}:validades`) || [];
+              const mergedLegacy = mergeChannelArrays('validades', curArr, parsedLegacy, deletedIds, empresaId);
+              inMemoryChannelCache.set(`${norm}:validades`, mergedLegacy);
+              try {
+                localStorage.setItem(primaryKey, JSON.stringify(mergedLegacy));
+              } catch (_) {}
+            }
+            localStorage.removeItem(lk);
+          }
         } catch (_) {}
       }
     }
@@ -478,9 +573,16 @@ export async function syncWifiChannelBidirectional(
   const readLocal = (): any[] => {
     if (Array.isArray(localItemsOverride)) return localItemsOverride;
     if (typeof window === 'undefined') return [];
-    const keys = Array.from(
-      new Set([CHANNEL_STORAGE_KEY[channel](empresaId), CHANNEL_STORAGE_KEY[channel](norm)])
-    );
+    const keyCandidates = [CHANNEL_STORAGE_KEY[channel](empresaId), CHANNEL_STORAGE_KEY[channel](norm)];
+    if (channel === 'validades') {
+      keyCandidates.push(
+        `armazem_validades_${empresaId}`,
+        `armazem_validades_${norm}`,
+        `hybrid_col:${empresaId}:validades`,
+        `hybrid_col:${norm}:validades`
+      );
+    }
+    const keys = Array.from(new Set(keyCandidates));
     const all: any[] = [];
     for (const k of keys) {
       try {
@@ -572,35 +674,48 @@ export async function seedInitialLocalChannelsToServer(empresaId = 'demo'): Prom
     await Promise.allSettled([
       syncWifiChannelBidirectional('tmr_demands', empresaId),
       syncWifiChannelBidirectional('tmr_production', empresaId),
+      syncWifiChannelBidirectional('repack', empresaId),
+      syncWifiChannelBidirectional('repack_production', empresaId),
+      syncWifiChannelBidirectional('repack_validades', empresaId),
       syncWifiChannelBidirectional('efc_vehicles', empresaId)
     ]);
 
-    // Also push any locally active TMR timers to server so Conferente/Dashboard see them immediately
-    const timerKeys = Array.from(
-      new Set([CHANNEL_STORAGE_KEY.tmr_active_timers(empresaId), CHANNEL_STORAGE_KEY.tmr_active_timers(norm)])
-    );
-    const activeToPush: any[] = [];
-    for (const k of timerKeys) {
-      try {
-        const raw = localStorage.getItem(k);
-        if (!raw) continue;
-        const parsed = JSON.parse(raw);
-        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-          Object.values(parsed).forEach((st: any) => {
-            if (st && st.status && st.status !== 'idle' && st.operador) {
-              activeToPush.push({
-                ...st,
-                id: st.id || getTmrActiveTimerRecordId(norm, st.operador),
-                _atualizadoEm: st._atualizadoEm || new Date().toISOString()
-              });
-            }
-          });
-        }
-      } catch (_) {}
-    }
-    if (activeToPush.length > 0) {
-      await pushWifiChannelUpsert('tmr_active_timers', activeToPush, norm);
-    }
+    // Push active TMR & Repack timers to server so Conferente/Dashboards see them immediately
+    const pushTimerChannel = async (
+      timerChannel: 'tmr_active_timers' | 'repack_active_timers',
+      getIdFn: (e: string, op: string) => string
+    ) => {
+      const timerKeys = Array.from(
+        new Set([CHANNEL_STORAGE_KEY[timerChannel](empresaId), CHANNEL_STORAGE_KEY[timerChannel](norm)])
+      );
+      const activeToPush: any[] = [];
+      for (const k of timerKeys) {
+        try {
+          const raw = localStorage.getItem(k);
+          if (!raw) continue;
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            Object.values(parsed).forEach((st: any) => {
+              if (st && st.status && st.status !== 'idle' && st.operador) {
+                activeToPush.push({
+                  ...st,
+                  id: st.id || getIdFn(norm, st.operador),
+                  _atualizadoEm: st._atualizadoEm || new Date().toISOString()
+                });
+              }
+            });
+          }
+        } catch (_) {}
+      }
+      if (activeToPush.length > 0) {
+        await pushWifiChannelUpsert(timerChannel, activeToPush, norm);
+      }
+    };
+
+    await Promise.allSettled([
+      pushTimerChannel('tmr_active_timers', getTmrActiveTimerRecordId),
+      pushTimerChannel('repack_active_timers', getRepackActiveTimerRecordId)
+    ]);
   } catch (_) {}
 }
 

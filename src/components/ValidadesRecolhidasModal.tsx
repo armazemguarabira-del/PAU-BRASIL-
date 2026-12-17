@@ -13,7 +13,8 @@ import {
   CheckCircle2,
   Layers,
   ArrowRight,
-  Filter
+  Filter,
+  Edit3
 } from 'lucide-react';
 import { calculateStockAgeIndex } from '../utils/calculateStockAgeIndex';
 import { isValidadeDeleted, getValidadeQty, formatDateToBR } from '../utils/fefoDefaultData';
@@ -24,6 +25,7 @@ export interface ValidadesRecolhidasModalProps {
   validades: ValidadeRow[];
   selectedKeys: Set<string>;
   onToggleKey: (key: string) => void;
+  onBatchToggleKeys?: (keys: string[], select: boolean) => void;
   onSelectAll: () => void;
   onDeselectAll: () => void;
   onSelectDate: (dateKey: string, select: boolean) => void;
@@ -32,6 +34,7 @@ export interface ValidadesRecolhidasModalProps {
   onSelectOnlyThisDate: (dateKey: string) => void;
   onSelectOnlyThisKey: (key: string) => void;
   onOpenImport030519?: () => void;
+  onRenameColetaDate?: (oldDateDisplay: string, newDateBR: string) => Promise<void> | void;
   empresaProdutos?: any[];
 }
 
@@ -114,18 +117,18 @@ export function getValidadeDateInfo(item: any): {
     }
   }
 
-  // Sanitização rigorosa de analista: todas as coletas de armazém pertencem a 2026.
-  // Previne erro de usuário ou digitação (ex: 2027 que é a validade do produto, não a coleta).
-  if (year !== 2026) {
+  // Sanitização de analista: garante ano operacional válido (2024 a 2027), prevenindo anos de vencimento distante.
+  if (year < 2024 || year > 2027) {
     year = 2026;
   }
 
   mNum = Math.max(1, Math.min(12, mNum));
   dNum = Math.max(1, Math.min(31, dNum));
 
-  const iso = `2026-${String(mNum).padStart(2, '0')}-${String(dNum).padStart(2, '0')}`;
-  const displayDate = `${String(dNum).padStart(2, '0')}/${String(mNum).padStart(2, '0')}/2026`;
-  const monthKey = `2026-${String(mNum).padStart(2, '0')}`;
+  const safeYear = year >= 2024 && year <= 2027 ? year : 2026;
+  const iso = `${safeYear}-${String(mNum).padStart(2, '0')}-${String(dNum).padStart(2, '0')}`;
+  const displayDate = `${String(dNum).padStart(2, '0')}/${String(mNum).padStart(2, '0')}/${safeYear}`;
+  const monthKey = `${safeYear}-${String(mNum).padStart(2, '0')}`;
 
   const monthNames = [
     'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
@@ -139,13 +142,13 @@ export function getValidadeDateInfo(item: any): {
   const mIdx = mNum - 1;
   const monthName = monthNames[mIdx];
   const monthShort = monthShorts[mIdx];
-  const monthLabel = `${monthName} 2026`;
+  const monthLabel = `${monthName} ${safeYear}`;
 
-  const dt = new Date(2026, mIdx, dNum);
+  const dt = new Date(safeYear, mIdx, dNum);
   const daysOfWeek = ['Domingo', 'Segunda-feira', 'Terça-feira', 'Quarta-feira', 'Quinta-feira', 'Sexta-feira', 'Sábado'];
   const dayOfWeek = daysOfWeek[dt.getDay()] || '';
 
-  return { isoDate: iso, displayDate, dayOfWeek, monthKey, monthName, monthShort, year: 2026, monthLabel };
+  return { isoDate: iso, displayDate, dayOfWeek, monthKey, monthName, monthShort, year: safeYear, monthLabel };
 }
 
 export interface ModalLotItem {
@@ -165,6 +168,7 @@ export const ValidadesRecolhidasModal: React.FC<ValidadesRecolhidasModalProps> =
   validades,
   selectedKeys,
   onToggleKey,
+  onBatchToggleKeys,
   onSelectAll,
   onDeselectAll,
   onSelectDate,
@@ -173,19 +177,23 @@ export const ValidadesRecolhidasModal: React.FC<ValidadesRecolhidasModalProps> =
   onSelectOnlyThisDate,
   onSelectOnlyThisKey,
   onOpenImport030519,
+  onRenameColetaDate,
   empresaProdutos = []
 }) => {
   const [searchFilter, setSearchFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState<'todos' | 'critico' | 'atencao' | 'ok'>('todos');
   
-  // Guia do Mês ativo (ex: '2026-08' ou '2026-09')
-  const [activeMonthKey, setActiveMonthKey] = useState<string>('2026-08');
+  // Guia do Mês ativo (ex: '2026-08' ou '2026-12')
+  const [activeMonthKey, setActiveMonthKey] = useState<string>('2026-12');
 
   // Checkboxes de datas de coleta selecionadas
   const [selectedDatesToLoad, setSelectedDatesToLoad] = useState<Set<string>>(new Set());
 
   // Datas de coleta efetivamente carregadas e unificadas na tabela
   const [loadedDatesInTable, setLoadedDatesInTable] = useState<Set<string>>(new Set());
+
+  // Edição rápida de data da coleta dentro do modal
+  const [editingColetaDate, setEditingColetaDate] = useState<{ oldDisplay: string; newDisplay: string } | null>(null);
 
   // Feedback toast
   const [loadToast, setLoadToast] = useState<{ message: string; type: 'success' | 'info' | 'warning' } | null>(null);
@@ -330,21 +338,20 @@ export const ValidadesRecolhidasModal: React.FC<ValidadesRecolhidasModalProps> =
     };
   }, [validades, selectedKeys, empresaProdutos]);
 
-  // Inicialização inteligente do Mês ativo
+  // Inicialização inteligente do Mês ativo (prioriza o mês com a coleta mais recente caso o atual não tenha dados)
   useEffect(() => {
     if (monthsSummary.length > 0) {
-      // Prioriza o mês que possui mais coletas ativas (ex: Agosto ou Setembro)
       const currentActive = monthsSummary.find(m => m.monthKey === activeMonthKey);
       if (!currentActive || !currentActive.hasColetas) {
-        const firstWithData = monthsSummary.find(m => m.hasColetas);
-        if (firstWithData) {
-          setActiveMonthKey(firstWithData.monthKey);
+        const latestWithData = [...monthsSummary].reverse().find(m => m.hasColetas);
+        if (latestWithData) {
+          setActiveMonthKey(latestWithData.monthKey);
         }
       }
     }
   }, [monthsSummary, activeMonthKey]);
 
-  // Sincroniza datas selecionadas e carregadas sempre que o modal abre ou quando estava vazio
+  // Sincroniza datas selecionadas e carregadas APENAS ao abrir o modal (não sobrescreve durante edição do usuário)
   useEffect(() => {
     if (!isOpen) {
       wasOpenRef.current = false;
@@ -352,12 +359,12 @@ export const ValidadesRecolhidasModal: React.FC<ValidadesRecolhidasModalProps> =
     }
 
     const justOpened = !wasOpenRef.current;
-    wasOpenRef.current = true;
     if (justOpened) {
+      wasOpenRef.current = true;
       hasIndividualTogglesRef.current = false;
     }
 
-    if (sortedDateKeys.length > 0 && (justOpened || loadedDatesInTable.size === 0)) {
+    if (justOpened && sortedDateKeys.length > 0) {
       const activeDates = new Set<string>();
       sortedDateKeys.forEach(d => {
         const group = dateGroups[d];
@@ -365,18 +372,17 @@ export const ValidadesRecolhidasModal: React.FC<ValidadesRecolhidasModalProps> =
           activeDates.add(d);
         }
       });
-      if (activeDates.size === 0) {
-        const firstMonth = monthsSummary.find(m => m.hasColetas);
-        if (firstMonth && firstMonth.dates.length > 0) {
-          firstMonth.dates.forEach(d => activeDates.add(d));
-        } else if (sortedDateKeys[0]) {
-          activeDates.add(sortedDateKeys[0]);
-        }
+      if (activeDates.size === 0 && sortedDateKeys[0]) {
+        activeDates.add(sortedDateKeys[0]);
       }
       setSelectedDatesToLoad(new Set(activeDates));
       setLoadedDatesInTable(new Set(activeDates));
+      const firstActiveIso = Array.from(activeDates).sort((a, b) => b.localeCompare(a))[0];
+      if (firstActiveIso && dateGroups[firstActiveIso]?.dateInfo?.monthKey) {
+        setActiveMonthKey(dateGroups[firstActiveIso].dateInfo.monthKey);
+      }
     }
-  }, [isOpen, sortedDateKeys, dateGroups, monthsSummary, loadedDatesInTable.size]);
+  }, [isOpen, sortedDateKeys, dateGroups]);
 
   // Dados do mês selecionado na guia
   const currentActiveMonth = useMemo(() => {
@@ -532,11 +538,15 @@ export const ValidadesRecolhidasModal: React.FC<ValidadesRecolhidasModalProps> =
 
   const handleToggleAllInTable = (select: boolean) => {
     hasIndividualTogglesRef.current = true;
-    unifiedTableItems.forEach(it => {
-      if (it.isSelected !== select) {
-        onToggleKey(it.key);
-      }
-    });
+    const keysToChange = unifiedTableItems
+      .filter(it => it.isSelected !== select)
+      .map(it => it.key);
+    if (keysToChange.length === 0) return;
+    if (onBatchToggleKeys) {
+      onBatchToggleKeys(keysToChange, select);
+    } else {
+      keysToChange.forEach(k => onToggleKey(k));
+    }
   };
 
   // Lista formatada das datas carregadas
@@ -701,6 +711,35 @@ export const ValidadesRecolhidasModal: React.FC<ValidadesRecolhidasModalProps> =
                             Carregada
                           </span>
                         )}
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            handleCarregarApenasEstaData(dateKey);
+                          }}
+                          className="ml-0.5 px-1.5 py-0.5 rounded-md bg-sky-100 hover:bg-sky-200 text-sky-900 font-sans font-black text-[9.5px] uppercase cursor-pointer border border-sky-300"
+                          title={`Visualizar apenas a coleta de ${group.dateInfo.displayDate}`}
+                        >
+                          Só Esta
+                        </button>
+                        {onRenameColetaDate && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              setEditingColetaDate({
+                                oldDisplay: group.dateInfo.displayDate,
+                                newDisplay: group.dateInfo.displayDate
+                              });
+                            }}
+                            className="ml-0.5 p-1 rounded-md bg-purple-100 hover:bg-purple-200 text-purple-800 cursor-pointer"
+                            title={`Alterar a data da coleta ${group.dateInfo.displayDate}`}
+                          >
+                            <Edit3 className="w-3 h-3" />
+                          </button>
+                        )}
                       </label>
                     );
                   })}
@@ -748,6 +787,110 @@ export const ValidadesRecolhidasModal: React.FC<ValidadesRecolhidasModalProps> =
               </button>
             </div>
           </div>
+
+          {/* Resumo transparente de todas as datas marcadas (evita manter datas de outros meses sem perceber) */}
+          {selectedDatesToLoad.size > 0 && (
+            <div className="flex items-center gap-1.5 flex-wrap text-[11px] bg-white/80 px-2.5 py-1.5 rounded-xl border border-sky-200">
+              <span className="font-black text-[#032b5e] uppercase text-[10px]">
+                Marcadas ({selectedDatesToLoad.size}):
+              </span>
+              {Array.from(selectedDatesToLoad)
+                .sort((a, b) => b.localeCompare(a))
+                .map(dKey => (
+                  <span
+                    key={dKey}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#032b5e] text-white font-mono font-bold text-[10px]"
+                  >
+                    <span>{dateGroups[dKey]?.dateInfo.displayDate || dKey}</span>
+                    <button
+                      type="button"
+                      onClick={() => handleToggleDateCheckbox(dKey)}
+                      className="hover:text-amber-300 cursor-pointer ml-0.5"
+                      title="Desmarcar esta data"
+                    >
+                      ✕
+                    </button>
+                  </span>
+                ))}
+              {selectedDatesToLoad.size > 1 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    hasIndividualTogglesRef.current = false;
+                    setSelectedDatesToLoad(new Set());
+                  }}
+                  className="px-2 py-0.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-[10px] border border-slate-300 cursor-pointer"
+                >
+                  Limpar Datas
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Barra inline de alteração de data de coleta */}
+          {editingColetaDate && onRenameColetaDate && (
+            <div className="bg-purple-50 border border-purple-300 rounded-xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="font-black text-purple-900">
+                  Alterar coleta <span className="font-mono">{editingColetaDate.oldDisplay}</span> para:
+                </span>
+                <input
+                  type="text"
+                  placeholder="DD/MM/AAAA"
+                  value={editingColetaDate.newDisplay}
+                  onChange={(e) => {
+                    const digits = e.target.value.replace(/\D/g, '').slice(0, 8);
+                    let formatted = digits;
+                    if (digits.length > 2) formatted = `${digits.slice(0, 2)}/${digits.slice(2)}`;
+                    if (digits.length > 4) formatted = `${digits.slice(0, 2)}/${digits.slice(2, 4)}/${digits.slice(4, 8)}`;
+                    setEditingColetaDate({ ...editingColetaDate, newDisplay: formatted });
+                  }}
+                  className="w-28 px-2.5 py-1 bg-white border border-purple-400 rounded-lg font-mono font-bold text-purple-950"
+                />
+                <input
+                  type="date"
+                  value={(() => {
+                    const p = editingColetaDate.newDisplay.split('/');
+                    if (p.length === 3 && p[2].length === 4) return `${p[2]}-${p[1].padStart(2, '0')}-${p[0].padStart(2, '0')}`;
+                    return '';
+                  })()}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    if (v && v.includes('-')) {
+                      const [y, m, d] = v.split('-');
+                      setEditingColetaDate({ ...editingColetaDate, newDisplay: `${d}/${m}/${y}` });
+                    }
+                  }}
+                  className="px-2 py-1 bg-white border border-purple-300 rounded-lg text-slate-800 font-bold"
+                />
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    if (!/^\d{2}\/\d{2}\/\d{4}$/.test(editingColetaDate.newDisplay)) return;
+                    const [d, m, y] = editingColetaDate.newDisplay.split('/');
+                    const newIso = `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
+                    await onRenameColetaDate(editingColetaDate.oldDisplay, editingColetaDate.newDisplay);
+                    setSelectedDatesToLoad(new Set([newIso]));
+                    setLoadedDatesInTable(new Set([newIso]));
+                    setActiveMonthKey(`${y}-${m.padStart(2, '0')}`);
+                    setEditingColetaDate(null);
+                  }}
+                  className="px-3 py-1.5 bg-purple-700 hover:bg-purple-800 text-white rounded-lg font-black uppercase text-[10px] cursor-pointer"
+                >
+                  Salvar Data
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditingColetaDate(null)}
+                  className="px-2.5 py-1.5 bg-white hover:bg-slate-100 text-slate-600 border border-slate-300 rounded-lg font-bold text-[10px] cursor-pointer"
+                >
+                  Cancelar
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Toast / Alerta de carregamento */}
           {loadToast && (
@@ -995,7 +1138,11 @@ export const ValidadesRecolhidasModal: React.FC<ValidadesRecolhidasModalProps> =
                             <td className="p-2 text-center" onClick={e => e.stopPropagation()}>
                               <button
                                 type="button"
-                                onClick={() => onSelectOnlyThisKey(key)}
+                                onClick={() => {
+                                  hasIndividualTogglesRef.current = true;
+                                  onSelectOnlyThisKey(key);
+                                  onClose();
+                                }}
                                 className="px-2 py-0.5 text-[9px] font-black uppercase tracking-wider rounded bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 transition-colors cursor-pointer whitespace-nowrap"
                                 title="Exibir somente este lote no Dashboard"
                               >

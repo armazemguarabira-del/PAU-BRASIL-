@@ -33,7 +33,10 @@ import {
   importWifiSnapshot,
   addWifiSseClient,
   getLocalWifiNetworkInfo,
-  getUnifiedTmrSnapshot
+  getUnifiedTmrSnapshot,
+  getUnifiedRepackSnapshot,
+  getSharedValidadesSelectionFromStore,
+  saveSharedValidadesSelectionToStore
 } from './src/server/realtimeWifiStore';
 
 dotenv.config();
@@ -783,26 +786,137 @@ app.post('/api/sync/banco-dados/hoje/:entity', async (req, res) => {
   }
 });
 
-// 15.1. ROTA COMPARTILHADA DE VALIDADES (100% FIRESTORE DIRECT)
+// 15.1. ROTA COMPARTILHADA DE VALIDADES (WI-FI / SERVIDOR LOCAL, SEM DEPENDER DE COTA FIRESTORE)
 app.get('/api/validades', async (req, res) => {
-  res.json({ success: true, validades: [] });
+  try {
+    const empresaId = typeof req.query.empresaId === 'string' ? req.query.empresaId : 'demo';
+    const data = await getWifiChannelItems('validades', empresaId);
+    res.json({ success: true, validades: data.items, deletedIds: data.deletedIds, timestamp: new Date().toISOString() });
+  } catch (err: any) {
+    console.error('[Validades API] Erro ao listar validades:', err);
+    res.json({ success: true, validades: [] });
+  }
 });
 
 app.post('/api/validades', async (req, res) => {
-  res.json({ success: true, timestamp: new Date().toISOString() });
+  try {
+    const empresaId = typeof req.body?.empresaId === 'string' ? req.body.empresaId : 'demo';
+    const items = Array.isArray(req.body?.validades)
+      ? req.body.validades
+      : (Array.isArray(req.body?.items) ? req.body.items : []);
+    if (items.length > 0) {
+      await upsertWifiChannelItems('validades', items, empresaId);
+    }
+    res.json({ success: true, count: items.length, timestamp: new Date().toISOString() });
+  } catch (err: any) {
+    console.error('[Validades API] Erro ao salvar validades:', err);
+    res.status(500).json({ success: false, error: err.message });
+  }
 });
 
-// 15.2. ROTA COMPARTILHADA DE REPACK (100% FIRESTORE DIRECT)
+app.get('/api/validades/selection', async (req, res) => {
+  try {
+    const empresaId = typeof req.query.empresaId === 'string' ? req.query.empresaId : 'demo';
+    const selection = await getSharedValidadesSelectionFromStore(empresaId);
+    res.json({ success: true, selection, timestamp: new Date().toISOString() });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/validades/selection', async (req, res) => {
+  try {
+    const { empresaId, selectedKeys, updatedBy, updatedAtMs, updatedAt, explicitEmpty } = req.body || {};
+    const selection = await saveSharedValidadesSelectionToStore(empresaId, {
+      selectedKeys: Array.isArray(selectedKeys) ? selectedKeys : [],
+      updatedBy,
+      updatedAtMs,
+      updatedAt,
+      explicitEmpty
+    });
+    res.json({ success: true, selection, timestamp: new Date().toISOString() });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 15.2. ROTA COMPARTILHADA DE REPACK (CANAL SSE + DISCO PERSISTENTE + MULTI-DISPOSITIVO)
 app.get('/api/repack', async (req, res) => {
-  res.json({ success: true, repack: [] });
+  try {
+    const empresaId = typeof req.query.empresaId === 'string' ? req.query.empresaId : 'demo';
+    const data = await getWifiChannelItems('repack', empresaId);
+    res.json({ success: true, repack: data.items, deletedIds: data.deletedIds, timestamp: new Date().toISOString() });
+  } catch (err: any) {
+    console.error('[Repack API] Erro ao listar registros repack:', err);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.get('/api/repack/unified', async (req, res) => {
+  try {
+    const empresaId = typeof req.query.empresaId === 'string' ? req.query.empresaId : 'demo';
+    const snap = await getUnifiedRepackSnapshot(empresaId);
+    res.json({ success: true, ...snap });
+  } catch (err: any) {
+    console.error('[Repack API] Erro ao obter snapshot unificado:', err);
+    res.status(500).json({ success: false, error: err.message });
+  }
 });
 
 app.post('/api/repack', async (req, res) => {
-  res.json({ success: true, timestamp: new Date().toISOString() });
+  try {
+    const { row, rows, repack, empresaId } = req.body || {};
+    const list = Array.isArray(rows)
+      ? rows
+      : Array.isArray(repack)
+      ? repack
+      : row
+      ? [row]
+      : [];
+    if (list.length === 0) {
+      return res.status(400).json({ success: false, error: 'Nenhum registro repack informado.' });
+    }
+    const result = await upsertWifiChannelItems('repack', list, empresaId);
+    res.json({ success: true, repack: result.items, deletedIds: result.deletedIds, timestamp: new Date().toISOString() });
+  } catch (err: any) {
+    console.error('[Repack API] Erro ao gravar registro repack:', err);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.patch('/api/repack/:id', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { updates, partial, row, empresaId, ...rest } = req.body || {};
+    const patchPayload = {
+      ...(row || updates || partial || rest),
+      id,
+      _docId: id,
+      _atualizadoEm: new Date().toISOString()
+    };
+    const result = await upsertWifiChannelItems('repack', [patchPayload], empresaId);
+    res.json({ success: true, repack: result.items, deletedIds: result.deletedIds, timestamp: new Date().toISOString() });
+  } catch (err: any) {
+    console.error('[Repack API] Erro ao atualizar registro repack:', err);
+    res.status(500).json({ success: false, error: err.message });
+  }
 });
 
 app.delete('/api/repack/:id', async (req, res) => {
-  res.json({ success: true });
+  try {
+    const { id } = req.params;
+    const empresaId =
+      typeof req.query.empresaId === 'string'
+        ? req.query.empresaId
+        : typeof req.body?.empresaId === 'string'
+        ? req.body.empresaId
+        : 'demo';
+    const result = await deleteWifiChannelItem('repack', id, empresaId);
+    res.json({ success: true, repack: result.items, deletedIds: result.deletedIds, timestamp: new Date().toISOString() });
+  } catch (err: any) {
+    console.error('[Repack API] Erro ao excluir registro repack:', err);
+    res.status(500).json({ success: false, error: err.message });
+  }
 });
 
 // 15.3. CANAL COMPARTILHADO DE RESSUPRIMENTO R&R (HTTP + SSE REALTIME, IMUNE À COTA DIÁRIA DO FIRESTORE)

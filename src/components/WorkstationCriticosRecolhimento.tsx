@@ -149,9 +149,18 @@ export const WorkstationCriticosRecolhimento: React.FC<WorkstationCriticosProps>
   const [publicValidadesFallback, setPublicValidadesFallback] = useState<ValidadeRow[]>([]);
   const [syncTrigger, setSyncTrigger] = useState(0);
 
-  // Carrega fallback estático oficial (/banco-dados/hoje/validade.json) apenas se não houver registros em props/Firestore/localStorage
+  // Carrega registros recuperados do servidor (/api/validades) e fallback oficial (/banco-dados/hoje/validade.json)
   React.useEffect(() => {
     let active = true;
+    const cid = empresa?.id || 'demo';
+    fetch(`/api/validades?empresaId=${encodeURIComponent(cid)}`)
+      .then(r => r.json())
+      .then(data => {
+        if (!active || !data?.success || !Array.isArray(data.validades) || data.validades.length === 0) return;
+        setPublicValidadesFallback(prev => (prev.length >= data.validades.length ? prev : data.validades));
+      })
+      .catch(() => {});
+
     PublicBancoDadosReader.getValidadeHoje(false)
       .then(res => {
         if (!active || !res || !Array.isArray(res.itens) || res.itens.length === 0) return;
@@ -170,17 +179,17 @@ export const WorkstationCriticosRecolhimento: React.FC<WorkstationCriticosProps>
             palhete: 0,
             lastro: 0,
             localizacao: (it.localizacao as any) || 'central',
-            bloco: '',
-            dataColeta: refDateBR || '22/09/2026',
+            bloco: (it as any).bloco || '',
+            dataColeta: (it as any).dataColeta || refDateBR || '22/09/2026',
             dataReferencia: res.dataReferencia
           } as any));
-        setPublicValidadesFallback(mapped);
+        setPublicValidadesFallback(prev => (prev.length > mapped.length ? prev : mapped));
       })
       .catch(() => {});
     return () => {
       active = false;
     };
-  }, []);
+  }, [empresa?.id]);
 
   const companyIdForPool = empresa?.id || 'demo';
 

@@ -182,7 +182,7 @@ async function updateEntityIndex(
  */
 async function updateMasterIndex(): Promise<void> {
   const masterIndexPath = path.join(INDICES_DIR, 'index.json');
-  const entities = ['estoque', 'picking', 'pedidos', 'validade', 'temperatura', 'desvios', 'dashboard', 'quebras'];
+  const entities = ['estoque', 'picking', 'pedidos', 'validade', 'temperatura', 'desvios', 'dashboard', 'quebras', 'repack'];
   
   const masterIndex = {
     versao: '1.0.0',
@@ -318,7 +318,7 @@ export async function executarFechamentoDiario(
   proximaDataParam?: string
 ): Promise<FechamentoDiarioResult> {
   await ensureBancoDadosDirs();
-  const entities = ['estoque', 'picking', 'pedidos', 'validade', 'temperatura', 'desvios', 'dashboard', 'quebras'];
+  const entities = ['estoque', 'picking', 'pedidos', 'validade', 'temperatura', 'desvios', 'dashboard', 'quebras', 'repack'];
   
   // 1. Determina as datas de fechamento e o novo dia operacional
   let dataFechamento = dataFechamentoParam;

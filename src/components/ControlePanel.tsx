@@ -677,7 +677,8 @@ export default function ControlePanel({ user, empresa, initialSection }: Control
       setStatusMeta('—');
       return;
     }
-    const tot = toSec(fim) - toSec(inicio);
+    let tot = toSec(fim) - toSec(inicio);
+    if (tot < 0) tot += 86400;
     setDuracao(toHMS(tot));
 
     const metaSec = toSec(activeMeta) * quantidade;
@@ -696,8 +697,11 @@ export default function ControlePanel({ user, empresa, initialSection }: Control
     const today = new Date();
     const dataStr = today.toLocaleDateString('pt-BR');
     const dataISO = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+    const newDocId = `repack_ctrl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
 
-    const newRow: Omit<RepackRow, '_docId'> & { empresaId: string } = {
+    const newRow: RepackRow & { empresaId: string } = {
+      id: newDocId,
+      _docId: newDocId,
       empresaId,
       data: dataStr,
       dataISO,
@@ -709,10 +713,20 @@ export default function ControlePanel({ user, empresa, initialSection }: Control
       meta: activeMeta,
       resultado: statusMeta,
       operador: user.nome,
+      _criadoEm: today.toISOString()
     };
 
     try {
-      await RepackRepository.create(newRow, empresaId);
+      const { recordRepackMutationWithGuardian } = await import('../services/platformAgents');
+      await recordRepackMutationWithGuardian({
+        op: 'upsert',
+        empresaId,
+        row: newRow
+      });
+      RepackRepository.create(newRow, empresaId, newDocId).catch(() => {});
+      window.dispatchEvent(new CustomEvent('repack-updated', { detail: { record: newRow, companyId: empresaId } }));
+      window.dispatchEvent(new CustomEvent('repack-db-updated', { detail: { record: newRow, companyId: empresaId } }));
+      window.dispatchEvent(new CustomEvent('empresa-data-reload'));
 
       setQuantidade(1);
       setInicio('');
@@ -721,7 +735,7 @@ export default function ControlePanel({ user, empresa, initialSection }: Control
       setStatusMeta('—');
       setCurrentSection('dash');
     } catch (e) {
-      alert('Erro ao registrar repack: ' + e);
+      console.error('Erro ao registrar repack:', e);
     } finally {
       setRegisteringTimer(false);
     }

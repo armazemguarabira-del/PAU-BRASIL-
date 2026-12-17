@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-12T05:29:44.944Z",
+  "updatedAt": "2026-12-15T11:21:56.120Z",
   "empresas": {
     "demo": {
       "demands": [],
@@ -88,6 +88,138 @@
           "_atualizadoEm": "2026-12-12T05:25:30.410Z"
         },
         {
+          "_docId": "tmr_prod_1796210329884_n4zvt",
+          "id": "tmr_prod_1796210329884_n4zvt",
+          "status": "finalizada",
+          "duracaoMin": 1,
+          "pausedTotalMs": 12149,
+          "criadoEm": "2026-12-02T11:18:49.884Z",
+          "endMs": 1796210329884,
+          "dataBR": "02/12/2026",
+          "carreta": "RLT5J54",
+          "atualizadoEm": {
+            "type": "firestore/timestamp/1.0",
+            "seconds": 1796210330,
+            "nanoseconds": 285000000
+          },
+          "dataISO": "2026-12-02",
+          "operador": "MARIVALDO ARTUR ALVES",
+          "netSeconds": 26,
+          "tipoProcesso": "Descarregamento",
+          "startTimeStr": "08:18:10",
+          "endTimeStr": "08:18:49",
+          "startMs": 1796210290914,
+          "pauses": [
+            {
+              "startTimeStr": "08:18:27",
+              "startMs": 1796210307707,
+              "endMs": 1796210319856,
+              "endTimeStr": "08:18:39"
+            }
+          ],
+          "empresaId": "demo",
+          "_atualizadoEm": "2026-12-12T05:08:25.178Z"
+        },
+        {
+          "_docId": "tmr_prod_1796180390528_07zjl",
+          "id": "tmr_prod_1796180390528_07zjl",
+          "dataBR": "01/12/2026",
+          "operador": "PAULO PEREIRA DA SILVA",
+          "carreta": "RLT5J44",
+          "startTimeStr": "23:33:10",
+          "pausedTotalMs": 132306,
+          "endMs": 1796180390528,
+          "duracaoMin": 24,
+          "status": "finalizada",
+          "tipoProcesso": "Descarregamento",
+          "empresaId": "demo",
+          "pauses": [
+            {
+              "endMs": 1796180164007,
+              "startTimeStr": "23:53:51",
+              "startMs": 1796180031701,
+              "endTimeStr": "23:56:04"
+            }
+          ],
+          "atualizadoEm": {
+            "type": "firestore/timestamp/1.0",
+            "seconds": 1796180391,
+            "nanoseconds": 218000000
+          },
+          "startMs": 1796178790722,
+          "netSeconds": 1467,
+          "endTimeStr": "23:59:50",
+          "criadoEm": "2026-12-02T02:59:50.528Z",
+          "dataISO": "2026-12-01",
+          "_atualizadoEm": "2026-12-12T05:08:25.178Z"
+        },
+        {
+          "_docId": "tmr_prod_1796168120597_birxm",
+          "id": "tmr_prod_1796168120597_birxm",
+          "startMs": 1796168077138,
+          "tipoProcesso": "Descarregamento",
+          "endTimeStr": "20:35:20",
+          "status": "finalizada",
+          "operador": "PAULO PEREIRA DA SILVA",
+          "startTimeStr": "20:34:37",
+          "dataISO": "2026-12-01",
+          "netSeconds": 32,
+          "dataBR": "01/12/2026",
+          "endMs": 1796168120597,
+          "empresaId": "demo",
+          "carreta": "RLU3F59",
+          "duracaoMin": 1,
+          "criadoEm": "2026-12-01T23:35:20.597Z",
+          "pausedTotalMs": 10584,
+          "pauses": [
+            {
+              "startMs": 1796168099047,
+              "startTimeStr": "20:34:59",
+              "endTimeStr": "20:35:09",
+              "endMs": 1796168109631
+            }
+          ],
+          "atualizadoEm": {
+            "type": "firestore/timestamp/1.0",
+            "seconds": 1796168121,
+            "nanoseconds": 198000000
+          },
+          "_atualizadoEm": "2026-12-12T05:08:25.178Z"
+        },
+        {
+          "_docId": "tmr_prod_1796156137567_i7fe0",
+          "id": "tmr_prod_1796156137567_i7fe0",
+          "pausedTotalMs": 6204,
+          "startTimeStr": "17:15:14",
+          "criadoEm": "2026-12-01T20:15:37.567Z",
+          "carreta": "RLU3F59",
+          "tipoProcesso": "Carregamento",
+          "pauses": [
+            {
+              "startMs": 1796156124708,
+              "endTimeStr": "17:15:30",
+              "endMs": 1796156130912,
+              "startTimeStr": "17:15:24"
+            }
+          ],
+          "duracaoMin": 1,
+          "startMs": 1796156114657,
+          "endMs": 1796156137567,
+          "empresaId": "demo",
+          "status": "finalizada",
+          "netSeconds": 16,
+          "atualizadoEm": {
+            "type": "firestore/timestamp/1.0",
+            "seconds": 1796156137,
+            "nanoseconds": 975000000
+          },
+          "dataISO": "2026-12-01",
+          "operador": "DJEANDERSON SOARES DO NASCIMENTO",
+          "dataBR": "01/12/2026",
+          "endTimeStr": "17:15:37",
+          "_atualizadoEm": "2026-12-12T05:08:25.178Z"
+        },
+        {
           "id": "tmr_sess_loc_1797051964176",
           "_docId": "tmr_prod_1797051364185_suxsc",
           "empresaId": "demo",
@@ -170,6 +302,11 @@
           "_atualizadoEm": "2026-12-12T05:05:23.865Z"
         }
       ],
+      "activeTimers": []
+    },
+    "__probe_sel__": {
+      "demands": [],
+      "sessions": [],
       "activeTimers": []
     }
   }

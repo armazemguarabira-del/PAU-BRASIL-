@@ -11,6 +11,7 @@ export interface DashboardValidadeAdjustment {
   bloco?: string;
   descricao?: string;
   dataColeta?: string;
+  novaDataColeta?: string;  // DD/MM/AAAA quando alterada explicitamente pelo usuário
   isExcluded?: boolean;     // Se marcado como excluído apenas no Dashboard
   ajustadoEm: string;
   ajustadoPor?: string;
@@ -189,7 +190,11 @@ export function applyDashboardAdjustments(validades: ValidadeRow[], companyId: s
       }
 
       appliedAdjustmentStorageKeys.add(matchedAdjKey);
-      const coletaIso = getValidadeDateInfo(item).isoDate || 'default';
+      const effectiveDataColeta = adj.novaDataColeta || adj.dataColeta;
+      const itemWithColeta = effectiveDataColeta
+        ? { ...item, dataColeta: effectiveDataColeta }
+        : item;
+      const coletaIso = getValidadeDateInfo(itemWithColeta).isoDate || 'default';
       const perColetaKey = `${cod}_${adj.novaValidade || valBR}_${coletaIso}`;
 
       if (!processedPerColetaKeys.has(perColetaKey)) {
@@ -204,6 +209,7 @@ export function applyDashboardAdjustments(validades: ValidadeRow[], companyId: s
           validade: adj.novaValidade || valBR,
           localizacao: adj.localizacao || item.localizacao || 'central',
           bloco: adj.bloco || item.bloco || '',
+          ...(effectiveDataColeta ? { dataColeta: effectiveDataColeta } : {}),
           _uniqueKey: String(stableUniqueKey),
           ...( {
             _hasDashboardAdjustment: true,
@@ -226,6 +232,7 @@ export function applyDashboardAdjustments(validades: ValidadeRow[], companyId: s
       if (!adj.isExcluded) {
         appliedAdjustmentStorageKeys.add(key);
         const finalVal = adj.novaValidade || adj.validadeOriginal;
+        const effectiveDataColeta = adj.novaDataColeta || adj.dataColeta;
         result.push({
           codigo: adj.codigo,
           descricao: adj.descricao || `Produto ${adj.codigo}`,
@@ -236,7 +243,7 @@ export function applyDashboardAdjustments(validades: ValidadeRow[], companyId: s
           validade: finalVal,
           localizacao: adj.localizacao || 'central',
           bloco: adj.bloco || '',
-          ...(adj.dataColeta ? { dataColeta: adj.dataColeta } : {}),
+          ...(effectiveDataColeta ? { dataColeta: effectiveDataColeta } : {}),
           _uniqueKey: `adj_${adj.codigo}_${finalVal}`,
           ...( {
             _hasDashboardAdjustment: true,
